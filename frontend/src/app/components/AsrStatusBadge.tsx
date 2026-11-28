@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { ASR_AMBER as AMBER, ASR_CYAN as CYAN, ASR_GRAY as GRAY, type AsrStatus } from "./asrStatus";
+import {
+  ASR_AMBER as AMBER,
+  ASR_CYAN as CYAN,
+  ASR_GRAY as GRAY,
+  ASR_RED as RED,
+  type AsrStatus,
+} from "./asrStatus";
 
 /**
  * Read-only chip showing the *effective* ASR backend. Crucially it reports the device the
@@ -49,7 +55,15 @@ export function AsrStatusBadge({ onOpenSettings }: { onOpenSettings?: () => void
     status.cpu_threads != null ? ` · ${status.cpu_threads} threads/worker` : ""
   } · restart to change`;
 
-  if (status.device === "cuda") {
+  if (status.asr_available === false) {
+    // Checked first: no device matters when the speech recognizer cannot load, and every
+    // disc would otherwise fall to review with nothing on screen saying why.
+    accent = RED;
+    label = "ASR: unavailable";
+    title = `Speech recognition cannot run, so episodes cannot be matched by audio. ${
+      status.asr_error ?? ""
+    }`.trim();
+  } else if (status.device === "cuda") {
     accent = CYAN;
     label = `ASR: CUDA · ${status.compute_type} · ${status.workers}w`;
   } else if (gpuState === "downloading") {

@@ -6,6 +6,8 @@ Bundles the FastAPI backend + React frontend into a single distributable directo
 
 import importlib.util
 import os
+import re
+import sys
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
@@ -181,6 +183,32 @@ a = Analysis(
     cipher=block_cipher,
     noarchive=False,
 )
+
+# Never bundle glibc. Its pieces are versioned together with the system libc.so.6 the
+# loader always takes from the host, so a bundled copy only works on a machine whose
+# glibc is at least as new as the build host's. PyInstaller's own Linux exclude list
+# covers libc/libm/libpthread/ld-linux and friends but NOT libmvec (glibc's vector math
+# library, collected whenever a bundled library links it). When ubuntu-latest moved to
+# 26.04 (glibc 2.43), the bundled libmvec.so.1 demanded GLIBC_ABI_DT_X86_64_PLT and
+# every faster-whisper import on Ubuntu 24.04 (glibc 2.39) failed, so ASR never ran
+# (v0.45.x, #935/#936/#937). Filter the whole family here rather than trusting the
+# upstream list to stay complete; backend/scripts/check_linux_bundle_glibc.sh guards it.
+if sys.platform.startswith("linux"):
+    _GLIBC_SONAME = re.compile(
+        r"^(ld-linux[\w-]*|libc|libm|libmvec|libpthread|libdl|librt|libutil|libresolv"
+        r"|libnsl|libanl|libBrokenLocale|libthread_db|libnss_\w+|libc_malloc_debug"
+        r"|libmemusage|libpcprofile|libSegFault)\.so(\.[\d.]+)?$"
+    )
+    _dropped = sorted(
+        {os.path.basename(dest) for dest, *_ in a.binaries
+         if _GLIBC_SONAME.match(os.path.basename(dest))}
+    )
+    if _dropped:
+        print(f"engram.spec: excluding glibc libraries from the bundle: {', '.join(_dropped)}")
+    a.binaries = [
+        entry for entry in a.binaries
+        if not _GLIBC_SONAME.match(os.path.basename(entry[0]))
+    ]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

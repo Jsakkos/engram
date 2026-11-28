@@ -10,6 +10,7 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
+- macOS `._` sidecar files and other hidden dot-files are no longer ripped, imported or matched as media (#934, thanks @mkronenfeld!).
 - Local AI disc identification now allows reasoning before the JSON answer, using the same bounded output budget as episode matching.
 - AI episode suggestions now reject episode numbers outside the season roster, fractional episode numbers, and invalid confidence scores. Invalid runner-ups no longer appear alongside an otherwise valid suggestion.
 - Overlapping AI match requests for the same title share one attempt. Navigating away from one request no longer cancels the shared attempt, and updates made to the title during inference are preserved.
@@ -34,6 +35,13 @@ All notable changes to Engram will be documented in this file.
   matching: it downloads the reference subtitles again and re-matches in that ordering, without
   changing the numbering. Before, the click did nothing, so after a failed match you had to
   switch to the other ordering and back (#936).
+- Speech recognition works again in the Linux downloads. The v0.45 Linux builds were made on a
+  newer system than Ubuntu 24.04 and shipped a copy of one of its core system libraries, so on
+  Ubuntu 24.04 (and other distributions with an older glibc) faster-whisper failed to load, no
+  episode could be matched by audio, and TV discs went to review instead. The Linux builds are
+  made on Ubuntu 24.04 again, never include glibc's own libraries, and are checked against that
+  baseline before release. When speech recognition cannot load, the dashboard's ASR badge now
+  says **ASR: unavailable** and shows why, instead of reporting a working CPU runtime.
 
 ## [0.45.2] - 2026-11-18
 
