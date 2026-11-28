@@ -647,6 +647,31 @@ def describe_faster_whisper_import_error(error: ImportError) -> str:
     return f"faster-whisper failed to import ({type(error).__name__}: {error})"
 
 
+_asr_import_error: str | None = None
+_asr_import_probed = False
+_asr_import_lock = threading.Lock()
+
+
+def asr_import_error() -> str | None:
+    """Why speech recognition cannot run at all, or ``None`` when faster-whisper imports.
+
+    Probed once per process and remembered: whether a package imports cannot change
+    without a restart. Without this the only trace of a broken install is an ERROR per
+    track in the log, and every disc quietly lands in review (the v0.45.x Linux bundle,
+    whose bundled glibc library made the import fail on Ubuntu 24.04). The first call
+    performs the import, which takes seconds, so async callers run it in a thread.
+    """
+    global _asr_import_error, _asr_import_probed
+    with _asr_import_lock:
+        if not _asr_import_probed:
+            try:
+                import faster_whisper  # noqa: F401
+            except ImportError as e:
+                _asr_import_error = describe_faster_whisper_import_error(e)
+            _asr_import_probed = True
+        return _asr_import_error
+
+
 def list_available_models() -> dict:
     """
     List available model types and their requirements.

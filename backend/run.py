@@ -23,7 +23,7 @@ import traceback
 
 
 def _selftest() -> int:
-    """Verify the bundled runtime can complete a TLS handshake (`engram --selftest`).
+    """Verify the bundled runtime imports ASR and completes a TLS handshake (`--selftest`).
 
     Catches the packaging defect where certifi's ``cacert.pem`` is absent, which makes
     ``ssl.create_default_context()`` raise ``FileNotFoundError`` and kills every HTTPS
@@ -38,6 +38,15 @@ def _selftest() -> int:
     if not os.path.exists(ca):
         print(f"SELFTEST FAIL: CA bundle not bundled at {ca}")
         return 2
+    # ASR is imported lazily on the first match, so a server that boots fine can still
+    # ship without working speech recognition. v0.45.x did exactly that on Linux (a
+    # bundled glibc library broke the import), and every TV disc fell to review.
+    try:
+        import faster_whisper  # noqa: F401
+    except ImportError as exc:
+        print(f"SELFTEST FAIL: faster-whisper does not import: {exc!r}")
+        return 4
+    print("SELFTEST OK: faster-whisper imports")
     try:
         import httpx
 

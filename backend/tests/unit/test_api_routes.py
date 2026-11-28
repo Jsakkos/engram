@@ -787,6 +787,54 @@ class TestAsrStatusEndpoint:
         assert body["gpu_fallback_reason"] == "register_failed"
         assert body["gpu_state"] == "enabled_not_active"
 
+    async def test_asr_status_reports_asr_available(self, client):
+        from unittest.mock import patch
+
+        with patch("app.matcher.asr_models.asr_import_error", return_value=None):
+            resp = await client.get("/api/asr-status")
+        body = resp.json()
+        assert body["asr_available"] is True
+        assert body["asr_error"] is None
+
+    async def test_asr_status_reports_faster_whisper_import_failure(self, client):
+        """A broken faster-whisper install is surfaced, not just logged per track (#935)."""
+        from unittest.mock import patch
+
+        reason = (
+            "faster-whisper failed to import (ImportError: /lib/x86_64-linux-gnu/libc.so.6: "
+            "version 'GLIBC_ABI_DT_X86_64_PLT' not found (required by libmvec.so.1))"
+        )
+        with patch("app.matcher.asr_models.asr_import_error", return_value=reason):
+            resp = await client.get("/api/asr-status")
+        body = resp.json()
+        assert body["asr_available"] is False
+        assert body["asr_error"] == reason
+
+
+class TestAsrImportProbe:
+    def test_probe_runs_the_import_once_and_remembers_failure(self, monkeypatch):
+        import builtins
+
+        from app.matcher import asr_models
+
+        monkeypatch.setattr(asr_models, "_asr_import_probed", False)
+        monkeypatch.setattr(asr_models, "_asr_import_error", None)
+        calls = []
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "faster_whisper":
+                calls.append(name)
+                raise ImportError("libmvec.so.1: version 'GLIBC_ABI_DT_X86_64_PLT' not found")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        first = asr_models.asr_import_error()
+        second = asr_models.asr_import_error()
+        assert first == second
+        assert first.startswith("faster-whisper failed to import (ImportError:")
+        assert calls == ["faster_whisper"]
+
 
 # ---------------------------------------------------------------------------
 # Manual Subtitle Import

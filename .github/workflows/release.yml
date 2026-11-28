@@ -148,7 +148,7 @@ jobs:
           Write-Host "bundled fpcalc present: $fp"
           # Prove the frozen runtime can actually complete a TLS handshake.
           & "backend/dist/engram/engram.exe" --selftest
-          if ($LASTEXITCODE -ne 0) { throw "TLS self-test failed (exit $LASTEXITCODE)" }
+          if ($LASTEXITCODE -ne 0) { throw "Self-test failed, ASR import or TLS (exit $LASTEXITCODE)" }
 
       - name: Generate file manifest
         shell: pwsh
@@ -180,7 +180,10 @@ jobs:
 
   build-linux:
     name: Build Linux Executable
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the bundle must load on the oldest glibc we support
+    # (Ubuntu 24.04, 2.39), and ubuntu-latest moving to 26.04 is what broke ASR in
+    # v0.45.x. check_linux_bundle_glibc.sh fails the build if this drifts again.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
 
@@ -241,6 +244,10 @@ jobs:
           HOST: "127.0.0.1"
         run: backend/scripts/smoke_test_frozen.sh backend/dist/engram/engram
 
+      # glibc baseline guard (v0.45.x shipped a bundled libmvec that broke ASR on 24.04).
+      - name: Check bundle against the glibc baseline
+        run: backend/scripts/check_linux_bundle_glibc.sh backend/dist/engram
+
       - name: Verify CA bundle + bundled fpcalc + TLS self-test
         run: |
           ca="backend/dist/engram/_internal/certifi/cacert.pem"
@@ -253,7 +260,7 @@ jobs:
           fpc="backend/dist/engram/_internal/bin/fpcalc"
           test -f "$fpc" || { echo "bundled fpcalc missing from build ($fpc)"; exit 1; }
           echo "bundled fpcalc present: $fpc"
-          ./backend/dist/engram/engram --selftest || { echo "TLS self-test failed"; exit 1; }
+          ./backend/dist/engram/engram --selftest || { echo "self-test failed (ASR import or TLS)"; exit 1; }
 
       - name: Generate file manifest
         run: |
@@ -339,6 +346,10 @@ jobs:
           HOST: "127.0.0.1"
         run: backend/scripts/smoke_test_frozen.sh backend/dist/engram/engram
 
+      # glibc baseline guard (v0.45.x shipped a bundled libmvec that broke ASR on 24.04).
+      - name: Check bundle against the glibc baseline
+        run: backend/scripts/check_linux_bundle_glibc.sh backend/dist/engram
+
       - name: Verify CA bundle + bundled fpcalc + TLS self-test
         run: |
           ca="backend/dist/engram/_internal/certifi/cacert.pem"
@@ -351,7 +362,7 @@ jobs:
           fpc="backend/dist/engram/_internal/bin/fpcalc"
           test -f "$fpc" || { echo "bundled fpcalc missing from build ($fpc)"; exit 1; }
           echo "bundled fpcalc present: $fpc"
-          ./backend/dist/engram/engram --selftest || { echo "TLS self-test failed"; exit 1; }
+          ./backend/dist/engram/engram --selftest || { echo "self-test failed (ASR import or TLS)"; exit 1; }
 
       - name: Generate file manifest
         run: |
@@ -372,7 +383,10 @@ jobs:
 
   build-linux-headless:
     name: Build Linux Executable (x64, headless/server)
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the bundle must load on the oldest glibc we support
+    # (Ubuntu 24.04, 2.39), and ubuntu-latest moving to 26.04 is what broke ASR in
+    # v0.45.x. check_linux_bundle_glibc.sh fails the build if this drifts again.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
 
@@ -427,6 +441,10 @@ jobs:
           PORT: "8765"
         run: backend/scripts/smoke_test_frozen.sh backend/dist/engram/engram --expect-lan-access
 
+      # glibc baseline guard (v0.45.x shipped a bundled libmvec that broke ASR on 24.04).
+      - name: Check bundle against the glibc baseline
+        run: backend/scripts/check_linux_bundle_glibc.sh backend/dist/engram
+
       - name: Verify CA bundle + bundled fpcalc + TLS self-test
         run: |
           ca="backend/dist/engram/_internal/certifi/cacert.pem"
@@ -437,7 +455,7 @@ jobs:
           fpc="backend/dist/engram/_internal/bin/fpcalc"
           test -f "$fpc" || { echo "bundled fpcalc missing from build ($fpc)"; exit 1; }
           echo "bundled fpcalc present: $fpc"
-          ./backend/dist/engram/engram --selftest || { echo "TLS self-test failed"; exit 1; }
+          ./backend/dist/engram/engram --selftest || { echo "self-test failed (ASR import or TLS)"; exit 1; }
 
       - name: Generate file manifest
         run: |
@@ -511,6 +529,10 @@ jobs:
           PORT: "8765"
         run: backend/scripts/smoke_test_frozen.sh backend/dist/engram/engram --expect-lan-access
 
+      # glibc baseline guard (v0.45.x shipped a bundled libmvec that broke ASR on 24.04).
+      - name: Check bundle against the glibc baseline
+        run: backend/scripts/check_linux_bundle_glibc.sh backend/dist/engram
+
       - name: Verify CA bundle + bundled fpcalc + TLS self-test
         run: |
           ca="backend/dist/engram/_internal/certifi/cacert.pem"
@@ -521,7 +543,7 @@ jobs:
           fpc="backend/dist/engram/_internal/bin/fpcalc"
           test -f "$fpc" || { echo "bundled fpcalc missing from build ($fpc)"; exit 1; }
           echo "bundled fpcalc present: $fpc"
-          ./backend/dist/engram/engram --selftest || { echo "TLS self-test failed"; exit 1; }
+          ./backend/dist/engram/engram --selftest || { echo "self-test failed (ASR import or TLS)"; exit 1; }
 
       - name: Generate file manifest
         run: |
@@ -618,7 +640,7 @@ jobs:
           fpc="backend/dist/engram/_internal/bin/fpcalc"
           test -f "$fpc" || { echo "bundled fpcalc missing from build ($fpc)"; exit 1; }
           echo "bundled fpcalc present: $fpc"
-          ./backend/dist/engram/engram --selftest || { echo "TLS self-test failed"; exit 1; }
+          ./backend/dist/engram/engram --selftest || { echo "self-test failed (ASR import or TLS)"; exit 1; }
 
       - name: Generate file manifest
         run: |

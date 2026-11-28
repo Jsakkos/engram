@@ -26,6 +26,13 @@ All notable changes to Engram will be documented in this file.
   the drive until the rip starts, and the review button reads **Confirm & rip**. A disc in review
   after its rip says it was already ripped. The Discord notification makes the same distinction,
   with a **Confirm to Start Rip** headline and a **Rip** field (#927).
+- Speech recognition works again in the Linux downloads. The v0.45 Linux builds were made on a
+  newer system than Ubuntu 24.04 and shipped a copy of one of its core system libraries, so on
+  Ubuntu 24.04 (and other distributions with an older glibc) faster-whisper failed to load, no
+  episode could be matched by audio, and TV discs went to review instead. The Linux builds are
+  made on Ubuntu 24.04 again, never include glibc's own libraries, and are checked against that
+  baseline before release. When speech recognition cannot load, the dashboard's ASR badge now
+  says **ASR: unavailable** and shows why, instead of reporting a working CPU runtime.
 
 ## [0.45.2] - 2026-11-18
 

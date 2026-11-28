@@ -152,7 +152,7 @@ jobs:
           # This deliberately fires on `chore: release` PRs as well: they touch
           # uv.lock + pyproject, and a release PR is exactly when a working
           # binary matters most. It is the one heavy job release PRs keep.
-          build_relevant=$(path_filter '^(backend/uv\.lock|backend/pyproject\.toml|backend/engram\.spec|backend/scripts/fetch_fpcalc\.py|backend/scripts/smoke_test_frozen\.sh|\.github/workflows/ci\.yml|\.github/actions/setup-backend/action\.yml)$')
+          build_relevant=$(path_filter '^(backend/uv\.lock|backend/pyproject\.toml|backend/engram\.spec|backend/scripts/fetch_fpcalc\.py|backend/scripts/smoke_test_frozen\.sh|backend/scripts/check_linux_bundle_glibc\.sh|backend/run\.py|\.github/workflows/ci\.yml|\.github/actions/setup-backend/action\.yml)$')
 
           # Path filter for the dependency-resolution matrix (3 of its 6 legs
           # are macOS, the scarcest runners). Only the dependency set, this
@@ -660,7 +660,9 @@ jobs:
   # Path-filtered by detect-release so normal PRs pay nothing.
   frozen-build:
     name: Frozen Build Smoke Test
-    runs-on: ubuntu-latest
+    # Same pinned image as release.yml's Linux x64 builds (see the comment there):
+    # the bundle has to load on Ubuntu 24.04's glibc, so it is built on it.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: [detect-release]
     if: needs.detect-release.outputs.build_relevant == 'true'
@@ -717,6 +719,17 @@ jobs:
           PORT: "8765"
           HOST: "127.0.0.1"
         run: backend/scripts/smoke_test_frozen.sh backend/dist/engram/engram
+
+      # v0.45.x was built on a newer glibc than its users ran and bundled
+      # glibc's libmvec, so faster-whisper never imported on Ubuntu 24.04 and
+      # ASR silently never ran. Booting the server cannot see that (ASR loads
+      # lazily, and the build host loads its own libraries fine), so check the
+      # bundle's glibc requirements and import faster-whisper in the binary.
+      - name: Check bundle against the glibc baseline
+        run: backend/scripts/check_linux_bundle_glibc.sh backend/dist/engram
+
+      - name: Self-test (faster-whisper import + TLS)
+        run: ./backend/dist/engram/engram --selftest
 
       - name: Upload build diagnostics
         if: always()
