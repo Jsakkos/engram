@@ -5545,6 +5545,7 @@ async def get_asr_status():
     download toggle in settings.
     """
     from app.matcher.asr_models import (
+        asr_import_error,
         detect_asr_device,
         gpu_detected,
         gpu_fallback_reason,
@@ -5558,6 +5559,8 @@ async def get_asr_status():
     from app.services.config_service import get_config as _get_app_config
 
     config = await _get_app_config()
+    # The first probe imports faster-whisper (seconds), so keep it off the event loop.
+    asr_error = await asyncio.to_thread(asr_import_error)
     device = detect_asr_device()
     runtime = resolve_asr_runtime(device, config.max_concurrent_matches)
     detected = gpu_detected()
@@ -5565,6 +5568,10 @@ async def get_asr_status():
     download = get_download_state()
     fallback = gpu_fallback_reason() if device != "cuda" else None
     return {
+        # False when faster-whisper cannot even be imported: no track can be matched by
+        # speech, so the badge says so instead of quietly reporting a CPU runtime.
+        "asr_available": asr_error is None,
+        "asr_error": asr_error,
         "device": device,
         "compute_type": runtime.compute_type,
         "model": "small",  # current hardcoded matcher default (EpisodeMatcher.model_name)

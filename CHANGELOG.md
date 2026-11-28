@@ -34,6 +34,13 @@ All notable changes to Engram will be documented in this file.
 - A rip where MakeMKV finished without writing any video file now fails as a rip, saying what
   was asked for and what the staging folder held. Before, a movie went on to be organized and
   failed with a bare "No video files found in staging directory" (#932).
+- Speech recognition works again in the Linux downloads. The v0.45 Linux builds were made on a
+  newer system than Ubuntu 24.04 and shipped a copy of one of its core system libraries, so on
+  Ubuntu 24.04 (and other distributions with an older glibc) faster-whisper failed to load, no
+  episode could be matched by audio, and TV discs went to review instead. The Linux builds are
+  made on Ubuntu 24.04 again, never include glibc's own libraries, and are checked against that
+  baseline before release. When speech recognition cannot load, the dashboard's ASR badge now
+  says **ASR: unavailable** and shows why, instead of reporting a working CPU runtime.
 
 ## [0.45.2] - 2026-11-18
 
