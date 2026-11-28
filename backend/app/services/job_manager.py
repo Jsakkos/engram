@@ -4793,6 +4793,8 @@ class JobManager:
             return False
         feature = next((t for t in ripped_titles if t.is_selected), None)
         if feature is None and ripped_titles:
+            # Same fallback _finalize_ripped_movie organizes with. Used only for the
+            # guard below and the log line; the reviewer's Select picks the feature.
             feature = ripped_titles[0]
         # Same idea as the TV gate's has_matched: only hold a disc that still has
         # a file waiting to be organized, or the review page could not finish it.
@@ -4811,30 +4813,50 @@ class JobManager:
             and t.output_filename
             and t.state not in (TitleState.COMPLETED, TitleState.FAILED, TitleState.REVIEW)
         ]
+        # The extras' hold and the job's REVIEW_NEEDED land in ONE commit (the
+        # transition commits the session). Holding first and committing apart
+        # would leave held extras on a job that never parked if the transition
+        # were refused; transitioning first would, after a crash in between,
+        # leave a parked job whose unheld extras the review's Select deletes.
+        prior = [(dt, dt.state, dt.match_details) for dt in held]
+        prior_reason = job.review_reason
         marker = {"auto_sorted": "extras", "action": "review", "reason": "Not the main feature"}
         for dt in held:
             dt.state = TitleState.REVIEW
             dt.match_details = _merge_match_details(dt.match_details, marker)
             session.add(dt)
-        await session.commit()
-        for dt in held:
-            await ws_manager.broadcast_title_update(
-                job_id, dt.id, dt.state.value, is_extra=True, match_details=dt.match_details
-            )
 
         reason = MOVIE_ALWAYS_REVIEW_REASON
         succeeded = await state_machine.transition_to_review(
             job, session, reason=reason, broadcast=False
         )
-        if succeeded:
-            await ws_manager.broadcast_job_update(
-                job_id, JobState.REVIEW_NEEDED.value, review_reason=reason
+        if not succeeded:
+            # Refused before any commit: undo the in-memory hold (and the reason
+            # transition_to_review set) so the organize that follows sees the
+            # titles exactly as they were.
+            for dt, state, details in prior:
+                dt.state = state
+                dt.match_details = details
+                session.add(dt)
+            job.review_reason = prior_reason
+            logger.warning(
+                f"Job {sanitize_log_value(job_id)}: always_review hold refused from "
+                f"{job.state.value}; organizing without review"
             )
+            return False
+
+        for dt in held:
+            await ws_manager.broadcast_title_update(
+                job_id, dt.id, dt.state.value, is_extra=True, match_details=dt.match_details
+            )
+        await ws_manager.broadcast_job_update(
+            job_id, JobState.REVIEW_NEEDED.value, review_reason=reason
+        )
         logger.info(
             f"Job {sanitize_log_value(job_id)}: always_review enabled, holding movie "
             f"(feature title {feature.title_index}, {len(held)} extra(s) held)"
         )
-        return succeeded
+        return True
 
     async def _resolve_movie_feature(self, job: DiscJob, ripped_titles: list[DiscTitle]):
         """Decide which ripped title is the movie's main feature.

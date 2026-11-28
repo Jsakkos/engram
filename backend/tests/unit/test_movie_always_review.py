@@ -181,6 +181,35 @@ class TestRippedMovieHeld:
         assert feature.state == TitleState.MATCHED
         assert extra.is_extra and extra.state == TitleState.REVIEW
 
+    async def test_refused_transition_organizes_with_extras_untouched(
+        self,
+        tmp_path,
+        monkeypatch,
+        cfg,
+        job_manager_module,  # noqa: F811
+    ):
+        """If REVIEW_NEEDED is refused, the disc organizes as if no hold ran: the
+        extras must not be left REVIEW (they would miss Extras/) and the review
+        reason must not stick to a job that never parked."""
+
+        async def _refuse(job, session, reason=None, broadcast=True):
+            return False
+
+        monkeypatch.setattr(job_manager_module.state_machine, "transition_to_review", _refuse)
+        organize = _organize_ok(monkeypatch, tmp_path / "lib" / "Austin Powers (1997).mkv")
+        job_id, ids = await _seed(tmp_path, specs=[(0, 89.6, False), (1, 15, False)])
+
+        await _finalize(job_manager_module, job_id, tmp_path)
+
+        organize.assert_called_once()
+        assert organize.call_args.kwargs["move_extras"] is True
+        job = await _job(job_id)
+        assert job.state == JobState.COMPLETED
+        assert job.review_reason is None
+        _, extra = await _titles(ids)
+        assert extra.is_extra
+        assert extra.state == TitleState.COMPLETED
+
     async def test_review_page_finishes_the_held_disc(
         self,
         tmp_path,
