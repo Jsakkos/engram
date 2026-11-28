@@ -166,7 +166,7 @@ class TestDescribeStaging:
         for i in range(7):
             (tmp_path / f"f{i}.tmp").write_text("x")
         text = describe_staging_contents(tmp_path)
-        assert "7 other file(s)" in text
+        assert "7 other entries" in text
         assert "f0.tmp" in text
         assert "and 2 more" in text
 
@@ -254,3 +254,19 @@ class TestRipCleanExitWithNoOutput:
         )
         assert calls == []
         assert result.success is True
+
+    def test_rerip_beside_earlier_titles_stays_a_success(self, tmp_path):
+        # The caller fails the whole job on a non-stalled failure, so a re-rip or
+        # per-title fallback that wrote nothing must not discard titles an
+        # earlier pass ripped. The fileless title is caught downstream instead.
+        out = tmp_path / "staging"
+        out.mkdir()
+        (out / "B1_t00.mkv").write_bytes(b"x" * 1024)
+        result, _, _ = _rip(tmp_path, [BANNER, NOTHING_SAVED], 0, title_indices=[3])
+        assert result.success is True
+
+    def test_message_names_the_folder_not_its_full_path(self, tmp_path):
+        # The error reaches Discord; the home directory must not.
+        result, out, _ = _rip(tmp_path, [BANNER], 0)
+        assert out.name in result.error_message
+        assert str(out.parent) not in result.error_message

@@ -4352,8 +4352,10 @@ class JobManager:
         if reported_files or list_video_files(output_dir):
             return None
         async with async_session() as session:
-            result = await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id))
-            selected = [t for t in result.scalars().all() if t.is_selected]
+            result = await session.execute(
+                select(DiscTitle).where(DiscTitle.job_id == job_id, DiscTitle.is_selected)
+            )
+            selected = list(result.scalars().all())
         if any(t.state == TitleState.REVIEW for t in selected):
             return None
         indices = ", ".join(str(t.title_index) for t in selected) or "none"

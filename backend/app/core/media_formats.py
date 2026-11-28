@@ -108,15 +108,22 @@ def list_video_files(directory: Path) -> list[Path]:
 
 
 def describe_staging_contents(output_dir: Path, limit: int = 5) -> str:
-    """What sits in a folder that holds no video, for an error message (#932)."""
+    """What sits in a folder that holds no video, for an error message (#932).
+
+    Names the folder by its last component only: the message reaches the
+    dashboard, History and Discord notifications, and the full path would
+    carry the user's home directory into a chat channel. The job's log has
+    the full path.
+    """
+    folder = output_dir.name or str(output_dir)
     if not output_dir.exists():
-        return f"the staging folder {output_dir} does not exist"
+        return f"the staging folder {folder} does not exist"
     try:
         names = sorted(p.name for p in output_dir.iterdir())
     except OSError as e:
-        return f"the staging folder {output_dir} could not be read ({e})"
+        return f"the staging folder {folder} could not be read ({e.strerror or type(e).__name__})"
     if not names:
-        return f"the staging folder {output_dir} is empty"
+        return f"the staging folder {folder} is empty"
     shown = ", ".join(names[:limit])
     more = f" and {len(names) - limit} more" if len(names) > limit else ""
-    return f"the staging folder {output_dir} holds {len(names)} other file(s): {shown}{more}"
+    return f"the staging folder {folder} holds {len(names)} other entries: {shown}{more}"

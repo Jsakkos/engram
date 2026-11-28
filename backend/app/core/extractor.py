@@ -1840,6 +1840,9 @@ class MakeMKVExtractor:
                             f"Rip command failed with {describe_rip_exit(process.returncode)}: "
                             f"{' '.join(cmd)}"
                         )
+                        # Assigned, not appended: the loop below breaks on the
+                        # first failure, so this is the one failure to report.
+                        # A future writer must append to it instead.
                         combined_stderr = format_rip_failure(
                             title_index, process.returncode, cmd_lines
                         )
@@ -1972,6 +1975,14 @@ class MakeMKVExtractor:
             if not output_files and not stalled and commands_run[0]:
                 # makemkvcon exited cleanly having written nothing. That is a
                 # failed rip, not a successful one with zero titles (#932).
+                #
+                # Deliberately "staging holds no MKV at all", not "this run
+                # added nothing": the caller fails the whole job on a
+                # non-stalled failure, so a per-title fallback or re-rip that
+                # wrote nothing beside titles an earlier pass DID rip must stay
+                # a success here. Those titles are still caught downstream
+                # (reconcile_stuck_titles marks a fileless title FAILED, and a
+                # re-rip routes it to review) without discarding the good ones.
                 message = format_no_output_failure(
                     title_indices, returncode, output_lines, output_dir
                 )
