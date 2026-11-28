@@ -835,6 +835,23 @@ class TestAsrImportProbe:
         assert first.startswith("faster-whisper failed to import (ImportError:")
         assert calls == ["faster_whisper"]
 
+    def test_probe_reports_a_native_load_oserror_as_unavailable(self, monkeypatch):
+        import builtins
+
+        from app.matcher import asr_models
+
+        monkeypatch.setattr(asr_models, "_asr_import_probed", False)
+        monkeypatch.setattr(asr_models, "_asr_import_error", None)
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "faster_whisper":
+                raise OSError("libctranslate2.so.4: cannot open shared object file")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        assert asr_models.asr_import_error().startswith("faster-whisper failed to load (OSError:")
+
 
 # ---------------------------------------------------------------------------
 # Manual Subtitle Import

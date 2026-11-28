@@ -210,7 +210,7 @@ if sys.platform.startswith("linux"):
         if not _GLIBC_SONAME.match(os.path.basename(entry[0]))
     ]
 
-pyz =PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(
     pyz,

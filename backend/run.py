@@ -43,7 +43,7 @@ def _selftest() -> int:
     # bundled glibc library broke the import), and every TV disc fell to review.
     try:
         import faster_whisper  # noqa: F401
-    except ImportError as exc:
+    except (ImportError, OSError) as exc:
         print(f"SELFTEST FAIL: faster-whisper does not import: {exc!r}")
         return 4
     print("SELFTEST OK: faster-whisper imports")

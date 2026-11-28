@@ -20,7 +20,9 @@
 #   1. the build host's glibc is not newer than max-glibc (runner image drift);
 #   2. no glibc library (libc, libm, libmvec, ld-linux, ...) is in the bundle;
 #   3. no bundled ELF file needs a GLIBC_x.y symbol version newer than
-#      max-glibc, or a GLIBC_ABI_* marker (both only exist on newer hosts).
+#      max-glibc, or a GLIBC_ABI_* marker the baseline does not define.
+#      Markers carry no number, so the ones the baseline glibc provides are
+#      listed in BASELINE_ABI_MARKERS (GLIBC_ABI_DT_RELR exists since 2.36).
 #
 # Exit codes: 0 pass, 1 incompatible bundle or host, 2 usage error.
 
@@ -45,6 +47,11 @@ fi
 version_gt() {
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]
 }
+
+# Unnumbered GLIBC_ABI_* markers the 2.39 baseline defines. Anything else (e.g.
+# GLIBC_ABI_DT_X86_64_PLT, the marker that broke v0.45.x) only exists on a newer
+# glibc. Override with ENGRAM_BASELINE_ABI_MARKERS when raising the baseline.
+BASELINE_ABI_MARKERS="${ENGRAM_BASELINE_ABI_MARKERS:-GLIBC_ABI_DT_RELR}"
 
 fail=0
 
@@ -80,7 +87,10 @@ while IFS= read -r -d '' f; do
   for v in $needs; do
     case "$v" in
       GLIBC_ABI_*)
-        offenders+="  ${f#"$BUNDLE"/}: needs $v"$'\n'
+        case " $BASELINE_ABI_MARKERS " in
+          *" $v "*) ;;
+          *) offenders+="  ${f#"$BUNDLE"/}: needs $v"$'\n' ;;
+        esac
         ;;
       *)
         num="${v#GLIBC_}"

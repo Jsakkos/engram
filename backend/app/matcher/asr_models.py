@@ -660,6 +660,10 @@ def asr_import_error() -> str | None:
     track in the log, and every disc quietly lands in review (the v0.45.x Linux bundle,
     whose bundled glibc library made the import fail on Ubuntu 24.04). The first call
     performs the import, which takes seconds, so async callers run it in a thread.
+
+    Safe to run before the CUDA runtime is registered: this module already imports
+    ctranslate2 at load, and cuDNN/cuBLAS are only dlopen'ed when a model is created on
+    a CUDA device, so the probe does not load or pin any GPU library early.
     """
     global _asr_import_error, _asr_import_probed
     with _asr_import_lock:
@@ -668,6 +672,10 @@ def asr_import_error() -> str | None:
                 import faster_whisper  # noqa: F401
             except ImportError as e:
                 _asr_import_error = describe_faster_whisper_import_error(e)
+            except OSError as e:
+                # A native library that will not load can surface as OSError rather
+                # than ImportError; it means the same thing to the user.
+                _asr_import_error = f"faster-whisper failed to load ({type(e).__name__}: {e})"
             _asr_import_probed = True
         return _asr_import_error
 
