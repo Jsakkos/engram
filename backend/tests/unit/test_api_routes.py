@@ -812,13 +812,20 @@ class TestAsrStatusEndpoint:
 
 
 class TestAsrImportProbe:
+    @pytest.fixture(autouse=True)
+    def _fresh_probe(self):
+        """The probe is memoized per process: start clean, and never leak a faked result."""
+        from app.matcher import asr_models
+
+        asr_models.asr_import_error.cache_clear()
+        yield
+        asr_models.asr_import_error.cache_clear()
+
     def test_probe_runs_the_import_once_and_remembers_failure(self, monkeypatch):
         import builtins
 
         from app.matcher import asr_models
 
-        monkeypatch.setattr(asr_models, "_asr_import_probed", False)
-        monkeypatch.setattr(asr_models, "_asr_import_error", None)
         calls = []
         real_import = builtins.__import__
 
@@ -840,8 +847,6 @@ class TestAsrImportProbe:
 
         from app.matcher import asr_models
 
-        monkeypatch.setattr(asr_models, "_asr_import_probed", False)
-        monkeypatch.setattr(asr_models, "_asr_import_error", None)
         real_import = builtins.__import__
 
         def fake_import(name, *args, **kwargs):

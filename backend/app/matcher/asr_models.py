@@ -6,6 +6,7 @@ supporting OpenAI Whisper models via faster-whisper for efficient inference.
 """
 
 import abc
+import functools
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -647,11 +648,7 @@ def describe_faster_whisper_import_error(error: ImportError) -> str:
     return f"faster-whisper failed to import ({type(error).__name__}: {error})"
 
 
-_asr_import_error: str | None = None
-_asr_import_probed = False
-_asr_import_lock = threading.Lock()
-
-
+@functools.cache
 def asr_import_error() -> str | None:
     """Why speech recognition cannot run at all, or ``None`` when faster-whisper imports.
 
@@ -665,19 +662,15 @@ def asr_import_error() -> str | None:
     ctranslate2 at load, and cuDNN/cuBLAS are only dlopen'ed when a model is created on
     a CUDA device, so the probe does not load or pin any GPU library early.
     """
-    global _asr_import_error, _asr_import_probed
-    with _asr_import_lock:
-        if not _asr_import_probed:
-            try:
-                import faster_whisper  # noqa: F401
-            except ImportError as e:
-                _asr_import_error = describe_faster_whisper_import_error(e)
-            except OSError as e:
-                # A native library that will not load can surface as OSError rather
-                # than ImportError; it means the same thing to the user.
-                _asr_import_error = f"faster-whisper failed to load ({type(e).__name__}: {e})"
-            _asr_import_probed = True
-        return _asr_import_error
+    try:
+        import faster_whisper  # noqa: F401
+    except ImportError as e:
+        return describe_faster_whisper_import_error(e)
+    except OSError as e:
+        # A native library that will not load can surface as OSError rather than
+        # ImportError; it means the same thing to the user.
+        return f"faster-whisper failed to load ({type(e).__name__}: {e})"
+    return None
 
 
 def list_available_models() -> dict:
