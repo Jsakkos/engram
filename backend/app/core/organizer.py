@@ -194,6 +194,21 @@ def format_episode_filename(
     return sanitize_filename(result)
 
 
+def _strip_trailing_year(title: str, year: int | None) -> str:
+    """Drop a trailing "(YEAR)" / "[YEAR]" that equals the year about to be added.
+
+    A movie imported from an already-organized folder ("Name (2023)") arrives
+    with the year in its title, and the default "{title} ({year})" format added
+    it again, one more "(2023)" per import (#937). Only the same year, and only
+    in brackets, so a title that merely ends in a number ("Blade Runner 2049") or
+    a different bracketed year is left alone.
+    """
+    if year is None:
+        return title
+    stripped = re.sub(rf"(?:\s*[\(\[]\s*{int(year)}\s*[\)\]])+\s*$", "", title)
+    return stripped or title
+
+
 def format_movie_folder(
     fmt: str, title: str, year: int | None, tmdb_id: str | int | None = None
 ) -> str:
@@ -211,6 +226,8 @@ def format_movie_folder(
     fmt = (fmt or "").strip()
     if not fmt:
         return sanitize_filename(title)
+    if "{year}" in fmt:
+        title = _strip_trailing_year(title, year)
     try:
         result = fmt.format_map(
             {
@@ -252,6 +269,8 @@ def format_movie_filename(
     #     an EMPTY tag and delete the whole thing, losing the edition silently
     if edition:
         edition = edition.replace("{", "").replace("}", "").strip().rstrip("-").strip()
+    if "{year}" in fmt:
+        title = _strip_trailing_year(title, year)
     try:
         result = fmt.format_map(
             {

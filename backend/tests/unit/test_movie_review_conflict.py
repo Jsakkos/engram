@@ -47,7 +47,7 @@ def _patch_session_and_ws(monkeypatch):
 
 def _set_conflict_default(monkeypatch, value: str) -> None:
     async def _cfg():
-        return SimpleNamespace(conflict_resolution_default=value)
+        return SimpleNamespace(conflict_resolution_default=value, always_review=False)
 
     monkeypatch.setattr(config_service_module, "get_config", _cfg)
 

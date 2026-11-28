@@ -29,6 +29,7 @@ config_service_module = importlib.import_module("app.services.config_service")
 @pytest.fixture
 def policy(monkeypatch):
     cfg = SimpleNamespace(
+        always_review=False,
         conflict_resolution_default="ask",
         extras_policy="keep",
         analyst_movie_min_duration=4800,
