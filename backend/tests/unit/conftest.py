@@ -299,6 +299,16 @@ async def isolate_database(monkeypatch):
 
     yield
 
-    async with _unit_engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.drop_all)
+    try:
+        async with _unit_engine.begin() as conn:
+            await conn.run_sync(SQLModel.metadata.drop_all)
+    finally:
+        # Close the StaticPool's one shared connection while this test's loop is
+        # still running, so the next test opens a fresh one. Since SQLAlchemy 2.1
+        # every async adapted connection serializes its cursors with an
+        # ``asyncio.Lock``; that lock binds to the first loop that contends it, so
+        # reusing the connection from the next test's loop raised "is bound to a
+        # different event loop" (#878). Each test recreates the schema above, so
+        # losing the in-memory database here costs nothing.
+        await _unit_engine.dispose()
     SQLModel.metadata.drop_all(_unit_sync_engine)

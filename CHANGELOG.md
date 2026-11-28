@@ -27,6 +27,11 @@ All notable changes to Engram will be documented in this file.
   after its rip says it was already ripped. The Discord notification makes the same distinction,
   with a **Confirm to Start Rip** headline and a **Rip** field (#927).
 
+### Changed
+
+- The backend now runs on SQLAlchemy 2.1. The hold that kept it on 2.0 is gone, so dependency
+  updates resolve the current release again (#878).
+
 ## [0.45.2] - 2026-11-18
 
 _Highlights: discs identified by TheDiscDB get each episode on the right track again, complete Blu-ray rips are no longer mistaken for truncated ones, AI matching works with LM Studio and Ollama, German shows matched in German go to review far less often, and the TheTVDB numbering suggestion can be accepted on a disc with no known season._
