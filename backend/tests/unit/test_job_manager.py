@@ -1695,3 +1695,52 @@ class TestTransitionTitleOutOfRippingGate:
         )
         t = await _get_title(title.id)
         assert t.state == TitleState.QUEUED  # unchanged (was QUEUED, not RIPPING)
+
+
+@pytest.mark.unit
+class TestMovieRipLeftNothing:
+    """#932: a movie rip that left no file fails with a rip-specific reason.
+
+    Before, the job went on to the organizer, which failed with a bare "No
+    video files found in staging directory" that named no cause.
+    """
+
+    async def test_empty_staging_fails_before_organize(self, rip_env, monkeypatch):
+        staging = rip_env / "staging"
+        staging.mkdir()
+        job, _title = await _seed(
+            content_type=ContentType.MOVIE, staging=str(staging), is_selected=True
+        )
+        organize = Mock(side_effect=AssertionError("organizer must not run"))
+        monkeypatch.setattr(jm_mod.movie_organizer, "organize", organize)
+        _mock_rip(monkeypatch, RipResult(success=True, output_files=[]))
+
+        await job_manager._run_ripping(job.id)
+
+        async with _unit_session_factory() as session:
+            refreshed = await session.get(DiscJob, job.id)
+        assert refreshed.state == JobState.FAILED
+        assert "without leaving a video file" in refreshed.error_message
+        assert "is empty" in refreshed.error_message
+        assert "rip.log" in refreshed.error_message
+        organize.assert_not_called()
+
+    async def test_review_title_is_not_failed(self, tmp_path):
+        job, _title = await _seed(
+            content_type=ContentType.MOVIE,
+            staging=str(tmp_path),
+            is_selected=True,
+            state=TitleState.REVIEW,
+        )
+        assert await job_manager._movie_rip_left_nothing(job.id, tmp_path, []) is None
+
+    async def test_reported_or_present_file_defers_to_organizer(self, tmp_path):
+        job, _title = await _seed(
+            content_type=ContentType.MOVIE, staging=str(tmp_path), is_selected=True
+        )
+        assert (
+            await job_manager._movie_rip_left_nothing(job.id, tmp_path, [tmp_path / "a.mkv"])
+            is None
+        )
+        (tmp_path / "B1_t00.mkv").write_bytes(b"x")
+        assert await job_manager._movie_rip_left_nothing(job.id, tmp_path, []) is None
