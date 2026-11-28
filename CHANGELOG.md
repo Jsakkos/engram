@@ -29,8 +29,7 @@ All notable changes to Engram will be documented in this file.
 
 ### Changed
 
-- The backend now runs on SQLAlchemy 2.1. The hold that kept it on 2.0 is gone, so dependency
-  updates resolve the current release again (#878).
+- Updated the database library to SQLAlchemy 2.1. Nothing changes in how Engram behaves (#878).
 
 ## [0.45.2] - 2026-11-18
 
