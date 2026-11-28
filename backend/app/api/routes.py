@@ -5010,10 +5010,11 @@ async def set_job_episode_namespace(
                 )
         try:
             # A retry keeps the numbering it has; only a real move rewrites it.
-            if not is_retry and seasons is None:
-                await svc.switch_job_namespace(job_id, request.namespace)
-            elif not is_retry:
-                await svc.switch_job_namespace(job_id, request.namespace, seasons=seasons)
+            if not is_retry:
+                if seasons is None:
+                    await svc.switch_job_namespace(job_id, request.namespace)
+                else:
+                    await svc.switch_job_namespace(job_id, request.namespace, seasons=seasons)
         except svc.TvdbUnavailableError:
             raise HTTPException(
                 status_code=503,
@@ -5221,8 +5222,15 @@ async def _match_and_persist_llm_suggestion(
     ``season`` is the one picked on the review page for a job whose season was
     never detected (#935). It is saved on the job before matching, so the match,
     the accepted code and every later step agree on it; a known season is never
-    overridden.
+    overridden. It is saved even when this request then returns a cached
+    suggestion or fails: the user chose it explicitly, and it is what the
+    roster, manual assignment and the next attempt need regardless.
+
+    Overlapping requests share one attempt (see ``llm_match_title``), so a
+    second request's ``season`` is ignored; it would be anyway, because the
+    first one has already made the season known.
     """
+    from app.api.websocket import manager as ws_manager
     from app.database import async_session
 
     async with async_session() as session:
@@ -5235,7 +5243,7 @@ async def _match_and_persist_llm_suggestion(
             # copied onto ``job`` in Python: the job object feeds TMDB URLs, and
             # the row is the value every later step reads anyway. The WHERE
             # makes "only while unknown, only a TV disc in review" atomic.
-            await session.execute(
+            saved = await session.execute(
                 update(DiscJob)
                 .where(
                     DiscJob.id == job_id,
@@ -5249,6 +5257,11 @@ async def _match_and_persist_llm_suggestion(
             await session.commit()
             await session.refresh(job)
             await session.refresh(title)
+            if saved.rowcount == 1:
+                # Other open tabs and the dashboard card pick up the season too.
+                await ws_manager.broadcast_job_update(
+                    job_id, job.state.value, detected_season=job.detected_season
+                )
         existing = json.loads(title.match_details or "{}")
         cached = existing.get("llm_suggestion")
         if cached and not force:

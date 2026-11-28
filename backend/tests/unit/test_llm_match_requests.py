@@ -221,6 +221,10 @@ async def test_season_picked_in_review_is_saved_and_used(client, review_title, m
         seen["season"] = job.detected_season
         return routes.LLMMatchOutcome.ok(SUGGESTION)
 
+    from app.api.websocket import manager as ws_manager
+
+    broadcast = AsyncMock()
+    monkeypatch.setattr(ws_manager, "broadcast_job_update", broadcast)
     monkeypatch.setattr(routes, "_run_llm_match_for_title", run)
     response = await client.post(
         f"/api/jobs/{job.id}/titles/{title.id}/llm-match?force=true&season=2"
@@ -229,6 +233,11 @@ async def test_season_picked_in_review_is_saved_and_used(client, review_title, m
     assert response.json() == {"suggestion": SUGGESTION, "reason": None}
     assert seen["season"] == 2
     assert await _saved_season(job.id) == 2
+    # Other open tabs learn the season without a reload.
+    assert any(
+        call.args[0] == job.id and call.kwargs.get("detected_season") == 2
+        for call in broadcast.await_args_list
+    )
 
 
 @pytest.mark.asyncio
