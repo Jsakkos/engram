@@ -4,6 +4,7 @@
 export const ASR_CYAN = "#22d3ee";
 export const ASR_AMBER = "#f5a623";
 export const ASR_GRAY = "#8893a8";
+export const ASR_RED = "#ff5555"; // sv.red
 
 export type GpuDownload = {
   state: "idle" | "downloading" | "installing" | "error";
@@ -27,6 +28,10 @@ export type GpuState =
   | "unavailable";
 
 export type AsrStatus = {
+  // False when faster-whisper cannot be imported at all, so no track can be matched by speech.
+  // Optional so a backend that predates the field reads as available.
+  asr_available?: boolean;
+  asr_error?: string | null;
   device: string;
   compute_type: string;
   model: string;
