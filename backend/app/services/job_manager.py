@@ -27,13 +27,15 @@ from app.core.analyst import DiscAnalyst
 from app.core.backup_paths import backup_destination, has_room_for_backup
 from app.core.disc_source import DiscSource, resolve_disc_index
 from app.core.extractor import (
+    RIP_LOG_HINT,
     STALL_FAILURE_REASON,
     MakeMKVExtractor,
     compute_content_hash,
+    describe_staging_contents,
     title_index_from_filename,
 )
 from app.core.log_context import job_log_context, with_job_log_context
-from app.core.media_formats import glob_media
+from app.core.media_formats import glob_media, list_video_files
 from app.core.organizer import movie_organizer, organize_movie
 from app.core.security import sanitize_log_value
 from app.core.sentinel import DriveMonitor
@@ -3199,6 +3201,9 @@ class JobManager:
             title_error_callback=on_title_error,
             log_dir=get_makemkv_log_dir(job_id),
             job_id=job_id,
+            # Keep the original rip's output: it is usually what explains why
+            # this title needed a re-rip.
+            log_append=True,
         )
 
         # A clean MakeMKV failure (disc unreadable) returns success=False without
@@ -4126,7 +4131,10 @@ class JobManager:
                             title_complete_callback=on_title_complete,
                             stall_timeout=stall_timeout,
                             title_error_callback=on_title_error,
-                            log_dir=None,  # keep the informative all-pass rip.log
+                            # Appended after the all-pass output, so rip.log shows
+                            # both passes (and why the first left titles behind).
+                            log_dir=get_makemkv_log_dir(job_id),
+                            log_append=True,
                             job_id=job_id,
                         )
                     finally:
@@ -4269,6 +4277,17 @@ class JobManager:
                 # MATCHED) so the main-feature selection below sees every ripped file.
                 await self.reconcile_stuck_titles(job_id)
 
+                # Nothing to organize and nothing held for review: the rip left
+                # no file at all. Say so here, with what the staging folder
+                # holds, rather than letting the organizer fail with a bare
+                # "No video files found in staging directory" (#932).
+                empty_rip = await self._movie_rip_left_nothing(
+                    job_id, output_dir, result.output_files
+                )
+                if empty_rip is not None:
+                    await self._fail_job(job_id, empty_rip)
+                    return
+
                 await self._finalize_ripped_movie(job_id, output_dir, volume_label, detected_title)
 
         except asyncio.CancelledError:
@@ -4320,6 +4339,31 @@ class JobManager:
                     f"Job {safe_job}: _fail_job raised during error recovery",
                     exc_info=True,
                 )
+
+    async def _movie_rip_left_nothing(
+        self, job_id: int, output_dir: Path, reported_files: list[Path]
+    ) -> str | None:
+        """The failure message when a finished movie rip left nothing to organize.
+
+        None when the rip reported a file or staging holds a video file (the
+        organizer has something to work with), or when any title is in REVIEW
+        (a stalled or region-locked title the user can re-rip from there).
+        """
+        if reported_files or list_video_files(output_dir):
+            return None
+        async with async_session() as session:
+            result = await session.execute(
+                select(DiscTitle).where(DiscTitle.job_id == job_id, DiscTitle.is_selected)
+            )
+            selected = list(result.scalars().all())
+        if any(t.state == TitleState.REVIEW for t in selected):
+            return None
+        indices = ", ".join(str(t.title_index) for t in selected) or "none"
+        return (
+            f"The rip finished without leaving a video file to organize "
+            f"(selected title(s): {indices}): {describe_staging_contents(output_dir)}. "
+            f"{RIP_LOG_HINT}"
+        )
 
     async def _fail_job(self, job_id: int, error_message: str | None) -> None:
         """Fail a job on its own short-lived session.
