@@ -5230,14 +5230,22 @@ async def _match_and_persist_llm_suggestion(
         title = await session.get(DiscTitle, title_id)
         if not job or not title or title.job_id != job_id:
             raise HTTPException(status_code=404, detail="Title not found")
-        if (
-            season is not None
-            and job.detected_season is None
-            and job.content_type == ContentType.TV
-            and job.state == JobState.REVIEW_NEEDED
-        ):
-            job.detected_season = season
-            job.updated_at = datetime.now(UTC)
+        if season is not None and job.detected_season is None:
+            # Written by a conditional UPDATE and read back from the row, never
+            # copied onto ``job`` in Python: the job object feeds TMDB URLs, and
+            # the row is the value every later step reads anyway. The WHERE
+            # makes "only while unknown, only a TV disc in review" atomic.
+            await session.execute(
+                update(DiscJob)
+                .where(
+                    DiscJob.id == job_id,
+                    DiscJob.detected_season.is_(None),
+                    DiscJob.content_type == ContentType.TV,
+                    DiscJob.state == JobState.REVIEW_NEEDED,
+                )
+                .values(detected_season=season, updated_at=datetime.now(UTC))
+                .execution_options(synchronize_session=False)
+            )
             await session.commit()
             await session.refresh(job)
             await session.refresh(title)
