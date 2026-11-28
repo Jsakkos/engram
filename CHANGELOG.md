@@ -35,6 +35,14 @@ All notable changes to Engram will be documented in this file.
   grow the folder name by one more `(2023)` (#937).
 - A volume label ending in a Blu-ray or DVD disc number, such as `AP_MAN_OF_MYSTERY_BD01`, no
   longer leaves a stray `B` (or `DV`) at the end of the title Engram searches TMDB for (#937).
+- **Try AI match** now works on a TV disc whose season was never detected. The season you pick
+  on the review page is sent with the request and saved on the job, so the AI matches against
+  that season instead of refusing with "no detected season". Pressing the button before picking
+  a season now asks you to pick one first (#935).
+- Clicking the episode ordering that is already selected on the review page now retries
+  matching: it downloads the reference subtitles again and re-matches in that ordering, without
+  changing the numbering. Before, the click did nothing, so after a failed match you had to
+  switch to the other ordering and back (#936).
 - A failed rip now says why. The error names the title, MakeMKV's exit code and the last
   messages MakeMKV printed, instead of ending in an empty `Command failed (...):` (#939).
   The job's `rip.log` in the diagnostics bundle now records every MakeMKV command with its

@@ -223,6 +223,48 @@ class TestSwitchEndpoint:
         assert resp.status_code == 503
         assert "TheTVDB" in resp.json()["detail"]
 
+    @pytest.mark.parametrize("namespace", ["tmdb", "tvdb"])
+    async def test_reselecting_the_current_namespace_retries_matching(
+        self, client, monkeypatch, namespace
+    ):
+        """#936: picking the numbering the job already uses re-runs the download and
+        the match (a retry after a failed cycle) without touching the numbering or
+        the show's preference."""
+        from app.services import episode_namespace_service as svc
+        from app.services.job_manager import job_manager
+
+        job_id = await _job(episode_namespace=namespace, episode_crosswalk_json='{"kept": 1}')
+        calls = []
+
+        async def must_not_switch(*args, **kwargs):
+            raise AssertionError("a retry must not re-run the numbering switch")
+
+        async def fake_restart(jid, show, season, tmdb_id=None):
+            calls.append(("restart", show, season, tmdb_id))
+
+        async def fake_rerun(jid, source_preference=None):
+            calls.append(("rerun",))
+
+        monkeypatch.setattr(svc, "switch_job_namespace", must_not_switch)
+        monkeypatch.setattr(job_manager._matching, "restart_subtitle_download", fake_restart)
+        monkeypatch.setattr(
+            job_manager, "forget_episode_runtimes", lambda jid: calls.append(("forget",))
+        )
+        monkeypatch.setattr(job_manager, "rerun_matching", fake_rerun)
+
+        resp = await client.post(
+            f"/api/jobs/{job_id}/episode-namespace", json={"namespace": namespace}
+        )
+
+        assert resp.status_code == 200
+        assert resp.json() == {"job_id": job_id, "episode_namespace": namespace}
+        assert calls == [("forget",), ("restart", "Justice League", 1, 1618), ("rerun",)]
+        async with _unit_session_factory() as s:
+            job = await s.get(DiscJob, job_id)
+            assert job.episode_namespace == namespace
+            assert job.episode_crosswalk_json == '{"kept": 1}'
+            assert await s.get(ShowOrderingPreference, 1618) is None
+
     async def test_unknown_namespace_is_422(self, client):
         job_id = await _job()
         resp = await client.post(

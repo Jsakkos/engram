@@ -14,7 +14,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 import httpx
@@ -4969,6 +4969,11 @@ async def set_job_episode_namespace(
 
     The show's preference moves with the job, so later discs start in the
     chosen numbering. Already-organized files are never renamed.
+
+    Asking for the numbering the job already uses is a retry (#936): after a
+    failed cycle the user re-picks the selected ordering, and it re-downloads
+    and re-matches without rewriting the numbering, its crosswalk or the
+    show's preference.
     """
     from app.services import episode_namespace_service as svc
     from app.services.job_manager import job_manager
@@ -4978,6 +4983,7 @@ async def set_job_episode_namespace(
             status_code=409,
             detail="Episode numbering can only be changed while the disc is in review.",
         )
+    is_retry = (job.episode_namespace or "tmdb") == request.namespace
 
     # The job is read through the request session (get_session, via
     # get_job_or_404), never a module-level async_session: unit tests redirect
@@ -5010,10 +5016,12 @@ async def set_job_episode_namespace(
                     detail="The show's seasons could not be listed; numbering was not changed.",
                 )
         try:
-            if seasons is None:
-                await svc.switch_job_namespace(job_id, request.namespace)
-            else:
-                await svc.switch_job_namespace(job_id, request.namespace, seasons=seasons)
+            # A retry keeps the numbering it has; only a real move rewrites it.
+            if not is_retry:
+                if seasons is None:
+                    await svc.switch_job_namespace(job_id, request.namespace)
+                else:
+                    await svc.switch_job_namespace(job_id, request.namespace, seasons=seasons)
         except svc.TvdbUnavailableError:
             raise HTTPException(
                 status_code=503,
@@ -5214,9 +5222,22 @@ _LLM_TITLE_CONTEXT_FIELDS = (
 
 
 async def _match_and_persist_llm_suggestion(
-    job_id: int, title_id: int, *, force: bool
+    job_id: int, title_id: int, *, force: bool, season: int | None = None
 ) -> dict | JSONResponse:
-    """Own the DB sessions so inference can outlive a disconnected HTTP caller."""
+    """Own the DB sessions so inference can outlive a disconnected HTTP caller.
+
+    ``season`` is the one picked on the review page for a job whose season was
+    never detected (#935). It is saved on the job before matching, so the match,
+    the accepted code and every later step agree on it; a known season is never
+    overridden. It is saved even when this request then returns a cached
+    suggestion or fails: the user chose it explicitly, and it is what the
+    roster, manual assignment and the next attempt need regardless.
+
+    Overlapping requests share one attempt (see ``llm_match_title``), so a
+    second request's ``season`` is ignored; it would be anyway, because the
+    first one has already made the season known.
+    """
+    from app.api.websocket import manager as ws_manager
     from app.database import async_session
 
     async with async_session() as session:
@@ -5224,6 +5245,30 @@ async def _match_and_persist_llm_suggestion(
         title = await session.get(DiscTitle, title_id)
         if not job or not title or title.job_id != job_id:
             raise HTTPException(status_code=404, detail="Title not found")
+        if season is not None and job.detected_season is None:
+            # Written by a conditional UPDATE and read back from the row, never
+            # copied onto ``job`` in Python: the job object feeds TMDB URLs, and
+            # the row is the value every later step reads anyway. The WHERE
+            # makes "only while unknown, only a TV disc in review" atomic.
+            saved = await session.execute(
+                update(DiscJob)
+                .where(
+                    DiscJob.id == job_id,
+                    DiscJob.detected_season.is_(None),
+                    DiscJob.content_type == ContentType.TV,
+                    DiscJob.state == JobState.REVIEW_NEEDED,
+                )
+                .values(detected_season=season, updated_at=datetime.now(UTC))
+                .execution_options(synchronize_session=False)
+            )
+            await session.commit()
+            await session.refresh(job)
+            await session.refresh(title)
+            if saved.rowcount == 1:
+                # Other open tabs and the dashboard card pick up the season too.
+                await ws_manager.broadcast_job_update(
+                    job_id, job.state.value, detected_season=job.detected_season
+                )
         existing = json.loads(title.match_details or "{}")
         cached = existing.get("llm_suggestion")
         if cached and not force:
@@ -5312,11 +5357,14 @@ async def llm_match_title(
     force: bool = Query(False),
     job: DiscJob = Depends(get_job_or_404),
     session: AsyncSession = Depends(get_session),
+    season: Annotated[int | None, Query(ge=1, le=100)] = None,
 ):
     """Return the saved suggestion, or run matching with the current AI settings.
 
     ``force=true`` replaces a saved suggestion on success. Overlapping requests
     for the same title share one attempt, including forced retries and failures.
+    ``season`` supplies the season for a job that has none (#935); see
+    ``_match_and_persist_llm_suggestion``.
     """
     title = await session.get(DiscTitle, title_id)
     if not title or title.job_id != job.id:
@@ -5329,7 +5377,7 @@ async def llm_match_title(
         task = _llm_match_tasks.get(key)
         if task is None:
             task = asyncio.create_task(
-                _match_and_persist_llm_suggestion(job.id, title_id, force=force),
+                _match_and_persist_llm_suggestion(job.id, title_id, force=force, season=season),
                 name=f"llm-match-{job.id}-{title_id}",
             )
             _llm_match_tasks[key] = task
