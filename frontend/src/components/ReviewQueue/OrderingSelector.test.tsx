@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -29,13 +30,36 @@ describe('OrderingSelector', () => {
         expect(onChange).toHaveBeenCalledWith('tvdb');
     });
 
-    it('selecting the already-active TheTVDB ordering is a no-op', async () => {
+    it('selecting the already-active TheTVDB ordering does not change the ordering', async () => {
         const current = effectiveOrdering({ current_ordering: 'tvdb', episode_source: 'tvdb' });
         expect(current).toBe('tvdb');
         const onChange = vi.fn();
         render(<OrderingSelector options={[AIRED, TVDB]} current={current} onChange={onChange} />);
         await userEvent.click(screen.getByRole('button', { name: /TheTVDB/ }));
         expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it.each([['tvdb', /TheTVDB/], ['aired', /Aired/]] as const)(
+        're-picking the active %s ordering retries matching (#936)',
+        async (current, name) => {
+            const onChange = vi.fn();
+            const onRetry = vi.fn();
+            render(<OrderingSelector options={[AIRED, TVDB]} current={current} onChange={onChange} onRetry={onRetry} />);
+            const active = screen.getByRole('button', { name });
+            expect(active).toHaveAttribute('title', expect.stringMatching(/re-run matching/i));
+            await userEvent.click(active);
+            expect(onRetry).toHaveBeenCalledTimes(1);
+            expect(onChange).not.toHaveBeenCalled();
+        },
+    );
+
+    it('a reselectable current ordering still changes the ordering rather than retrying', async () => {
+        const onChange = vi.fn();
+        const onRetry = vi.fn();
+        render(<OrderingSelector options={[AIRED, TVDB]} current="aired" reselectable="aired" onChange={onChange} onRetry={onRetry} />);
+        await userEvent.click(screen.getByRole('button', { name: /Aired/ }));
+        expect(onChange).toHaveBeenCalledWith('aired');
+        expect(onRetry).not.toHaveBeenCalled();
     });
 
     it('fires onChange for the current ordering when it is marked reselectable', async () => {

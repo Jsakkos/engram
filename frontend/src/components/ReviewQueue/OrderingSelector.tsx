@@ -15,20 +15,30 @@ export function OrderingSelector({
     current,
     onChange,
     reselectable,
+    onRetry,
 }: {
     options: OrderingOption[];
     current: string;
     onChange: (ordering: string) => void | Promise<void>;
     /** An ordering that fires onChange even when it is already `current`. */
     reselectable?: string;
+    /**
+     * Re-picking the active ordering re-runs matching in it (#936): after a
+     * failed cycle there is otherwise no way to retry short of switching to the
+     * other ordering and back. Without it, re-picking does nothing.
+     */
+    onRetry?: () => void | Promise<void>;
 }) {
     const [busy, setBusy] = useState(false);
 
     const handle = async (next: string) => {
-        if ((next === current && next !== reselectable) || busy) return;
+        if (busy) return;
+        const isRetry = next === current && next !== reselectable;
+        if (isRetry && !onRetry) return;
         setBusy(true);
         try {
-            await onChange(next);
+            if (isRetry) await onRetry!();
+            else await onChange(next);
         } finally {
             setBusy(false);
         }
@@ -69,9 +79,11 @@ export function OrderingSelector({
                             disabled={busy}
                             onClick={() => handle(opt.ordering)}
                             title={
-                                opt.diverges
-                                    ? `${opt.label} renumbers some episodes on this disc`
-                                    : opt.label
+                                selected && onRetry && opt.ordering !== reselectable
+                                    ? `Re-run matching in ${opt.label}`
+                                    : opt.diverges
+                                      ? `${opt.label} renumbers some episodes on this disc`
+                                      : opt.label
                             }
                             style={{
                                 fontFamily: sv.mono,
