@@ -489,6 +489,10 @@ Components use updated settings
   every disc in REVIEW_NEEDED instead of finalizing. Checked AFTER the escalation ladders
   (so the review opens with the matcher's best guess pre-filled) and gated on `has_matched`
   (a disc with nothing left to organize must not be parked, or the review page can't finish it).
+  Movies never reach `check_job_completion`: their gate is `_hold_movie_for_always_review` in
+  `JobManager._finalize_ripped_movie` (disc rips, post-rip identity answers and imports all end
+  there), after feature resolution. It moves "keep"-policy extras to the held state (is_extra +
+  REVIEW), because the review's Select deletes every other rip that is not held (#937).
 - **Disc backup**: `backup_before_rip` (bool, default false, `server_default 0`) plus
   `backup_path`. When on, `IDENTIFYING` hands the disc to `BACKING_UP`, which copies it
   whole to `<backup_path>` and then extracts from the copy, so the drive is released at

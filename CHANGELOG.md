@@ -27,6 +27,14 @@ All notable changes to Engram will be documented in this file.
   the drive until the rip starts, and the review button reads **Confirm & rip**. A disc in review
   after its rip says it was already ripped. The Discord notification makes the same distinction,
   with a **Confirm to Start Rip** headline and a **Rip** field (#927).
+- **Review every disc before organizing** now holds movies too. Movie discs and movie imports
+  went straight to the library with the setting on; they now wait in review with the feature
+  already selected, and any bonus tracks are kept unless you discard them (#937).
+- Importing a movie from a folder that already ends in its year, such as
+  `Mystery Man of the A-Bomb (2023)`, no longer adds the year again. Each re-import used to
+  grow the folder name by one more `(2023)` (#937).
+- A volume label ending in a Blu-ray or DVD disc number, such as `AP_MAN_OF_MYSTERY_BD01`, no
+  longer leaves a stray `B` (or `DV`) at the end of the title Engram searches TMDB for (#937).
 - **Try AI match** now works on a TV disc whose season was never detected. The season you pick
   on the review page is sent with the request and saved on the job, so the AI matches against
   that season instead of refusing with "no detected season". Pressing the button before picking

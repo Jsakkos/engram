@@ -1249,8 +1249,12 @@ class DiscAnalyst:
                     label = re.sub(pattern, "", label)
                     break
 
-            # Try to extract disc number
+            # Try to extract disc number. A media-type disc marker ("BD01", "DVD2")
+            # goes first: the bare D(\d+) below would otherwise take its "D01" and
+            # leave the "B" / "DV" stranded in the name ("AP_MAN_OF_MYSTERY_BD01"
+            # searched TMDB as "Ap Man Of Mystery B", #937).
             disc_patterns = [
+                r"\b(?:BD|DVD|BLURAY)\s*(\d+)\b",
                 r"D(\d+)",
                 r"DISC\s*(\d+)",
                 r"DISK\s*(\d+)",

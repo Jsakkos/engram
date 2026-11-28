@@ -236,6 +236,19 @@ class TestVolumeLabelParsing:
         assert disc == 2
         assert name is not None
 
+    def test_parse_bluray_disc_marker_leaves_no_stray_letter(self):
+        """#937: "BD01" is a Blu-ray disc number; the bare D-plus-digits pattern used to
+        take "D01" and leave "B" in the name sent to TMDB."""
+        name, season, disc = DiscAnalyst._parse_volume_label("AP_MAN_OF_MYSTERY_BD01")
+        assert name == "Ap Man Of Mystery"
+        assert season is None
+        assert disc == 1
+
+    def test_parse_dvd_disc_marker_leaves_no_stray_letters(self):
+        name, season, disc = DiscAnalyst._parse_volume_label("FIREFLY_DVD2")
+        assert name == "Firefly"
+        assert disc == 2
+
 
 class TestTmdbSignalIntegration:
     """Test Analyst behavior with TMDB signal."""

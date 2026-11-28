@@ -128,6 +128,12 @@ MOVIE_EXTRAS_REVIEW_REASON = (
     "Bonus tracks found. Keep or discard each extra, then select the feature."
 )
 
+# Review reason for a movie held only because "Review every disc before
+# organizing" is on (#937); the TV wording lives in check_job_completion.
+MOVIE_ALWAYS_REVIEW_REASON = (
+    "Manual review is on for every disc. Confirm the feature below, then select it to organize."
+)
+
 # Job-level failure wording that carries no diagnostic value on its own. A
 # force-advance may replace one of these with the specific reason it knows
 # (see _stamp_generic_failure_reason); anything else is left alone. "Cancelled
@@ -4421,6 +4427,9 @@ class JobManager:
                 if sent_to_review:
                     return
 
+            if await self._hold_movie_for_always_review(job, job_id, ripped_titles, session):
+                return
+
             # Single title flow (Standard Movie). Commit ORGANIZING and
             # release the session before the blocking organize so no DB
             # connection is held across it (mirrors the rip itself).
@@ -4800,6 +4809,98 @@ class JobManager:
         reason = MOVIE_EXTRAS_REVIEW_REASON
         await state_machine.transition_to_review(job, session, reason=reason, broadcast=False)
         await ws_manager.broadcast_job_update(job_id, JobState.REVIEW_NEEDED.value, error=reason)
+        return True
+
+    async def _hold_movie_for_always_review(
+        self,
+        job: DiscJob,
+        job_id: int,
+        ripped_titles: list[DiscTitle],
+        session,
+    ) -> bool:
+        """Park a settled movie disc in review when ``always_review`` is on (#937).
+
+        The TV twin of this gate lives in ``check_job_completion``, which a movie
+        never reaches: disc rips, post-rip identity answers and imports all end in
+        ``_finalize_ripped_movie``. Runs after feature resolution, so the review
+        opens with the machine's pick already selected.
+
+        Extras the "keep" policy left MATCHED are moved to the held state (is_extra
+        + REVIEW) that "ask" uses. The review's Select deletes every other rip that
+        is not held, so without this, confirming the feature would delete the
+        extras "keep" promised to file; held, they are kept unless discarded.
+
+        Returns True when the job was parked (caller stops).
+        """
+        from app.services.config_service import get_config
+
+        if not (await get_config()).always_review:
+            return False
+        feature = next((t for t in ripped_titles if t.is_selected), None)
+        if feature is None and ripped_titles:
+            # Same fallback _finalize_ripped_movie organizes with. Used only for the
+            # guard below and the log line; the reviewer's Select picks the feature.
+            feature = ripped_titles[0]
+        # Same idea as the TV gate's has_matched: only hold a disc that still has
+        # a file waiting to be organized, or the review page could not finish it.
+        if (
+            feature is None
+            or not feature.output_filename
+            or feature.state in (TitleState.COMPLETED, TitleState.FAILED)
+        ):
+            return False
+
+        held = [
+            t
+            for t in ripped_titles
+            if t is not feature
+            and t.is_extra
+            and t.output_filename
+            and t.state not in (TitleState.COMPLETED, TitleState.FAILED, TitleState.REVIEW)
+        ]
+        # The extras' hold and the job's REVIEW_NEEDED land in ONE commit (the
+        # transition commits the session). Holding first and committing apart
+        # would leave held extras on a job that never parked if the transition
+        # were refused; transitioning first would, after a crash in between,
+        # leave a parked job whose unheld extras the review's Select deletes.
+        prior = [(dt, dt.state, dt.match_details) for dt in held]
+        prior_reason = job.review_reason
+        marker = {"auto_sorted": "extras", "action": "review", "reason": "Not the main feature"}
+        for dt in held:
+            dt.state = TitleState.REVIEW
+            dt.match_details = _merge_match_details(dt.match_details, marker)
+            session.add(dt)
+
+        reason = MOVIE_ALWAYS_REVIEW_REASON
+        succeeded = await state_machine.transition_to_review(
+            job, session, reason=reason, broadcast=False
+        )
+        if not succeeded:
+            # Refused before any commit: undo the in-memory hold (and the reason
+            # transition_to_review set) so the organize that follows sees the
+            # titles exactly as they were.
+            for dt, state, details in prior:
+                dt.state = state
+                dt.match_details = details
+                session.add(dt)
+            job.review_reason = prior_reason
+            logger.warning(
+                f"Job {sanitize_log_value(job_id)}: always_review hold refused from "
+                f"{job.state.value}; organizing without review"
+            )
+            return False
+
+        for dt in held:
+            await ws_manager.broadcast_title_update(
+                job_id, dt.id, dt.state.value, is_extra=True, match_details=dt.match_details
+            )
+        await ws_manager.broadcast_job_update(
+            job_id, JobState.REVIEW_NEEDED.value, review_reason=reason
+        )
+        logger.info(
+            f"Job {sanitize_log_value(job_id)}: always_review enabled, holding movie "
+            f"(feature title {feature.title_index}, {len(held)} extra(s) held)"
+        )
         return True
 
     async def _resolve_movie_feature(self, job: DiscJob, ripped_titles: list[DiscTitle]):

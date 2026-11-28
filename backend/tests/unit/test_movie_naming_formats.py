@@ -139,3 +139,39 @@ class TestMovieFilePlaceholderValidation:
         )
         # edition is deliberately NOT valid on the folder format
         assert validate_naming_format("{title} {edition}", ALLOWED_MOVIE_PLACEHOLDERS) is not None
+
+
+class TestYearAlreadyInTitle:
+    """#937: a movie imported from an organized folder ("Name (2023)") carries the
+    year in its title; the "{title} ({year})" format must not add it again, or each
+    re-import grows the folder by one "(2023)"."""
+
+    def test_folder_does_not_repeat_the_year(self):
+        assert (
+            format_movie_folder("{title} ({year})", "Mystery Man of the A Bomb (2023)", 2023)
+            == "Mystery Man of the A Bomb (2023)"
+        )
+
+    def test_an_accumulated_run_collapses_to_one(self):
+        title = "Mystery Man of the A Bomb (2023) (2023) (2023)"
+        assert format_movie_folder("{title} ({year})", title, 2023) == (
+            "Mystery Man of the A Bomb (2023)"
+        )
+
+    def test_filename_does_not_repeat_the_year(self):
+        assert format_movie_filename("{title} ({year})", "Hairspray [2007]", 2007) == (
+            "Hairspray (2007)"
+        )
+
+    def test_a_different_year_is_kept(self):
+        assert format_movie_folder("{title} ({year})", "Hairspray (1988)", 2007) == (
+            "Hairspray (1988) (2007)"
+        )
+
+    def test_a_trailing_number_that_is_not_bracketed_is_kept(self):
+        assert format_movie_folder("{title} ({year})", "Blade Runner 2049", 2049) == (
+            "Blade Runner 2049 (2049)"
+        )
+
+    def test_a_format_without_year_leaves_the_title_alone(self):
+        assert format_movie_folder("{title}", "Hairspray (2007)", 2007) == "Hairspray (2007)"
