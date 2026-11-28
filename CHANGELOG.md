@@ -27,6 +27,13 @@ All notable changes to Engram will be documented in this file.
   the drive until the rip starts, and the review button reads **Confirm & rip**. A disc in review
   after its rip says it was already ripped. The Discord notification makes the same distinction,
   with a **Confirm to Start Rip** headline and a **Rip** field (#927).
+- A failed rip now says why. The error names the title, MakeMKV's exit code and the last
+  messages MakeMKV printed, instead of ending in an empty `Command failed (...):` (#939).
+  The job's `rip.log` in the diagnostics bundle now records every MakeMKV command with its
+  output and exit code, including the per-title retry and any re-rip.
+- A rip where MakeMKV finished without writing any video file now fails as a rip, saying what
+  was asked for and what the staging folder held. Before, a movie went on to be organized and
+  failed with a bare "No video files found in staging directory" (#932).
 - Speech recognition works again in the Linux downloads. The v0.45 Linux builds were made on a
   newer system than Ubuntu 24.04 and shipped a copy of one of its core system libraries, so on
   Ubuntu 24.04 (and other distributions with an older glibc) faster-whisper failed to load, no
