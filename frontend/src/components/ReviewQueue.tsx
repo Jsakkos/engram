@@ -260,6 +260,21 @@ function ReviewQueue() {
         navigate('/');
     };
 
+    // Re-picking the active ordering (#936): re-download references and
+    // re-match in the numbering the job already uses, then hand off to the
+    // dashboard like any other re-match. The backend treats a same-namespace
+    // request as a retry and leaves the numbering and show preference alone.
+    const handleOrderingRetry = async () => {
+        if (!job) return;
+        setOrderingError(null);
+        try {
+            await switchNamespace(job.episode_namespace ?? 'tmdb');
+        } catch (e) {
+            console.error('Failed to retry matching', e);
+            setOrderingError(e instanceof Error ? e.message : 'Could not restart matching. Please try again.');
+        }
+    };
+
     const handleOrderingChange = async (ordering: string) => {
         if (!roster?.show_id) return;
         setOrderingError(null);
@@ -540,10 +555,24 @@ function ReviewQueue() {
     const handleTryLLMMatch = async (titleId: number, force = false) => {
         if (!jobId) return;
         setError(null);
+        // No detected season (#935): the AI matches within one season, so it
+        // needs the picker's choice, which the backend then saves on the job.
+        // Without one, say so here rather than send a request that cannot run.
+        const pickedSeason = job?.detected_season == null ? seasonOverride : null;
+        if (job?.detected_season == null && pickedSeason == null) {
+            setLlmFeedback((prev) => ({
+                ...prev,
+                [titleId]: llmResultToFeedback({ suggestion: null, reason: 'no_season' }),
+            }));
+            return;
+        }
         setLlmFeedback((prev) => ({ ...prev, [titleId]: null }));
         setLlmMatchingIds((current) => new Set(current).add(titleId));
         try {
-            const result = await runLLMMatch(parseInt(jobId), titleId, { force });
+            const result = await runLLMMatch(parseInt(jobId), titleId, {
+                force,
+                ...(pickedSeason != null ? { season: pickedSeason } : {}),
+            });
             if (currentJobIdRef.current !== jobId) return;
             if (result.reason === 'context_changed') {
                 setSeasonOverride(null);
@@ -1320,6 +1349,7 @@ function ReviewQueue() {
                             options={roster.ordering_options}
                             current={effectiveOrdering(roster)}
                             onChange={handleOrderingChange}
+                            onRetry={handleOrderingRetry}
                             reselectable={
                                 roster.current_ordering === 'tvdb' && roster.episode_source !== 'tvdb'
                                     ? 'aired'

@@ -197,6 +197,92 @@ async def test_failed_refresh_preserves_previous_suggestion(
     assert (await saved_details(title.id))["llm_suggestion"] == PREVIOUS
 
 
+async def _clear_season(job_id):
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        job.detected_season = None
+        await session.commit()
+
+
+async def _saved_season(job_id):
+    async with _unit_session_factory() as session:
+        return (await session.get(DiscJob, job_id)).detected_season
+
+
+@pytest.mark.asyncio
+async def test_season_picked_in_review_is_saved_and_used(client, review_title, monkeypatch):
+    """#935: a job with no detected season takes the season picked on the review
+    page, keeps it, and matches against it instead of answering no_season."""
+    job, title = review_title
+    await _clear_season(job.id)
+    seen = {}
+
+    async def run(*, title, job):
+        seen["season"] = job.detected_season
+        return routes.LLMMatchOutcome.ok(SUGGESTION)
+
+    monkeypatch.setattr(routes, "_run_llm_match_for_title", run)
+    response = await client.post(
+        f"/api/jobs/{job.id}/titles/{title.id}/llm-match?force=true&season=2"
+    )
+    assert response.status_code == 200
+    assert response.json() == {"suggestion": SUGGESTION, "reason": None}
+    assert seen["season"] == 2
+    assert await _saved_season(job.id) == 2
+
+
+@pytest.mark.asyncio
+async def test_picked_season_never_overrides_a_known_season(client, review_title, monkeypatch):
+    job, title = review_title
+    seen = {}
+
+    async def run(*, title, job):
+        seen["season"] = job.detected_season
+        return routes.LLMMatchOutcome.ok(SUGGESTION)
+
+    monkeypatch.setattr(routes, "_run_llm_match_for_title", run)
+    response = await client.post(
+        f"/api/jobs/{job.id}/titles/{title.id}/llm-match?force=true&season=3"
+    )
+    assert response.status_code == 200
+    assert seen["season"] == 1
+    assert await _saved_season(job.id) == 1
+
+
+@pytest.mark.asyncio
+async def test_seasonless_job_without_a_pick_still_reports_no_season(
+    client, review_title, monkeypatch
+):
+    job, title = review_title
+    await _clear_season(job.id)
+    from app.services import config_service
+
+    monkeypatch.setattr(
+        config_service,
+        "get_config",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                ai_episode_matching_enabled=True, ai_provider="lmstudio", ai_api_key=""
+            )
+        ),
+    )
+    response = await client.post(f"/api/jobs/{job.id}/titles/{title.id}/llm-match?force=true")
+    assert response.json() == {"suggestion": None, "reason": "no_season"}
+    assert await _saved_season(job.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("season", [0, -1])
+async def test_invalid_picked_season_is_rejected(client, review_title, season):
+    job, title = review_title
+    await _clear_season(job.id)
+    response = await client.post(
+        f"/api/jobs/{job.id}/titles/{title.id}/llm-match?force=true&season={season}"
+    )
+    assert response.status_code == 422
+    assert await _saved_season(job.id) is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
 @pytest.mark.parametrize("reason", [None, "no_match", "llm_error", "internal_error"])
@@ -258,11 +344,11 @@ async def test_forced_retry_does_not_reuse_a_concurrent_cache_lookup(review_titl
     started, release, joined = asyncio.Event(), asyncio.Event(), asyncio.Event()
     match_and_persist = routes._match_and_persist_llm_suggestion
 
-    async def delayed_lookup(job_id, title_id, *, force):
+    async def delayed_lookup(job_id, title_id, *, force, season=None):
         if not force:
             started.set()
             await release.wait()
-        return await match_and_persist(job_id, title_id, force=force)
+        return await match_and_persist(job_id, title_id, force=force, season=season)
 
     run = AsyncMock(return_value=routes.LLMMatchOutcome.ok(SUGGESTION))
     monkeypatch.setattr(routes, "_match_and_persist_llm_suggestion", delayed_lookup)

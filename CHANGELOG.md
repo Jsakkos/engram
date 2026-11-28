@@ -26,6 +26,14 @@ All notable changes to Engram will be documented in this file.
   the drive until the rip starts, and the review button reads **Confirm & rip**. A disc in review
   after its rip says it was already ripped. The Discord notification makes the same distinction,
   with a **Confirm to Start Rip** headline and a **Rip** field (#927).
+- **Try AI match** now works on a TV disc whose season was never detected. The season you pick
+  on the review page is sent with the request and saved on the job, so the AI matches against
+  that season instead of refusing with "no detected season". Pressing the button before picking
+  a season now asks you to pick one first (#935).
+- Clicking the episode ordering that is already selected on the review page now retries
+  matching: it downloads the reference subtitles again and re-matches in that ordering, without
+  changing the numbering. Before, the click did nothing, so after a failed match you had to
+  switch to the other ordering and back (#936).
 
 ## [0.45.2] - 2026-11-18
 

@@ -77,7 +77,7 @@ export async function apiFetchBlob(input: RequestInfo | URL, init?: RequestInit)
  *   - `"ai_disabled"` — AI episode matching is turned off in config.
  *   - `"not_configured"` — enabled but no AI API key is set.
  *   - `"no_show"` — the job has no detected show title.
- *   - `"no_season"` — the job has no detected season.
+ *   - `"no_season"` — the job has no detected season and the request carried none.
  *   - `"show_not_found"` — the show could not be resolved on TMDB.
  *   - `"no_match"` — the model ran but produced no confident episode.
  * - **503** — `runLLMMatch` THROWS `ApiError`; retryable operational failures.
@@ -114,10 +114,16 @@ export interface LLMMatchResult {
 export async function runLLMMatch(
   jobId: number,
   titleId: number,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; season?: number } = {},
 ): Promise<LLMMatchResult> {
+  // `season` is the review page's pick for a job with no detected season (#935);
+  // the backend saves it on the job. A known season is never overridden.
+  const params = new URLSearchParams();
+  if (options.force) params.set('force', 'true');
+  if (options.season != null) params.set('season', String(options.season));
+  const query = params.toString();
   return apiFetch<LLMMatchResult>(
-    `/api/jobs/${jobId}/titles/${titleId}/llm-match${options.force ? '?force=true' : ''}`,
+    `/api/jobs/${jobId}/titles/${titleId}/llm-match${query ? `?${query}` : ''}`,
     { method: 'POST' },
   );
 }

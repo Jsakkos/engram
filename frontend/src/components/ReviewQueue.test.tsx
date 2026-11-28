@@ -293,6 +293,82 @@ describe('ReviewQueue AI provider availability', () => {
     });
 });
 
+describe('ReviewQueue season-less recovery (#935)', () => {
+    beforeEach(() => vi.unstubAllGlobals());
+    afterEach(() => vi.unstubAllGlobals());
+    const ai = { ai_episode_matching_enabled: true, ai_provider: 'lmstudio', ai_api_key: '' };
+
+    it('sends the season picked on the page with the AI match request', async () => {
+        mockBackend({ tmdb_id: 1408, detected_season: null }, ai);
+        renderPage();
+        const button = await screen.findByRole('button', { name: /try ai match/i });
+        await waitFor(() => expect(button).toBeEnabled());
+        fireEvent.change(screen.getByLabelText('Season'), { target: { value: '2' } });
+        fireEvent.click(button);
+        await waitFor(() =>
+            expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toContain(
+                '/api/jobs/1/titles/1/llm-match?season=2',
+            ),
+        );
+    });
+
+    it('asks for a season instead of sending a request that cannot run', async () => {
+        mockBackend({ tmdb_id: 1408, detected_season: null }, ai);
+        renderPage();
+        const button = await screen.findByRole('button', { name: /try ai match/i });
+        await waitFor(() => expect(button).toBeEnabled());
+        fireEvent.click(button);
+        expect(await screen.findByText(/pick this disc's season above/i)).toBeInTheDocument();
+        expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/llm-match'))).toBe(false);
+    });
+});
+
+describe('ReviewQueue ordering retry (#936)', () => {
+    beforeEach(() => vi.unstubAllGlobals());
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each(['tmdb', 'tvdb'] as const)(
+        're-picking the active ordering re-runs matching in the %s numbering',
+        async (namespace) => {
+            const roster = {
+                available: true,
+                show_id: 1408,
+                episodes: [],
+                episode_source: namespace,
+                current_ordering: namespace === 'tvdb' ? 'tvdb' : 'aired',
+                ordering_available: true,
+                ordering_diverges: true,
+                ordering_options: [
+                    { ordering: 'aired', label: 'Aired Order', tmdb_type: 1, diverges: false, projection: {} },
+                    { ordering: 'tvdb', label: 'TheTVDB', tmdb_type: 0, diverges: true, projection: {} },
+                ],
+            };
+            const calls: Array<[string, RequestInit | undefined]> = [];
+            vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+                calls.push([url, init]);
+                const body = url.endsWith('/titles')
+                    ? [title(1), title(2)]
+                    : url.includes('/season-roster')
+                      ? roster
+                      : url.startsWith('/api/config')
+                        ? { tmdb_configured: true }
+                        : url.includes('/episode-namespace')
+                          ? {}
+                          : { id: 1, state: 'review_needed', content_type: 'tv', detected_title: 'House', detected_season: 2, tmdb_id: 1408, episode_namespace: namespace };
+                return { ok: true, status: 200, json: async () => body, text: async () => '' };
+            }));
+            renderPage();
+            const active = await screen.findByRole('button', { name: namespace === 'tvdb' ? /TheTVDB/ : /Aired Order/ });
+            fireEvent.click(active);
+            await waitFor(() => {
+                const post = calls.find(([url]) => url === '/api/jobs/1/episode-namespace');
+                expect(post).toBeDefined();
+                expect(JSON.parse(String(post![1]!.body))).toEqual({ namespace });
+            });
+        },
+    );
+});
+
 describe('ReviewQueue identity step (#715)', () => {
     beforeEach(() => vi.unstubAllGlobals());
     afterEach(() => vi.unstubAllGlobals());
