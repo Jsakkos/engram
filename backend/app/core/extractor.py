@@ -23,7 +23,7 @@ from app.core.analyst import TitleInfo
 from app.core.disc_source import NOSCAN, DiscSource, SourceKind
 from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError
 from app.core.languages import normalize_language
-from app.core.media_formats import glob_media, is_hidden_file
+from app.core.media_formats import describe_staging_contents, glob_media, is_hidden_file
 from app.core.security import sanitize_log_value
 
 logger = logging.getLogger(__name__)
@@ -449,6 +449,102 @@ def _last_msg_text(output: str) -> str | None:
     return last
 
 
+# Robot-mode line prefixes. Anything else in a rip's output is plain text, which
+# (with stderr merged into stdout) is where a crash or library error lands.
+_ROBOT_PREFIXES = (
+    "MSG:",
+    "PRGV:",
+    "PRGC:",
+    "PRGT:",
+    "DRV:",
+    "TCOUNT:",
+    "CINFO:",
+    "TINFO:",
+    "SINFO:",
+)
+# MSG:1005 is the "MakeMKV vX started" banner: true of every run, never the reason.
+_UNINFORMATIVE_MSG_CODES = frozenset({"1005"})
+# How many trailing messages a rip failure quotes.
+RIP_FAILURE_MESSAGE_TAIL = 3
+RIP_LOG_HINT = "The raw MakeMKV output is in this job's diagnostics bundle (rip.log)."
+
+
+def makemkv_message_tail(lines: list[str], limit: int = RIP_FAILURE_MESSAGE_TAIL) -> list[str]:
+    """The last ``limit`` distinct things MakeMKV said, oldest first.
+
+    Reads the human text of MSG lines plus any plain (non-robot) line, which is
+    stderr output once it is merged into stdout. With ``-r`` makemkvcon reports
+    every error on stdout as a MSG line, so stderr alone is nearly always empty
+    (#939). The last messages before an exit are the ones that explain it
+    ("Failed to save title ...", "Copy complete. 0 titles saved, 1 failed.").
+    """
+    texts: list[str] = []
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("MSG:"):
+            code = line[4:].split(",", 1)[0]
+            m = _MSG_TEXT_RE.match(line)
+            if not m or code in _UNINFORMATIVE_MSG_CODES:
+                continue
+            text = m.group(1).strip()
+        elif line.startswith(_ROBOT_PREFIXES) or line.startswith("#"):
+            continue
+        else:
+            text = line
+        if text:
+            texts.append(text)
+    tail: list[str] = []
+    for text in reversed(texts):
+        if text not in tail:
+            tail.append(text)
+        if len(tail) >= limit:
+            break
+    return list(reversed(tail))
+
+
+def _rip_target(title_index: int | None) -> str:
+    return "the disc (all titles)" if title_index is None else f"title {title_index}"
+
+
+def describe_rip_exit(returncode: int) -> str:
+    """``exit code N``, naming the crash when the code means one."""
+    crash = describe_crash_exit(returncode)
+    return f"exit code {returncode}, {crash}" if crash else f"exit code {returncode}"
+
+
+def format_rip_failure(title_index: int | None, returncode: int, lines: list[str]) -> str:
+    """A user-facing error for a makemkvcon rip command that exited non-zero."""
+    message = f"MakeMKV could not rip {_rip_target(title_index)} ({describe_rip_exit(returncode)})"
+    tail = makemkv_message_tail(lines)
+    message += f". MakeMKV said: {' | '.join(tail)}" if tail else ", with no message"
+    return f"{message}. {RIP_LOG_HINT}"
+
+
+def format_no_output_failure(
+    title_indices: list[int] | None, returncode: int, lines: list[str], output_dir: Path
+) -> str:
+    """A user-facing error for a rip that ended without writing any video file.
+
+    makemkvcon can exit 0 having saved nothing (a title it would not open, a
+    write it could not make). Reporting that as success sent movies on to the
+    organizer, which failed with a bare "No video files found" (#932).
+    """
+    if title_indices:
+        target = "title(s) " + ", ".join(str(i) for i in title_indices)
+    else:
+        target = _rip_target(None)
+    message = (
+        f"MakeMKV finished ripping {target} ({describe_rip_exit(returncode)}) "
+        f"without writing any video file: {describe_staging_contents(output_dir)}"
+    )
+    tail = makemkv_message_tail(lines)
+    if tail:
+        message += f". MakeMKV said: {' | '.join(tail)}"
+    return f"{message}. {RIP_LOG_HINT}"
+
+
 def should_abort_all_pass(
     opened_native: int,
     disc_title_map: dict[int, int] | None,
@@ -749,11 +845,15 @@ class TitleCompletionDetector:
         self._stable_counts.pop(fname, None)
 
 
-def _save_makemkv_log(log_path: Path, content: str) -> None:
-    """Save MakeMKV output to a log file for TheDiscDB contributions."""
+def _save_makemkv_log(log_path: Path, content: str, *, append: bool = False) -> None:
+    """Save MakeMKV output to a per-job log file (collected by the diagnostics bundle)."""
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        log_path.write_text(content, encoding="utf-8")
+        if append and log_path.exists():
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write("\n" + content)
+        else:
+            log_path.write_text(content, encoding="utf-8")
         logger.debug(f"Saved MakeMKV log to {log_path}")
     except OSError as e:
         logger.warning(f"Failed to save MakeMKV log to {log_path}: {e}")
@@ -1142,6 +1242,7 @@ class MakeMKVExtractor:
         *,
         job_id: int = 0,
         disc_title_map: dict[int, int] | None = None,
+        log_append: bool = False,
     ) -> RipResult:
         """Rip selected titles from a disc.
 
@@ -1161,6 +1262,9 @@ class MakeMKVExtractor:
                 skips have left no wanted title on the disc (see
                 ``should_abort_all_pass``). Ignored when ``title_indices`` is
                 given — a per-title pass drops skipped indices command-by-command.
+            log_append: Append this rip's output to an existing ``rip.log``
+                instead of replacing it, so a recovery pass keeps the first
+                pass's output beside its own.
 
         Returns:
             RipResult with success status and output files
@@ -1183,6 +1287,7 @@ class MakeMKVExtractor:
                 log_dir=log_dir,
                 job_id=job_id,
                 disc_title_map=disc_title_map,
+                log_append=log_append,
             )
 
     async def _rip_titles_unlocked(
@@ -1197,6 +1302,7 @@ class MakeMKVExtractor:
         *,
         job_id: int = 0,
         disc_title_map: dict[int, int] | None = None,
+        log_append: bool = False,
     ) -> RipResult:
         """Internal rip implementation (caller must hold the source lock)."""
         self._cancelled_jobs.discard(job_id)
@@ -1223,6 +1329,12 @@ class MakeMKVExtractor:
 
         output_lines: list[str] = []
         output_files: list[Path] = []
+        # rip.log body: each command's argv, its output and its exit code, so a
+        # failure is diagnosable from the diagnostics bundle alone (#939).
+        log_sections: list[str] = []
+        # Commands that actually started a makemkvcon process (a user skip of
+        # every queued title starts none, and is not a "wrote nothing" failure).
+        commands_run = [0]
 
         # Filesystem-based title completion detection. The detector reports a
         # title complete only when MakeMKV has provably moved on (a later file
@@ -1505,14 +1617,23 @@ class MakeMKVExtractor:
                         f"{' '.join(cmd)}"
                     )
 
+                    # stderr is merged into stdout: it is read in the same loop,
+                    # so it can neither fill an unread pipe nor be lost when a
+                    # failure is reported, and it lands in rip.log in order. An
+                    # explicit UTF-8 decode keeps a non-UTF-8 locale (or a disc
+                    # name in another encoding) from killing the reader.
                     process = subprocess.Popen(
                         cmd,
                         stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
                         text=True,
+                        encoding="utf-8",
+                        errors="replace",
                         bufsize=1,  # Line buffered
                     )
                     self._processes[job_id] = process
+                    commands_run[0] += 1
+                    cmd_output_start = len(output_lines)
 
                     # Start stall watchdog thread if timeout is configured
                     watchdog_thread = None
@@ -1603,6 +1724,17 @@ class MakeMKVExtractor:
                     if watchdog_thread is not None:
                         watchdog_thread.join(timeout=2.0)
 
+                    cmd_lines = output_lines[cmd_output_start:]
+                    log_sections.append(
+                        "\n".join(
+                            [
+                                f"# argv: {' '.join(cmd)}",
+                                *cmd_lines,
+                                f"# exit code: {process.returncode}",
+                            ]
+                        )
+                    )
+
                     if aborted_for_skip[0]:
                         # The 'all' pass was terminated to honor a mid-rip skip.
                         # Delete only the title MakeMKV was actively writing plus
@@ -1649,7 +1781,6 @@ class MakeMKVExtractor:
 
                     if process.returncode != 0:
                         was_stall = current_title_idx in stalled_commands
-                        stderr = process.stderr.read() if process.stderr else ""
 
                         if was_stall:
                             # Stall detected — delete incomplete file, continue
@@ -1705,7 +1836,13 @@ class MakeMKVExtractor:
                             # Don't break — continue to next command
                             continue
 
-                        combined_stderr += f"\nCommand failed ({cmd}): {stderr}"
+                        logger.warning(
+                            f"Rip command failed with {describe_rip_exit(process.returncode)}: "
+                            f"{' '.join(cmd)}"
+                        )
+                        combined_stderr = format_rip_failure(
+                            title_index, process.returncode, cmd_lines
+                        )
                         final_returncode = process.returncode
                         # If one fails in a loop, should we stop? Yes, probably.
                         if len(commands) > 1:
@@ -1764,9 +1901,9 @@ class MakeMKVExtractor:
 
             logger.debug(f"Rip completed with return code {returncode}")
 
-            # Save rip log for TheDiscDB contributions
-            if log_dir and output_lines:
-                _save_makemkv_log(log_dir / "rip.log", "\n".join(output_lines))
+            # Save the rip log for the diagnostics bundle.
+            if log_dir and log_sections:
+                _save_makemkv_log(log_dir / "rip.log", "\n".join(log_sections), append=log_append)
 
             # Checked before _cancelled_jobs: eject_abort populates BOTH sets, so
             # a cancel-first check would misreport every eject as a cancel.
@@ -1831,6 +1968,15 @@ class MakeMKVExtractor:
             # Find all MKV files in output directory if none tracked
             if not output_files:
                 output_files = list(glob_media(output_dir, "*.mkv"))
+
+            if not output_files and not stalled and commands_run[0]:
+                # makemkvcon exited cleanly having written nothing. That is a
+                # failed rip, not a successful one with zero titles (#932).
+                message = format_no_output_failure(
+                    title_indices, returncode, output_lines, output_dir
+                )
+                logger.warning(f"Rip produced no output: {message}")
+                return RipResult(success=False, output_files=[], error_message=message)
 
             if stalled:
                 logger.warning(f"Ripping complete with {len(stalled)} stalled title(s) skipped")

@@ -21,6 +21,7 @@ from pathlib import Path
 
 from app.core.media_formats import (
     IMPORTABLE_VIDEO_EXTENSIONS,
+    describe_staging_contents,
     is_macos_metadata_file,
     library_suffix,
     list_video_files,
@@ -755,7 +756,10 @@ def organize_movie(
                 "main_file": None,
                 "extras": [],
                 "extras_mapping": {},
-                "error": "No video files found in staging directory",
+                "error": (
+                    "No video files found in staging directory: "
+                    f"{describe_staging_contents(staging_dir)}"
+                ),
             }
 
     # Clean the movie name unless the caller says it is already canonical.

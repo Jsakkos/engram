@@ -105,3 +105,18 @@ def list_video_files(directory: Path) -> list[Path]:
         return sorted(p for p in directory.iterdir() if p.is_file() and is_importable_video(p))
     except OSError:
         return []
+
+
+def describe_staging_contents(output_dir: Path, limit: int = 5) -> str:
+    """What sits in a folder that holds no video, for an error message (#932)."""
+    if not output_dir.exists():
+        return f"the staging folder {output_dir} does not exist"
+    try:
+        names = sorted(p.name for p in output_dir.iterdir())
+    except OSError as e:
+        return f"the staging folder {output_dir} could not be read ({e})"
+    if not names:
+        return f"the staging folder {output_dir} is empty"
+    shown = ", ".join(names[:limit])
+    more = f" and {len(names) - limit} more" if len(names) > limit else ""
+    return f"the staging folder {output_dir} holds {len(names)} other file(s): {shown}{more}"
