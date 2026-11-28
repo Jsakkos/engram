@@ -7,3 +7,4 @@ Engram is built primarily by its maintainer, but these community contributors ha
 - [@sinaiko0212](https://github.com/sinaiko0212) — first contribution: v0.44.1
 - [@wintheriscomming](https://github.com/wintheriscomming) — first contribution: v0.45.0
 - [@BrendanoElTaco](https://github.com/BrendanoElTaco) — first contribution: v0.45.1
+- [@mkronenfeld](https://github.com/mkronenfeld) — first contribution: v0.46.0
