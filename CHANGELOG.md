@@ -58,6 +58,10 @@ All notable changes to Engram will be documented in this file.
   baseline before release. When speech recognition cannot load, the dashboard's ASR badge now
   says **ASR: unavailable** and shows why, instead of reporting a working CPU runtime.
 
+### Changed
+
+- Updated the database library to SQLAlchemy 2.1. Nothing changes in how Engram behaves (#878).
+
 ## [0.45.2] - 2026-11-18
 
 _Highlights: discs identified by TheDiscDB get each episode on the right track again, complete Blu-ray rips are no longer mistaken for truncated ones, AI matching works with LM Studio and Ollama, German shows matched in German go to review far less often, and the TheTVDB numbering suggestion can be accepted on a disc with no known season._
