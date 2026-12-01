@@ -411,13 +411,17 @@ def _discdb_origin(source: str) -> str:
     return "disc network" if source == "network_disc" else "TheDiscDB"
 
 
-def _apply_discdb_disagreement(title: "DiscTitle", disagreement: dict) -> None:
+def _apply_discdb_disagreement(
+    title: "DiscTitle", disagreement: dict, conjoined_hint: int | None = None
+) -> None:
     """Write a mapping disagreement into a held title's match_details.
 
     An error the matcher already set keeps the error slot (and its message); the
     two candidates are recorded either way. When the mapping names an episode it
     is kept in discdb_match_details too, the plain form try_discdb_assignment
-    stores, so the review's match-source toggle can apply it.
+    stores, so the review's match-source toggle can apply it; but not for a
+    conjoined track, which a single episode code must never be committed for
+    (as with the disc-order fallback).
     """
     details = _title_details(title)
     if details.get("error"):
@@ -426,7 +430,7 @@ def _apply_discdb_disagreement(title: "DiscTitle", disagreement: dict) -> None:
         details.update(disagreement)
     title.match_details = json.dumps(details)
     record = disagreement["discdb_disagreement"]
-    if record.get("discdb_episode"):
+    if record.get("discdb_episode") and not conjoined_hint:
         title.discdb_match_details = json.dumps(
             {
                 "source": record["discdb_source"],
@@ -1147,9 +1151,10 @@ class MatchingCoordinator:
         asr_claim = f"The audio match says {asr_code} ({result.confidence:.0%} confidence)"
         record = {"asr_episode": asr_code, "asr_confidence": result.confidence}
 
-        if mapping.title_type not in DISCDB_CONTENT_TYPES:
+        title_type = mapping.title_type or ""
+        if title_type not in DISCDB_CONTENT_TYPES:
             listed = {"Extra": "an extra", "": "a title with no episode"}.get(
-                mapping.title_type, f"a {mapping.title_type} title"
+                title_type, f"a {title_type} title"
             )
             return {
                 "error": DISCDB_DISAGREEMENT_ERROR_CODE,
@@ -1161,7 +1166,7 @@ class MatchingCoordinator:
                 "discdb_disagreement": {
                     **record,
                     "discdb_episode": None,
-                    "discdb_title_type": mapping.title_type,
+                    "discdb_title_type": title_type,
                     "discdb_source": source,
                 },
             }
@@ -2333,9 +2338,9 @@ class MatchingCoordinator:
                     # surface its candidate for confirmation, never auto-organize.
                     title.state = TitleState.REVIEW
                     # Already held: record a contradicting mapping so the review
-                    # page shows it beside the matcher's guess.
-                    if not advisory:
-                        disagreement = self._discdb_disagreement(job_id, title, job, result)
+                    # page shows it beside the matcher's guess, a manual re-match's
+                    # candidate included.
+                    disagreement = self._discdb_disagreement(job_id, title, job, result)
 
                     _why = (
                         "advisory (manual re-match)"
@@ -2502,7 +2507,7 @@ class MatchingCoordinator:
                     title.match_details = None
 
                 if disagreement:
-                    _apply_discdb_disagreement(title, disagreement)
+                    _apply_discdb_disagreement(title, disagreement, conjoined_hint)
 
                 if advisory:
                     # Stamp the user-initiated re-match as a deliberate

@@ -443,6 +443,7 @@ async def _match_against_mapping(
     namespace: str | None = None,
     crosswalk: str | None = None,
     conjoined_hint: int | None = None,
+    advisory: bool = False,
 ) -> DiscTitle:
     """Run one ASR result through _match_single_file_inner beside one mapping.
 
@@ -470,7 +471,11 @@ async def _match_against_mapping(
     mappings = {job.id: [mapping]} if mapping is not None else {}
     coordinator = _make_coordinator(monkeypatch, discdb_mappings=mappings)
     await coordinator._match_single_file_inner(
-        job.id, title.id, Path("/tmp/staging/test/title_t00.mkv"), conjoined_hint=conjoined_hint
+        job.id,
+        title.id,
+        Path("/tmp/staging/test/title_t00.mkv"),
+        conjoined_hint=conjoined_hint,
+        advisory=advisory,
     )
     async with _unit_session_factory() as session:
         return await session.get(DiscTitle, title.id)
@@ -621,6 +626,33 @@ async def test_a_runtime_hint_the_multi_episode_review_declines_is_still_compare
     assert title.state == TitleState.REVIEW
     details = json.loads(title.match_details)
     assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
+
+
+@pytest.mark.asyncio
+async def test_a_manual_rematch_keeps_the_contradicting_mapping(monkeypatch):
+    """A user's re-match that returns the contradicted episode again still names
+    TheDiscDB's answer on the review page, so it can't be confirmed unawares."""
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    title = await _match_against_mapping(
+        monkeypatch, _episode_mapping(9), episode_code="S01E01", confidence=0.85, advisory=True
+    )
+    assert title.state == TitleState.REVIEW
+    details = json.loads(title.match_details)
+    assert details["forced_review"] is True
+    assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
+    assert details["discdb_disagreement"]["discdb_episode"] == "S01E09"
+
+
+@pytest.mark.asyncio
+async def test_a_conjoined_track_gets_no_single_episode_toggle(monkeypatch):
+    """A track that may hold two episodes records the disagreement, but the review
+    page's toggle must not offer to commit the mapping's single episode code."""
+    title = await _match_against_mapping(
+        monkeypatch, _episode_mapping(1), episode_code="S01E03", confidence=0.85, conjoined_hint=2
+    )
+    assert title.state == TitleState.REVIEW
+    assert "discdb_disagreement" in json.loads(title.match_details)
+    assert title.discdb_match_details is None
 
 
 @pytest.mark.asyncio

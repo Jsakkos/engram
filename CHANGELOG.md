@@ -12,7 +12,7 @@ All notable changes to Engram will be documented in this file.
   when the audio match scored below 50%. A confident audio match for a different episode, or
   for a track TheDiscDB lists as an extra or leaves untyped, was filed without a warning,
   under the wrong episode. The review page now names both answers, and the match-source
-  toggle there applies TheDiscDB's episode. When they agree, nothing changes.
+  toggle there applies TheDiscDB's episode. When they agree, nothing changes (#954).
 
 ## [0.46.0] - 2026-11-28
 
