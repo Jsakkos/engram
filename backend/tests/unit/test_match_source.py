@@ -662,3 +662,65 @@ async def test_multi_episode_track_keeps_its_own_review(monkeypatch):
         assert title.state == TitleState.REVIEW
         assert details["error"] == mc_mod.MULTI_EPISODE_ERROR_CODE
         assert "discdb_disagreement" not in details
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("asr_code", "held"), [("S01E03", True), ("S01E01", False)])
+async def test_held_disagreement_is_never_fingerprinted_or_contributed(monkeypatch, asr_code, held):
+    """A match held for a TheDiscDB disagreement may be wrong, so it must not be
+    fingerprinted or published to the network. The agreeing case runs the same
+    setup and does both, so the held case cannot pass by the setup skipping them."""
+    from types import SimpleNamespace
+
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    job, title = await _seed_job_and_title()
+    async with _unit_session_factory() as session:
+        stored = await session.get(DiscJob, job.id)
+        stored.tmdb_id = 1234  # the enqueue needs an attributable show
+        await session.commit()
+
+    cfg = SimpleNamespace(
+        timeout_matching_seconds=0,
+        fpcalc_path="fpcalc",
+        ffmpeg_path="ffmpeg",
+        contribution_pseudonym="tester",
+        enable_fingerprint_contributions=True,
+    )
+    monkeypatch.setattr("app.services.config_service.get_config", AsyncMock(return_value=cfg))
+    monkeypatch.setattr(mc_mod, "_plan_file_audio", lambda _path: None)
+    monkeypatch.setattr(mc_mod, "_may_fingerprint", lambda _plan: True)
+    fingerprint = MagicMock()
+    fingerprint.to_blob.return_value = b"fingerprint"
+    extractor = MagicMock()
+    extractor.return_value.extract = AsyncMock(return_value=fingerprint)
+    monkeypatch.setattr("app.matcher.chromaprint_extractor.ChromaprintExtractor", extractor)
+    queue = MagicMock()
+    queue.return_value.enqueue = AsyncMock()
+    monkeypatch.setattr("app.services.contribution_queue.ContributionQueue", queue)
+
+    mock_result = MagicMock()
+    mock_result.episode_code = asr_code
+    mock_result.confidence = 0.85
+    mock_result.needs_review = False
+    mock_result.match_details = {"score": 0.85}
+    mock_curator = MagicMock()
+    mock_curator.match_single_file = AsyncMock(return_value=mock_result)
+    monkeypatch.setattr(mc_mod, "episode_curator", mock_curator)
+    coordinator = _make_coordinator(monkeypatch, discdb_mappings={job.id: [_episode_mapping(1)]})
+
+    await coordinator._match_single_file_inner(
+        job.id, title.id, Path("/tmp/staging/test/title_t00.mkv")
+    )
+
+    async with _unit_session_factory() as session:
+        title = await session.get(DiscTitle, title.id)
+    if held:
+        assert title.state == TitleState.REVIEW
+        assert title.chromaprint_blob is None
+        extractor.return_value.extract.assert_not_awaited()
+        queue.return_value.enqueue.assert_not_awaited()
+    else:
+        assert title.state == TitleState.MATCHED
+        assert title.chromaprint_blob == b"fingerprint"
+        extractor.return_value.extract.assert_awaited_once()
+        queue.return_value.enqueue.assert_awaited_once()
