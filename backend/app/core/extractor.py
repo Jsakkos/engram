@@ -23,6 +23,7 @@ from app.core.analyst import TitleInfo
 from app.core.disc_source import NOSCAN, DiscSource, SourceKind
 from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError
 from app.core.languages import normalize_language
+from app.core.makemkv_command import makemkvcon_argv, source_paths
 from app.core.media_formats import describe_staging_contents, glob_media, is_hidden_file
 from app.core.security import sanitize_log_value
 
@@ -250,7 +251,7 @@ def _build_rip_commands(
     consult the live skip-set before starting it.
     """
     base = [
-        makemkv_path,
+        *makemkvcon_argv(makemkv_path, [*source_paths(drive_spec), output_dir]),
         "-r",
         NOSCAN,
         _minlength_flag(min_length),
@@ -267,7 +268,14 @@ def _build_scan_command(
     makemkv_path: str, source_spec: str, *, min_length: int = DEFAULT_MIN_TITLE_LENGTH
 ) -> list[str]:
     """Build the argv for a robot-mode disc scan."""
-    return [makemkv_path, "-r", NOSCAN, _minlength_flag(min_length), "info", source_spec]
+    return [
+        *makemkvcon_argv(makemkv_path, source_paths(source_spec)),
+        "-r",
+        NOSCAN,
+        _minlength_flag(min_length),
+        "info",
+        source_spec,
+    ]
 
 
 # PRGV:current,total,max is MakeMKV's global progress line. `current` is the
@@ -301,7 +309,8 @@ def _build_backup_command(
             f"Resolve it with disc_source.resolve_disc_index() first."
         )
     return [
-        makemkv_path,
+        # makemkvcon creates ``dest`` itself, so the grant is its parent folder.
+        *makemkvcon_argv(makemkv_path, [str(Path(dest).parent)]),
         "-r",
         NOSCAN,
         # A backup copies the whole disc regardless. The flag rides along for

@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from app.core.makemkv_command import makemkvcon_argv
+
 logger = logging.getLogger(__name__)
 
 # "iso:" is Engram's own spec kind, not a MakeMKV one: MakeMKV reads an ISO
@@ -237,7 +239,7 @@ def parse_drive_listing(output: str) -> dict[str, int]:
 def _run_drive_listing(makemkv_path: str) -> str:
     """Run the drive enumeration synchronously (called via asyncio.to_thread)."""
     result = subprocess.run(
-        [makemkv_path, "-r", NOSCAN, "info", _DRIVE_LISTING_INDEX],
+        [*makemkvcon_argv(makemkv_path), "-r", NOSCAN, "info", _DRIVE_LISTING_INDEX],
         capture_output=True,
         text=True,
         timeout=_DRIVE_LISTING_TIMEOUT,

@@ -4,6 +4,14 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The MakeMKV Flatpak now works as Engram's MakeMKV. Engram found its launcher
+  (`com.makemkv.MakeMKV`) but ran it directly, which opens the MakeMKV window instead of
+  running `makemkvcon`. Engram now runs the Flatpak's `makemkvcon` through `flatpak run`, gives
+  it access to the staging and backup folders it reads and writes for that run (no
+  `flatpak override` needed), and stopping a rip stops it too (#955).
+
 ## [0.46.0] - 2026-11-28
 
 _Highlights: speech recognition works again in the Linux downloads, "Review every disc" now holds movies too, the review page can always reach AI matching and retry a failed match, and failed rips say why._
