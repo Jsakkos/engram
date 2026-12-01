@@ -392,9 +392,10 @@ def _is_rematchable_review(t) -> bool:
 # a denser pass that comes back agreeing with the mapping settles it.
 DISCDB_DISAGREEMENT_ERROR_CODE = "discdb_disagreement"
 
-# TheDiscDB title types that say "not an episode": an extra, or a title the
-# contributor left untyped (duplicate playlists, menus, bonus material).
-DISCDB_NON_EPISODE_TYPES = frozenset({"Extra", ""})
+# TheDiscDB title types that name content. Any other type says "not an
+# episode": an extra, a title the contributor left untyped (duplicate
+# playlists, menus, bonus material), or a type this list doesn't know.
+DISCDB_CONTENT_TYPES = frozenset({"Episode", "MainMovie"})
 
 
 def _mapping_source(mapping) -> str:
@@ -1112,7 +1113,6 @@ class MatchingCoordinator:
         title: "DiscTitle",
         job: DiscJob,
         result,
-        conjoined_hint: int | None,
     ) -> dict | None:
         """Both candidates when the ASR match contradicts the disc's own mapping.
 
@@ -1124,12 +1124,14 @@ class MatchingCoordinator:
         both candidates under ``discdb_disagreement``), or None when there is
         nothing to compare or the two agree.
 
-        Left alone, as elsewhere in this file: a conjoined track (its own
+        Left alone, as elsewhere in this file: a multi-episode match (its own
         multi-episode review), a match in a half-hour pack's numbering (not a TMDB
         coordinate; held by the numbering review), and a mapping that cannot be
         put in the job's numbering (a TheTVDB job without a 1:1 crosswalk entry).
         """
-        if conjoined_hint or _is_multi_episode_result(result.match_details):
+        # On the match itself, not the runtime hint: a hinted title the
+        # multi-episode review then doesn't hold would be filed unchecked.
+        if _is_multi_episode_result(result.match_details):
             return None
         if _is_untranslated_segmented_result(result.match_details):
             return None
@@ -1145,8 +1147,10 @@ class MatchingCoordinator:
         asr_claim = f"The audio match says {asr_code} ({result.confidence:.0%} confidence)"
         record = {"asr_episode": asr_code, "asr_confidence": result.confidence}
 
-        if mapping.title_type in DISCDB_NON_EPISODE_TYPES:
-            listed = "an extra" if mapping.title_type == "Extra" else "a title with no episode"
+        if mapping.title_type not in DISCDB_CONTENT_TYPES:
+            listed = {"Extra": "an extra", "": "a title with no episode"}.get(
+                mapping.title_type, f"a {mapping.title_type} title"
+            )
             return {
                 "error": DISCDB_DISAGREEMENT_ERROR_CODE,
                 "message": (
@@ -2331,9 +2335,7 @@ class MatchingCoordinator:
                     # Already held: record a contradicting mapping so the review
                     # page shows it beside the matcher's guess.
                     if not advisory:
-                        disagreement = self._discdb_disagreement(
-                            job_id, title, job, result, conjoined_hint
-                        )
+                        disagreement = self._discdb_disagreement(job_id, title, job, result)
 
                     _why = (
                         "advisory (manual re-match)"
@@ -2345,9 +2347,7 @@ class MatchingCoordinator:
                         f"episode={result.episode_code}, confidence={result.confidence:.2f}, "
                         f"state={title.state.value}, elapsed={elapsed:.1f}s"
                     )
-                elif disagreement := self._discdb_disagreement(
-                    job_id, title, job, result, conjoined_hint
-                ):
+                elif disagreement := self._discdb_disagreement(job_id, title, job, result):
                     # A confident ASR match the disc's own mapping contradicts. Held
                     # before the fingerprint work below, so a match that may be
                     # wrong is never contributed to the network.

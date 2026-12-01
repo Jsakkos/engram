@@ -442,6 +442,7 @@ async def _match_against_mapping(
     needs_review: bool = False,
     namespace: str | None = None,
     crosswalk: str | None = None,
+    conjoined_hint: int | None = None,
 ) -> DiscTitle:
     """Run one ASR result through _match_single_file_inner beside one mapping.
 
@@ -469,7 +470,7 @@ async def _match_against_mapping(
     mappings = {job.id: [mapping]} if mapping is not None else {}
     coordinator = _make_coordinator(monkeypatch, discdb_mappings=mappings)
     await coordinator._match_single_file_inner(
-        job.id, title.id, Path("/tmp/staging/test/title_t00.mkv")
+        job.id, title.id, Path("/tmp/staging/test/title_t00.mkv"), conjoined_hint=conjoined_hint
     )
     async with _unit_session_factory() as session:
         return await session.get(DiscTitle, title.id)
@@ -589,6 +590,37 @@ async def test_held_mid_confidence_match_records_the_contradicting_mapping(monke
     details = json.loads(title.match_details)
     assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
     assert details["discdb_disagreement"]["discdb_title_type"] == ""
+
+
+@pytest.mark.asyncio
+async def test_a_title_type_outside_episode_and_movie_holds_a_confident_match(monkeypatch):
+    """A type the list doesn't name (a deleted scene, say) is not an episode either."""
+    from app.core.discdb_classifier import DiscDbTitleMapping
+
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    mapping = DiscDbTitleMapping(index=0, title_type="DeletedScene", duration_seconds=300)
+    title = await _match_against_mapping(
+        monkeypatch, mapping, episode_code="S01E03", confidence=0.85
+    )
+    assert title.state == TitleState.REVIEW
+    details = json.loads(title.match_details)
+    assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
+    assert "a DeletedScene title" in details["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_runtime_hint_the_multi_episode_review_declines_is_still_compared(monkeypatch):
+    """A conjoined-runtime hint alone does not skip the comparison: when the
+    multi-episode review then doesn't hold the title (its numbering check
+    declines, say), a contradicted match must not be filed."""
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    monkeypatch.setattr(mc_mod, "_apply_multi_episode_review", lambda _title, _hint: False)
+    title = await _match_against_mapping(
+        monkeypatch, _episode_mapping(1), episode_code="S01E03", confidence=0.85, conjoined_hint=2
+    )
+    assert title.state == TitleState.REVIEW
+    details = json.loads(title.match_details)
+    assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
 
 
 @pytest.mark.asyncio
