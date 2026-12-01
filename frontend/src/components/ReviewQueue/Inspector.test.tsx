@@ -252,6 +252,20 @@ describe('Inspector: review reason notice', () => {
         ).toBeInTheDocument();
     });
 
+    it('shows both candidates when TheDiscDB contradicts the audio match', () => {
+        const message =
+            'The audio match says S01E01 (81% confidence), but TheDiscDB lists this track on this disc as S01E09 (The Monster You Created). Check which episode it is before assigning it.';
+        renderInspector({
+            title: makeTitle({
+                matched_episode: 'S01E01',
+                match_details: JSON.stringify({ error: 'discdb_disagreement', message }),
+            }),
+        });
+        expect(
+            screen.getByText((content) => content.includes('TheDiscDB lists this track on this disc as S01E09')),
+        ).toBeInTheDocument();
+    });
+
     it('shows why a non-English track was not matched', () => {
         const message =
             "This track's only audio is Japanese, and Engram matches episodes by English dialogue, so it could not be matched automatically. Assign the episode by hand.";

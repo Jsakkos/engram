@@ -4,6 +4,16 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A track whose audio match contradicts TheDiscDB's listing for the disc is now held for
+  review instead of being filed under the audio match. When a disc is identified by its
+  content hash, TheDiscDB says which episode each track holds, but that listing was used only
+  when the audio match scored below 50%. A confident audio match for a different episode, or
+  for a track TheDiscDB lists as an extra or leaves untyped, was filed without a warning,
+  under the wrong episode. The review page now names both answers, and the match-source
+  toggle there applies TheDiscDB's episode. When they agree, nothing changes.
+
 ## [0.46.0] - 2026-11-28
 
 _Highlights: speech recognition works again in the Linux downloads, "Review every disc" now holds movies too, the review page can always reach AI matching and retry a failed match, and failed rips say why._

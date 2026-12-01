@@ -5,6 +5,7 @@ _match_single_file_inner sets match_source='engram'.
 """
 
 import importlib
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -194,8 +195,6 @@ async def test_match_respects_force_advance_race(monkeypatch):
     the task finishes a moment later, clobbers match_details (wiping the
     forced_review flag), and the auto review-escalation immediately re-dispatches
     the title — visible as 'Skip / Force does nothing.'"""
-    import json
-
     mc_mod = importlib.import_module("app.services.matching_coordinator")
 
     # Seed a title already in REVIEW with the forced_review marker (i.e. another
@@ -231,9 +230,11 @@ async def test_match_respects_force_advance_race(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_high_confidence_asr_wins_over_discdb_mapping(monkeypatch):
-    """ASR is the preferred signal: a confident ASR match wins even when a
-    DiscDB mapping disagrees (DiscDB numbers by disc order, not aired order)."""
+async def test_confident_asr_contradicting_discdb_mapping_is_held_for_review(monkeypatch):
+    """A confident ASR match that names a different episode than the disc's
+    hash-matched TheDiscDB mapping is not filed: one of them is wrong (Arcane S1
+    disc 3: a full-file fallback said S01E01 at 0.81, TheDiscDB said S01E09). The
+    title is held with both candidates; neither is applied."""
     from app.core.discdb_classifier import DiscDbTitleMapping
 
     mc_mod = importlib.import_module("app.services.matching_coordinator")
@@ -265,9 +266,26 @@ async def test_high_confidence_asr_wins_over_discdb_mapping(monkeypatch):
 
     async with _unit_session_factory() as session:
         title = await session.get(DiscTitle, title.id)
-        assert title.state == TitleState.MATCHED
-        assert title.matched_episode == "S01E03"  # ASR won
-        assert title.match_source == "engram"
+        assert title.state == TitleState.REVIEW
+        assert title.matched_episode == "S01E03"  # ASR's guess pre-fills the review
+        assert title.match_source is None  # neither source applied
+        details = json.loads(title.match_details)
+        assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
+        assert details["score"] == 0.85  # the matcher's own details are kept
+        assert "S01E03" in details["message"] and "S01E01 (Pilot)" in details["message"]
+        assert details["discdb_disagreement"] == {
+            "asr_episode": "S01E03",
+            "asr_confidence": 0.85,
+            "discdb_episode": "S01E01",
+            "discdb_episode_title": "Pilot",
+            "discdb_title_type": "Episode",
+            "discdb_source": "discdb",
+        }
+        # The mapping is kept in its plain form, so the review's source toggle
+        # (rematch_single_title with "discdb") can apply it.
+        assert json.loads(title.discdb_match_details)["matched_episode"] == "S01E01"
+        # A denser pass may come back agreeing with the mapping: re-matchable.
+        assert mc_mod._is_rematchable_review(title)
 
 
 @pytest.mark.asyncio
@@ -413,3 +431,234 @@ async def test_very_low_asr_no_discdb_mapping_goes_to_review(monkeypatch):
         assert title.state == TitleState.REVIEW
         assert title.matched_episode == "S01E07"  # ASR guess kept as suggestion
         assert title.match_source is None  # DiscDB never applied
+
+
+async def _match_against_mapping(
+    monkeypatch,
+    mapping,
+    *,
+    episode_code: str,
+    confidence: float,
+    needs_review: bool = False,
+    namespace: str | None = None,
+    crosswalk: str | None = None,
+) -> DiscTitle:
+    """Run one ASR result through _match_single_file_inner beside one mapping.
+
+    ``mapping`` is None for a job without one (no hash match). ``namespace`` and
+    ``crosswalk`` make the job TheTVDB-numbered.
+    """
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    job, title = await _seed_job_and_title()
+    if namespace:
+        async with _unit_session_factory() as session:
+            stored = await session.get(DiscJob, job.id)
+            stored.episode_namespace = namespace
+            stored.episode_crosswalk_json = crosswalk
+            await session.commit()
+
+    mock_result = MagicMock()
+    mock_result.episode_code = episode_code
+    mock_result.confidence = confidence
+    mock_result.needs_review = needs_review
+    mock_result.match_details = {"score": confidence}
+    mock_curator = MagicMock()
+    mock_curator.match_single_file = AsyncMock(return_value=mock_result)
+    monkeypatch.setattr(mc_mod, "episode_curator", mock_curator)
+
+    mappings = {job.id: [mapping]} if mapping is not None else {}
+    coordinator = _make_coordinator(monkeypatch, discdb_mappings=mappings)
+    await coordinator._match_single_file_inner(
+        job.id, title.id, Path("/tmp/staging/test/title_t00.mkv")
+    )
+    async with _unit_session_factory() as session:
+        return await session.get(DiscTitle, title.id)
+
+
+def _episode_mapping(episode: int, episodes: list[int] | None = None, index: int = 0):
+    from app.core.discdb_classifier import DiscDbTitleMapping
+
+    return DiscDbTitleMapping(
+        index=index,
+        title_type="Episode",
+        episode_title="Mapped",
+        season=1,
+        episode=episode,
+        episodes=episodes or [episode],
+        duration_seconds=2400,
+        size_bytes=1024**3,
+    )
+
+
+@pytest.mark.asyncio
+async def test_confident_asr_agreeing_with_discdb_mapping_is_matched(monkeypatch):
+    """Agreement changes nothing: the ASR match is filed as before."""
+    title = await _match_against_mapping(
+        monkeypatch, _episode_mapping(3), episode_code="S01E03", confidence=0.85
+    )
+    assert title.state == TitleState.MATCHED
+    assert title.matched_episode == "S01E03"
+    assert title.match_source == "engram"
+    assert "error" not in json.loads(title.match_details)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mapping", [None, _episode_mapping(1, index=5)])
+async def test_confident_asr_without_a_mapping_for_the_title_is_matched(monkeypatch, mapping):
+    """No hash match, or no mapping for this title: ASR decides as before."""
+    title = await _match_against_mapping(
+        monkeypatch, mapping, episode_code="S01E03", confidence=0.85
+    )
+    assert title.state == TitleState.MATCHED
+    assert title.matched_episode == "S01E03"
+    assert title.match_source == "engram"
+
+
+@pytest.mark.asyncio
+async def test_below_floor_asr_still_takes_the_discdb_mapping(monkeypatch):
+    """Below DISCDB_FALLBACK_ASR_FLOOR the mapping is applied, as before."""
+    title = await _match_against_mapping(
+        monkeypatch,
+        _episode_mapping(9),
+        episode_code="S01E01",
+        confidence=0.3,
+        needs_review=True,
+    )
+    assert title.state == TitleState.MATCHED
+    assert title.matched_episode == "S01E09"
+    assert title.match_source == "discdb"
+
+
+@pytest.mark.asyncio
+async def test_combined_mapping_does_not_agree_with_one_of_its_episodes(monkeypatch):
+    """A mapping claiming E01-E02 against a match on E01 alone would drop E02 from
+    the library: held, not filed."""
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    title = await _match_against_mapping(
+        monkeypatch, _episode_mapping(1, [1, 2]), episode_code="S01E01", confidence=0.85
+    )
+    assert title.state == TitleState.REVIEW
+    details = json.loads(title.match_details)
+    assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
+    assert details["discdb_disagreement"]["discdb_episode"] == "S01E01-E02"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("title_type", "listed"), [("Extra", "an extra"), ("", "a title with no episode")]
+)
+async def test_confident_asr_on_a_non_episode_mapping_is_held(monkeypatch, title_type, listed):
+    """TheDiscDB lists the title as an extra, or leaves it untyped: a confident
+    episode match for it is held rather than filed as that episode."""
+    from app.core.discdb_classifier import DiscDbTitleMapping
+
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    mapping = DiscDbTitleMapping(index=0, title_type=title_type, duration_seconds=1168)
+    title = await _match_against_mapping(
+        monkeypatch, mapping, episode_code="S02E09", confidence=0.85
+    )
+    assert title.state == TitleState.REVIEW
+    assert title.matched_episode == "S02E09"
+    details = json.loads(title.match_details)
+    assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
+    assert listed in details["message"] and "S02E09" in details["message"]
+    assert details["discdb_disagreement"] == {
+        "asr_episode": "S02E09",
+        "asr_confidence": 0.85,
+        "discdb_episode": None,
+        "discdb_title_type": title_type,
+        "discdb_source": "discdb",
+    }
+    # No episode to restore, so the review's source toggle stays hidden.
+    assert title.discdb_match_details is None
+
+
+@pytest.mark.asyncio
+async def test_held_mid_confidence_match_records_the_contradicting_mapping(monkeypatch):
+    """A match already held for review (0.62, above the floor) gains the mapping's
+    contradiction, so the review page shows it (Arcane S2 disc 2, title 6)."""
+    from app.core.discdb_classifier import DiscDbTitleMapping
+
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    mapping = DiscDbTitleMapping(index=0, title_type="", duration_seconds=1168)
+    title = await _match_against_mapping(
+        monkeypatch, mapping, episode_code="S02E09", confidence=0.62, needs_review=True
+    )
+    assert title.state == TitleState.REVIEW
+    assert title.match_source is None
+    details = json.loads(title.match_details)
+    assert details["error"] == mc_mod.DISCDB_DISAGREEMENT_ERROR_CODE
+    assert details["discdb_disagreement"]["discdb_title_type"] == ""
+
+
+@pytest.mark.asyncio
+async def test_tvdb_job_compares_in_its_own_numbering(monkeypatch):
+    """TheDiscDB publishes TMDB numbers. A TheTVDB job compares through its
+    crosswalk: TMDB S01E02 is TVDB S01E04, so a match on S01E04 agrees."""
+    crosswalk = json.dumps({"S01E04": "S01E02", "S01E05": "S01E03"})
+    agreeing = await _match_against_mapping(
+        monkeypatch,
+        _episode_mapping(2),
+        episode_code="S01E04",
+        confidence=0.85,
+        namespace="tvdb",
+        crosswalk=crosswalk,
+    )
+    assert agreeing.state == TitleState.MATCHED
+    assert agreeing.matched_episode == "S01E04"
+
+    contradicting = await _match_against_mapping(
+        monkeypatch,
+        _episode_mapping(2),
+        episode_code="S01E05",
+        confidence=0.85,
+        namespace="tvdb",
+        crosswalk=crosswalk,
+    )
+    assert contradicting.state == TitleState.REVIEW
+    details = json.loads(contradicting.match_details)
+    assert details["discdb_disagreement"]["discdb_episode"] == "S01E04"
+
+
+@pytest.mark.asyncio
+async def test_tvdb_job_without_a_translation_keeps_the_asr_match(monkeypatch):
+    """A mapping with no 1:1 TheTVDB equivalent cannot be compared: unchanged."""
+    title = await _match_against_mapping(
+        monkeypatch,
+        _episode_mapping(1),
+        episode_code="S01E07",
+        confidence=0.85,
+        namespace="tvdb",
+        crosswalk=None,
+    )
+    assert title.state == TitleState.MATCHED
+    assert title.matched_episode == "S01E07"
+
+
+@pytest.mark.asyncio
+async def test_multi_episode_track_keeps_its_own_review(monkeypatch):
+    """A confirmed multi-episode verdict takes its own review, not this one."""
+    mc_mod = importlib.import_module("app.services.matching_coordinator")
+    job, title = await _seed_job_and_title()
+    mock_result = MagicMock()
+    mock_result.episode_code = "S01E03"
+    mock_result.confidence = 0.85
+    mock_result.needs_review = False
+    mock_result.match_details = {
+        "multi_episode": {"is_multi_episode": True, "codes": ["S01E03", "S01E04"]}
+    }
+    mock_curator = MagicMock()
+    mock_curator.match_single_file = AsyncMock(return_value=mock_result)
+    monkeypatch.setattr(mc_mod, "episode_curator", mock_curator)
+    coordinator = _make_coordinator(monkeypatch, discdb_mappings={job.id: [_episode_mapping(1)]})
+
+    await coordinator._match_single_file_inner(
+        job.id, title.id, Path("/tmp/staging/test/title_t00.mkv")
+    )
+
+    async with _unit_session_factory() as session:
+        title = await session.get(DiscTitle, title.id)
+        details = json.loads(title.match_details)
+        assert title.state == TitleState.REVIEW
+        assert details["error"] == mc_mod.MULTI_EPISODE_ERROR_CODE
+        assert "discdb_disagreement" not in details
