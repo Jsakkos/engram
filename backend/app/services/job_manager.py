@@ -3649,14 +3649,80 @@ class JobManager:
                 row.output_index = native
                 session.add(row)
                 changed += 1
-            if changed:
+
+            # TheDiscDB's title mappings are keyed by title_index as well: they
+            # were bound to the DISC scan's indices (bind_mappings_to_scan), and
+            # matching pairs them with rows by `m.index == title.title_index`,
+            # as does the MainMovie pick after ripping. Renumbering the rows
+            # without them hands each episode name to whichever title the
+            # backup enumerated at that position, at full confidence. On Linux
+            # this is the common case, not an edge: MakeMKV lists a backup's
+            # playlists in directory order, which on ext4 is hash order, while
+            # a disc's UDF filesystem lists them sorted.
+            remapped = 0
+            if result.remap:
+                job = await session.get(DiscJob, job_id)
+                if job is not None:
+                    remapped = self._remap_discdb_mappings(job, result.remap)
+                    if remapped:
+                        session.add(job)
+
+            if changed or remapped:
                 await session.commit()
                 logger.info(
-                    f"Job {safe_job}: rewrote {changed} title rows from the backup scan "
-                    f"({len(result.remap)} index remaps)"
+                    f"Job {safe_job}: rewrote {changed} title rows and {remapped} TheDiscDB "
+                    f"mappings from the backup scan ({len(result.remap)} index remaps)"
                 )
 
         return True
+
+    def _remap_discdb_mappings(self, job: DiscJob, remap: dict[int, int]) -> int:
+        """Renumber the job's TheDiscDB mappings with a backup re-scan's remap.
+
+        Updates the in-memory mappings and ``discdb_mappings_json`` together;
+        the caller commits. The stored JSON is the source when memory holds
+        none (mappings are only restored at startup for REVIEW_NEEDED, RIPPING
+        and MATCHING jobs, so a restart mid-backup leaves memory empty).
+
+        ``remap`` covers every stored title row. A mapping whose index is not
+        among them is dropped: after a renumbering its old index could name a
+        different title, and an unmapped title is matched by audio instead,
+        which is the safe side. Returns how many mappings changed or went.
+        """
+        from dataclasses import asdict, replace
+
+        from app.core.discdb_classifier import DiscDbTitleMapping
+
+        safe_job = sanitize_log_value(job.id)
+        mappings = list(self._matching.get_discdb_mappings(job.id))
+        if not mappings and job.discdb_mappings_json:
+            try:
+                mappings = [DiscDbTitleMapping(**m) for m in json.loads(job.discdb_mappings_json)]
+            except (ValueError, TypeError):
+                logger.warning(f"Job {safe_job}: malformed discdb_mappings_json, not remapping")
+                return 0
+        if not mappings:
+            return 0
+
+        moved: list[DiscDbTitleMapping] = []
+        touched = 0
+        for m in mappings:
+            if m.index not in remap:
+                logger.info(
+                    f"Job {safe_job}: TheDiscDB title {m.index} has no stored title row; "
+                    f"dropping its mapping after the backup re-scan"
+                )
+                touched += 1
+                continue
+            new_index = remap[m.index]
+            if new_index != m.index:
+                touched += 1
+            moved.append(replace(m, index=new_index))
+
+        if touched:
+            self._matching.set_discdb_mappings(job.id, moved)
+            job.discdb_mappings_json = json.dumps([asdict(m) for m in moved])
+        return touched
 
     async def _run_ripping(self, job_id: int) -> None:
         """Execute the ripping process.

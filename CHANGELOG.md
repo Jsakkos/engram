@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- With **Back up the disc before ripping** on, TheDiscDB's episode names now stay on the right titles when the backup lists its titles in a different order from the disc. On Linux this is the usual case (ext4 lists a backup's playlists unsorted), and episodes were named after the title at the same position instead, at full confidence.
+
 ## [0.46.0] - 2026-11-28
 
 _Highlights: speech recognition works again in the Linux downloads, "Review every disc" now holds movies too, the review page can always reach AI matching and retry a failed match, and failed rips say why._
