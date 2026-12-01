@@ -526,13 +526,57 @@ class TestRemapRenumbersTheDiscDbMappings:
         assert stored == {"00000.m2ts": 1, "00001.m2ts": 0}
 
     @pytest.mark.asyncio
-    async def test_mappings_only_on_disk_after_a_restart_are_renumbered(self, spies, dest):
-        # Startup restores mappings only for REVIEW_NEEDED, RIPPING and
-        # MATCHING jobs, so a job resumed in BACKING_UP has none in memory.
+    async def test_mappings_only_on_disk_are_renumbered_into_memory(self, spies, dest):
+        # The stored mappings are the source; memory gets the renumbered ones.
         spies.scan_disc.return_value = _swapped_scan()
         job_id = await _seed()
         await _store_mappings(job_id, _episode_mappings(), in_memory=False)
 
+        await job_manager._run_backup(job_id)
+
+        assert await self._episode_by_source(job_id) == {"00000.m2ts": 1, "00001.m2ts": 2}
+
+    @pytest.mark.asyncio
+    async def test_a_failed_commit_leaves_memory_as_the_rows_are(self, spies, dest, monkeypatch):
+        # The reconcile commit fails once: the rows and stored mappings roll
+        # back, and memory must not run ahead of them, or the next backup
+        # pass renumbers the mappings a second time.
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        spies.scan_disc.return_value = _swapped_scan()
+        job_id = await _seed()
+        await _store_mappings(job_id, _episode_mappings())
+
+        remap = job_manager._remap_discdb_mappings
+        real_commit = AsyncSession.commit
+        armed = []
+
+        def remap_then_fail(job, mapping):
+            armed.append(True)
+            return remap(job, mapping)
+
+        async def commit(session):
+            if armed:
+                armed.clear()
+                raise OSError("disk I/O error")
+            return await real_commit(session)
+
+        monkeypatch.setattr(job_manager, "_remap_discdb_mappings", remap_then_fail)
+        monkeypatch.setattr(AsyncSession, "commit", commit)
+        try:
+            await job_manager._run_backup(job_id)
+        except OSError:
+            pass
+
+        assert [m.index for m in job_manager._matching.get_discdb_mappings(job_id)] == [0, 1]
+        assert {
+            m.source_file: m.index for m in job_manager._matching.get_discdb_mappings(job_id)
+        } == {
+            "00000.m2ts": 0,
+            "00001.m2ts": 1,
+        }
+
+        monkeypatch.setattr(job_manager, "_remap_discdb_mappings", remap)
         await job_manager._run_backup(job_id)
 
         assert await self._episode_by_source(job_id) == {"00000.m2ts": 1, "00001.m2ts": 2}
@@ -554,7 +598,7 @@ class TestRemapRenumbersTheDiscDbMappings:
 
     @pytest.mark.asyncio
     async def test_a_mapping_with_no_stored_row_is_dropped(self, spies, dest):
-        # Index 5 names no stored title; renumbered rows could land on it.
+        # Index 5 names no stored title, so the remap has no entry for it.
         from app.core.discdb_classifier import DiscDbTitleMapping
 
         spies.scan_disc.return_value = _swapped_scan()
