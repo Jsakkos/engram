@@ -11,6 +11,7 @@ from pathlib import Path
 
 from sqlmodel import select
 
+from app.core.ffmpeg_env import expose_ffmpeg_dir
 from app.database import async_session
 from app.models.app_config import AppConfig
 
@@ -242,6 +243,11 @@ async def update_config(**kwargs) -> AppConfig:
 
         await session.commit()
         await session.refresh(config)
+
+        # A new FFmpeg path takes effect now: its folder joins PATH so the bare
+        # ffprobe/ffmpeg calls resolve to it without a restart (#946).
+        if kwargs.get("ffmpeg_path"):
+            expose_ffmpeg_dir(config.ffmpeg_path)
 
         # Ensure paths exist
         await ensure_paths_exist(config)

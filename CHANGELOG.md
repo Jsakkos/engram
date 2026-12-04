@@ -6,6 +6,11 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
+- Episode matching no longer fails on every track with "The system cannot find the file
+  specified" when FFmpeg was found in Settings or a common install folder (such as
+  `C:\ffmpeg\bin`) that is not on the system PATH. Engram now adds that folder to its own PATH
+  at startup and whenever the FFmpeg path changes, so `ffprobe` is found too. If `ffprobe` is
+  still missing, the error now says so instead of reading as a missing video file (#946).
 - Correcting a disc from TV to movie before it is ripped now rips the movie's feature. When the
   feature ran about as long as the disc's other titles together, the TV pass had set it aside
   as a "Play All" title, and the correction kept that: the feature showed as a skipped extra,
