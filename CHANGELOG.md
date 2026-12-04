@@ -8,6 +8,11 @@ All notable changes to Engram will be documented in this file.
 
 - A TheTVDB key saved in Settings can now be removed with **Remove saved key**, which goes back to the built-in key. Before, clearing the field kept the saved key, so a key TheTVDB rejects (for example a user-supported key, which also needs a subscriber PIN) made TheTVDB ordering fail with HTTP 401 even after you meant to switch back (#959).
 - When TheTVDB refuses a request, the log now says whether it rejected the key at login or the data request, gives TheTVDB's own reason (for example `InvalidAPIKey: apikey invalid`), and says whether the built-in key or a key from Settings was used. Before, every refusal was logged as a bare `HTTP 401`, so a bad key could not be told apart from a client bug (#959).
+- Correcting a disc from TV to movie before it is ripped now rips the movie's feature. When the
+  feature ran about as long as the disc's other titles together, the TV pass had set it aside
+  as a "Play All" title, and the correction kept that: the feature showed as a skipped extra,
+  was missing from the review page, and the job offered only "file all as extras" with the
+  longest title reported as the first bonus feature (#949).
 
 ## [0.46.0] - 2026-11-28
 
