@@ -86,3 +86,58 @@ async def test_corrupted_registry_causes_wrong_css_content_type(static_root):
     assert response.status_code == 200
     # Without the fix, CSS is rejected by browsers (they see text/plain)
     assert "text/plain" in response.headers["content-type"]
+
+
+async def test_brand_favicon_served_not_spa_fallback(tmp_path):
+    """index.html links /brand/favicons/*; they must be served as images, not
+    fall through to the SPA catch-all as text/html (no favicon in the tab)."""
+    from fastapi.responses import FileResponse
+
+    from app.main import mount_brand_assets
+
+    (tmp_path / "assets").mkdir()
+    favicons = tmp_path / "brand" / "favicons"
+    favicons.mkdir(parents=True)
+    (favicons / "favicon.svg").write_text("<svg></svg>")
+    (tmp_path / "index.html").write_text("<html></html>")
+
+    app = FastAPI()
+    mount_brand_assets(app, tmp_path)
+
+    @app.get("/{full_path:path}")
+    async def spa(full_path: str):
+        return FileResponse(tmp_path / "index.html")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        icon = await client.get("/brand/favicons/favicon.svg")
+        missing = await client.get("/brand/favicons/nope.png")
+        route = await client.get("/history")
+
+    assert icon.status_code == 200
+    assert "svg" in icon.headers["content-type"]
+    assert missing.status_code == 404
+    assert "text/html" in route.headers["content-type"]
+
+
+def test_only_brand_is_mounted(tmp_path):
+    """Only /brand gets a mount: /assets keeps its own immutable mount, and
+    other subdirectories are not exposed."""
+    from app.main import mount_brand_assets
+
+    for name in ("assets", "brand", "other"):
+        (tmp_path / name).mkdir()
+
+    app = FastAPI()
+    mount_brand_assets(app, tmp_path)
+
+    assert [r.path for r in app.routes if r.path in {"/assets", "/brand", "/other"}] == ["/brand"]
+
+
+def test_no_brand_dir_is_a_no_op(tmp_path):
+    """An older or partial build without brand/ must not fail at startup."""
+    from app.main import mount_brand_assets
+
+    app = FastAPI()
+    mount_brand_assets(app, tmp_path)
+
+    assert "/brand" not in [r.path for r in app.routes]

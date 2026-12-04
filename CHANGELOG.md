@@ -11,6 +11,11 @@ All notable changes to Engram will be documented in this file.
   speed and time remaining instead of sitting at 0% for the whole rip. Engram now records the
   exact file name MakeMKV announces for each track when it scans the disc, so re-rips, recovery
   after a restart and organizing also find these files (#958).
+- Correcting a disc from TV to movie before it is ripped now rips the movie's feature. When the
+  feature ran about as long as the disc's other titles together, the TV pass had set it aside
+  as a "Play All" title, and the correction kept that: the feature showed as a skipped extra,
+  was missing from the review page, and the job offered only "file all as extras" with the
+  longest title reported as the first bonus feature (#949).
 
 ## [0.46.0] - 2026-11-28
 
