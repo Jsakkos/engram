@@ -9,13 +9,13 @@ import logging
 import math
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
 from app.core.episode_codes import canonical_assignment_code, normalize_episode_code
 from app.core.languages import language_name
-from app.core.media_formats import glob_media
 from app.core.organizer import check_library_writable
 from app.core.security import sanitize_log_value
 from app.database import async_session
@@ -30,6 +30,7 @@ from app.services.matching_coordinator import (
     numbering_disagreement_reason,
     numbering_schemes_agree,
 )
+from app.services.ripping_helpers import find_title_output
 
 logger = logging.getLogger(__name__)
 
@@ -1468,6 +1469,7 @@ class FinalizationCoordinator:
                     "id": t.id,
                     "title_index": t.title_index,
                     "output_index": t.output_index,
+                    "suggested_filename": t.suggested_filename,
                     "matched_episode": t.matched_episode,
                     "output_filename": t.output_filename,
                     "match_confidence": t.match_confidence,
@@ -1504,16 +1506,14 @@ class FinalizationCoordinator:
                 )
 
         # --- Phase 2: blocking file moves (no DB session held) ---
-        def _resolve_source_file(
-            output_filename: str | None, title_index: int, output_index: int | None
-        ) -> Path | None:
-            if output_filename:
-                p = Path(output_filename)
+        def _resolve_source_file(cap: dict) -> Path | None:
+            if cap["output_filename"]:
+                p = Path(cap["output_filename"])
                 if p.exists():
                     return p
-            glob_index = output_index if output_index is not None else title_index
-            matches = list(glob_media(Path(_staging_path), f"*_t{glob_index:02d}.mkv"))
-            return matches[0] if matches else None
+            # The snapshot stands in for the title: find_title_output reads the
+            # suggested name, output_index and title_index duck-typed (#958).
+            return find_title_output(Path(_staging_path), SimpleNamespace(**cap))
 
         results: dict[int, dict] = {}
         extra_index = 1
@@ -1523,9 +1523,7 @@ class FinalizationCoordinator:
             matched_episode = cap["matched_episode"]
             is_extra = matched_episode == "extra"
 
-            source_file = _resolve_source_file(
-                cap["output_filename"], cap["title_index"], cap["output_index"]
-            )
+            source_file = _resolve_source_file(cap)
             if not source_file:
                 logger.error(f"Could not find source file for title {cap['title_index']}")
                 # Preserve parity with the original: leave is_extra unchanged

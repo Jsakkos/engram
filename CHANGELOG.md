@@ -4,6 +4,14 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Rips whose files MakeMKV names without a `_t00`-style number (for example `B1.mkv`, which
+  happens when MakeMKV's output file name template has been changed) now show live progress,
+  speed and time remaining instead of sitting at 0% for the whole rip. Engram now records the
+  exact file name MakeMKV announces for each track when it scans the disc, so re-rips, recovery
+  after a restart and organizing also find these files (#958).
+
 ## [0.46.0] - 2026-11-28
 
 _Highlights: speech recognition works again in the Linux downloads, "Review every disc" now holds movies too, the review page can always reach AI matching and retry a failed match, and failed rips say why._

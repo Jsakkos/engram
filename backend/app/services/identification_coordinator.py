@@ -745,6 +745,7 @@ class IdentificationCoordinator:
                         output_index=title_index_from_filename(title.disc_title)
                         if title.disc_title
                         else None,
+                        suggested_filename=title.disc_title or None,
                         duration_seconds=title.duration_seconds,
                         file_size_bytes=title.size_bytes,
                         chapter_count=title.chapter_count,
