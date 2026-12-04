@@ -2111,6 +2111,19 @@ async def get_network_info(request: Request) -> NetworkInfoResponse:
     )
 
 
+@router.delete("/config/tvdb-api-key")
+async def remove_tvdb_api_key() -> dict:
+    """Remove the saved TheTVDB key override and fall back to the built-in key.
+
+    PUT /config cannot do this: a blank secret there means "keep the saved one"
+    (#959). Returns whether a key is still configured (the built-in one).
+    """
+    from app.services.config_service import clear_tvdb_api_key
+
+    config = await clear_tvdb_api_key()
+    return {"tvdb_configured": bool(tvdb_client.resolve_api_key(config))}
+
+
 @router.put("/config")
 async def update_config(config: ConfigUpdate) -> dict:
     """Update configuration and persist to database."""

@@ -351,6 +351,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
     const [savedKeys, setSavedKeys] = useState<{makemkv: boolean, tmdb: boolean, opensubtitles: boolean, tvdb: boolean, ai: boolean, discord: boolean}>({makemkv: false, tmdb: false, opensubtitles: false, tvdb: false, ai: false, discord: false});
     // Whether some TheTVDB key is usable (a stored override or the built-in one).
     const [tvdbConfigured, setTvdbConfigured] = useState(false);
+    const [removingTvdbKey, setRemovingTvdbKey] = useState(false);
     // 'error' ("couldn't check") is deliberately distinct from 'invalid' ("token
     // rejected"): conflating them sent users hunting for a token problem that may
     // not exist (#243). 'error' never counts as validated, but the gate still
@@ -444,6 +445,26 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
             clearTimeout(timer);
         };
     }, [aiProviderNeeded, config.aiProvider, config.aiLocalBaseUrl]);
+
+    // A blank secret on save means "keep the saved one", so the override needs its
+    // own way out, or the built-in key can never be used again (#959).
+    const handleRemoveTvdbKey = async () => {
+        setRemovingTvdbKey(true);
+        try {
+            const response = await fetch('/api/config/tvdb-api-key', { method: 'DELETE' });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const data = await response.json();
+            setSavedKeys((prev) => ({ ...prev, tvdb: false }));
+            setTvdbConfigured(data.tvdb_configured === true);
+            setConfig((prev) => ({ ...prev, tvdbApiKey: '' }));
+        } catch (error) {
+            toast.error(`Failed to remove the TheTVDB key: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        } finally {
+            setRemovingTvdbKey(false);
+        }
+    };
 
     // Load existing config on mount
     useEffect(() => {
@@ -1487,6 +1508,20 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                             />
                             {tvdbConfigured && !savedKeys.tvdb && (
                                 <span className="form-hint">Built-in key in use.</span>
+                            )}
+                            {savedKeys.tvdb && (
+                                <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem'}}>
+                                    <button
+                                        type="button"
+                                        onClick={handleRemoveTvdbKey}
+                                        disabled={removingTvdbKey}
+                                        className="btn-secondary"
+                                        style={{padding: '0.25rem 0.75rem', fontSize: '0.85rem'}}
+                                    >
+                                        {removingTvdbKey ? 'Removing...' : 'Remove saved key'}
+                                    </button>
+                                    <span className="form-hint">Falls back to the built-in key, if this build has one.</span>
+                                </div>
                             )}
                         </div>
                     </div>
