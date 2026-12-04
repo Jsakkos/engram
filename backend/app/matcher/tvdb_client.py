@@ -43,21 +43,46 @@ def resolve_api_key(config) -> str:
     return (os.environ.get("TVDB_API_KEY") or "").strip()
 
 
+def _key_source(api_key: str) -> str:
+    """Which key a log line is about, without ever naming the key itself."""
+    builtin = (os.environ.get("TVDB_API_KEY") or "").strip()
+    return "built-in key (TVDB_API_KEY)" if builtin and api_key == builtin else "key from Settings"
+
+
 class _NonRetryable(Exception):
     """A failure retrying cannot fix (bad key, unknown series, malformed payload)."""
 
 
-def _check(resp) -> None:
-    """Raise _NonRetryable for a client error; let retryable statuses raise HTTPError."""
+_REASON_MAX = 160
+
+
+def _reason(resp) -> str:
+    """TheTVDB's own error text (``{"message": ...}``), as one bounded line, or ""."""
+    try:
+        message = resp.json().get("message")
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    if not isinstance(message, str):
+        return ""
+    return " ".join(message.split())[:_REASON_MAX]
+
+
+def _check(resp, what: str) -> None:
+    """Raise _NonRetryable for a client error; let retryable statuses raise HTTPError.
+
+    ``what`` names the call ("login" or "episodes request") so a 401 says whether
+    TheTVDB refused the key or the token (#959), with TheTVDB's reason attached.
+    """
     code = resp.status_code
     if 400 <= code < 500 and code not in (408, 429):
-        raise _NonRetryable(f"HTTP {code}")
+        reason = _reason(resp)
+        raise _NonRetryable(f"{what} rejected: HTTP {code}" + (f" ({reason})" if reason else ""))
     resp.raise_for_status()
 
 
 def _login(api_key: str) -> str:
     resp = requests.post(f"{_BASE}/login", json={"apikey": api_key}, timeout=30)
-    _check(resp)
+    _check(resp, "login")
     try:
         token = resp.json()["data"]["token"]
     except (AttributeError, TypeError, KeyError, ValueError) as e:
@@ -96,7 +121,7 @@ def _get(path: str, params: dict, api_key: str) -> dict:
         )
         if resp.status_code != 401:
             break
-    _check(resp)
+    _check(resp, "episodes request")
     return resp.json()
 
 
@@ -170,7 +195,9 @@ def fetch_season_roster(tvdb_id, season: int, *, api_key: str) -> list[dict] | N
                     logger.warning(f"TheTVDB roster cache write failed: {e}")
             return roster or None
         except _NonRetryable as e:
-            logger.warning(f"TheTVDB roster fetch failed for {series} S{season}: {e}")
+            logger.warning(
+                f"TheTVDB roster fetch failed for {series} S{season}: {e} [{_key_source(api_key)}]"
+            )
             return None
         except (requests.RequestException, ConnectionError, TimeoutError, ValueError) as e:
             if attempt == _RETRIES:

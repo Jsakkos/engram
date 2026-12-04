@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- When TheTVDB refuses a request, the log now says whether it rejected the key at login or the data request, gives TheTVDB's own reason (for example `InvalidAPIKey: apikey invalid`), and says whether the built-in key or a key from Settings was used. Before, every refusal was logged as a bare `HTTP 401`, so a bad key could not be told apart from a client bug (#959).
+
 ## [0.46.0] - 2026-11-28
 
 _Highlights: speech recognition works again in the Linux downloads, "Review every disc" now holds movies too, the review page can always reach AI matching and retry a failed match, and failed rips say why._
