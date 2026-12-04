@@ -4,8 +4,14 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-04
+
+_Highlights: movies organize onto NAS library folders again, rips show live progress whatever MakeMKV names the files, matching finds `ffprobe` when FFmpeg is off PATH, a saved TheTVDB key can be removed, and the favicon loads._
+
 ### Fixed
 
+- The browser tab now shows Engram's icon in the downloaded builds. The icon files were answered
+  with the dashboard page instead, so no favicon ever loaded (#947, #948, thanks @mattdcamp!).
 - Rips whose files MakeMKV names without a `_t00`-style number (for example `B1.mkv`, which
   happens when MakeMKV's output file name template has been changed) now show live progress,
   speed and time remaining instead of sitting at 0% for the whole rip. Engram now records the
