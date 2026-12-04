@@ -3,7 +3,10 @@
 Tests movie/TV naming conventions, conflict resolution, and filename sanitization.
 """
 
+import errno
 import os
+import shutil
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -687,6 +690,75 @@ class TestMoveMediaFileRollback:
         assert calls["count"] == 1
         assert dest.exists() is True
         assert src.exists() is False
+
+    @pytest.mark.parametrize(
+        "err",
+        [
+            PermissionError(errno.EPERM, "Operation not permitted"),
+            OSError(errno.EOPNOTSUPP, "Operation not supported"),
+            PermissionError(errno.EACCES, "Permission denied"),
+        ],
+    )
+    def test_metadata_copy_refused_by_library_mount_still_moves(self, tmp_path, monkeypatch, err):
+        """#957: NFS/SMB/ZFS-ACL mounts let the container write a file but not chmod it.
+
+        shutil.copy2 copies the data, then copystat's chmod raises EPERM, and the
+        whole organize failed with the movie already sitting in the library. Mode
+        bits and timestamps are cosmetic; the move must complete.
+        """
+        src = tmp_path / "src.mkv"
+        src.write_bytes(b"payload" * 100)
+        dest_dir = tmp_path / "dest_dir"
+        dest_dir.mkdir()
+        dest = dest_dir / "dest.mkv"
+
+        def cross_device(_src, _dst):
+            raise OSError(errno.EXDEV, "cross-device")
+
+        def refuse_metadata(*_a, **_kw):
+            raise err
+
+        real_copyfile = shutil.copyfile
+
+        def posix_copy2(s, d, *_a, **_kw):
+            # On Windows, copy2 takes a CopyFile2 fast path that never calls
+            # copystat; pin the POSIX shape (data, then metadata) the NAS runs.
+            real_copyfile(s, d)
+            shutil.copystat(s, d)
+            return d
+
+        monkeypatch.setattr(os, "replace", cross_device)
+        monkeypatch.setattr(shutil, "copy2", posix_copy2)
+        monkeypatch.setattr(shutil, "copystat", refuse_metadata)
+
+        move_media_file(src, dest, attempts=1, delay=0)
+
+        assert dest.read_bytes() == b"payload" * 100
+        assert src.exists() is False
+
+    def test_short_copy_keeps_the_source_and_removes_the_copy(self, tmp_path, monkeypatch):
+        """The staging rip is deleted only after the library copy is verified whole."""
+        src = tmp_path / "src.mkv"
+        src.write_bytes(b"payload" * 100)
+        dest_dir = tmp_path / "dest_dir"
+        dest_dir.mkdir()
+        dest = dest_dir / "dest.mkv"
+
+        def cross_device(_src, _dst):
+            raise OSError(errno.EXDEV, "cross-device")
+
+        def short_copy(_src, dst, *_a, **_kw):
+            Path(dst).write_bytes(b"pay")
+            return dst
+
+        monkeypatch.setattr(os, "replace", cross_device)
+        monkeypatch.setattr(shutil, "copyfile", short_copy)
+
+        with pytest.raises(OSError):
+            move_media_file(src, dest, attempts=1, delay=0)
+
+        assert src.read_bytes() == b"payload" * 100
+        assert dest.exists() is False
 
     def test_failed_rollback_says_so_instead_of_claiming_safe_to_retry(self, tmp_path, monkeypatch):
         """Both unlinks failing is the one case we cannot clean up after.
