@@ -57,6 +57,8 @@ logger = logging.getLogger(__name__)
 # substring) can't drift between the two sites. job_manager imports it; the
 # import goes this direction because job_manager already imports this module.
 NO_TITLE_REVIEW_REASON = "Could not determine title. Please enter the title to continue."
+# match_details reason on a title the TV pass settled as a Play All concatenation.
+PLAY_ALL_REASON = "Play All concatenation title"
 
 # Permissive title-selection floor for identity-unknown discs (walk-away B2):
 # anything >= 15 minutes could plausibly be an episode or a feature.
@@ -238,6 +240,63 @@ async def _disc_already_ripped(session, job) -> bool:
         return True
     titles = await session.execute(select(DiscTitle).where(DiscTitle.job_id == job.id))
     return any_title_ripped(titles.scalars())
+
+
+def _is_unripped_play_all(title: DiscTitle) -> bool:
+    """A title the TV pass settled as a Play All concatenation, never ripped."""
+    if title.state != TitleState.COMPLETED or title.output_filename or title.organized_to:
+        return False
+    try:
+        details = json.loads(title.match_details or "{}")
+    except (ValueError, TypeError):
+        logger.debug(
+            f"Title {title.id}: unreadable match_details, not a Play All tag", exc_info=True
+        )
+        return False
+    return isinstance(details, dict) and details.get("reason") == PLAY_ALL_REASON
+
+
+async def _restore_play_all_titles(session, job) -> list[DiscTitle]:
+    """Give a non-TV answer back the titles the TV pass took as Play All (#949).
+
+    Identified as TV, a movie disc whose feature runs about as long as its bonus
+    titles together has that feature tagged Play All and settled before the rip
+    (deselected, COMPLETED, extra). A correction to movie must undo it: left
+    COMPLETED, the title reads as ripped (``any_title_ripped``), so the answer
+    resumes as "resolve_movie" on a disc that was never ripped, Start rip is
+    refused, and feature resolution and the review never see the feature.
+
+    Only before the rip: once another title has a file the disc has been ripped
+    without this one, and selecting a title with no file would let the movie
+    organizer fall back to filing the largest MKV as the feature (#814).
+    Caller commits.
+    """
+    if _has_staged_media(job):
+        return []
+    rows = await session.execute(select(DiscTitle).where(DiscTitle.job_id == job.id))
+    titles = list(rows.scalars().all())
+    play_all = [t for t in titles if _is_unripped_play_all(t)]
+    if not play_all or any_title_ripped(t for t in titles if t not in play_all):
+        return []
+    for t in play_all:
+        t.is_selected = True
+        t.is_extra = False
+        t.state = TitleState.PENDING
+        t.match_details = None
+        session.add(t)
+    job.play_all_indices_json = None
+    logger.info(
+        f"Job {job.id}: answered as non-TV before the rip; restored Play All "
+        f"title(s) {[t.title_index for t in play_all]} to the rip"
+    )
+    return play_all
+
+
+async def _broadcast_restored_titles(job_id: int, titles: list[DiscTitle]) -> None:
+    for t in titles:
+        await ws_manager.broadcast_title_update(
+            job_id, t.id, TitleState.PENDING.value, is_extra=False, match_details=""
+        )
 
 
 def _has_staged_media(job) -> bool:
@@ -774,9 +833,7 @@ class IdentificationCoordinator:
                             dt.is_selected = False
                             dt.state = TitleState.COMPLETED
                             dt.is_extra = True
-                            dt.match_details = json.dumps(
-                                {"reason": "Play All concatenation title"}
-                            )
+                            dt.match_details = json.dumps({"reason": PLAY_ALL_REASON})
                             deselected += 1
                             logger.info(
                                 f"Job {job_id}: Deselected 'Play All' title {dt.title_index} "
@@ -1652,6 +1709,10 @@ class IdentificationCoordinator:
                 raise ValueError(f"Cannot set name on job in state: {job.state}")
 
             mid_rip = job.state == JobState.RIPPING
+            restored: list[DiscTitle] = []
+            if not mid_rip and ContentType(content_type_str) != ContentType.TV:
+                # Before the ripped check: an unripped Play All tag reads as ripped.
+                restored = await _restore_play_all_titles(session, job)
             # Post-rip detection (mirrors re_identify): a ripped disc was ejected
             # at rip end, so resuming must route to matching/movie resolution,
             # never a second rip.
@@ -1711,6 +1772,7 @@ class IdentificationCoordinator:
 
             job.updated_at = datetime.now(UTC)
             await session.commit()
+            await _broadcast_restored_titles(job_id, restored)
 
             await ws_manager.broadcast_job_update(
                 job_id,
@@ -1783,6 +1845,10 @@ class IdentificationCoordinator:
             _prev_tmdb_id = job.tmdb_id
             _prev_season = job.detected_season
 
+            restored: list[DiscTitle] = []
+            if not mid_rip and ContentType(content_type_str) != ContentType.TV:
+                # Before the ripped check: an unripped Play All tag reads as ripped.
+                restored = await _restore_play_all_titles(session, job)
             # Post-rip: staged files, or titles already ripped/filed (#774)
             has_ripped = await _disc_already_ripped(session, job)
 
@@ -1951,6 +2017,7 @@ class IdentificationCoordinator:
 
             job.updated_at = datetime.now(UTC)
             await session.commit()
+            await _broadcast_restored_titles(job_id, restored)
 
             # Restart subtitle download with the corrected title. The original
             # subtitle attempt likely failed against the unresolvable label,

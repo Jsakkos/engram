@@ -219,6 +219,22 @@ async def health_check():
     return {"status": "healthy"}
 
 
+def mount_brand_assets(app: FastAPI, static_dir: Path) -> None:
+    """Serve /brand (the build's copy of frontend/public/brand).
+
+    index.html's favicon links point into /brand/favicons. Without this mount
+    they fall through to the SPA catch-all and get index.html (200 text/html),
+    so browsers show no favicon. Not content-hashed, so plain StaticFiles (ETag
+    revalidation) rather than immutable caching. Must be registered before the
+    catch-all route: routes match in registration order.
+    """
+    from fastapi.staticfiles import StaticFiles
+
+    brand_dir = static_dir / "brand"
+    if brand_dir.is_dir():
+        app.mount("/brand", StaticFiles(directory=brand_dir), name="brand")
+
+
 # Serve bundled frontend in production/PyInstaller builds
 # In frozen builds, _MEIPASS is the bundle root and static files are at app/static/
 # In dev, __file__ is inside app/ so we just append "static"
@@ -254,6 +270,7 @@ if _static_dir.is_dir():
 
     # Mount static assets (JS, CSS, images)
     app.mount("/assets", _ImmutableStatic(directory=_static_dir / "assets"), name="assets")
+    mount_brand_assets(app, _static_dir)
 
     # Root-level static files emitted by the Vite build (favicon, SVGs, etc.).
     # Built once at server startup by listing the static dir — no manual
@@ -265,8 +282,8 @@ if _static_dir.is_dir():
         for _entry in _static_dir.iterdir()
         if _entry.name != "index.html" and _entry.is_file()
         # is_file() intentionally excludes subdirectories — nested assets belong
-        # under /assets (the StaticFiles mount above). A new root-level subdir
-        # from the Vite build would need its own mount.
+        # under /assets or /brand (the StaticFiles mounts above). A new
+        # root-level subdir from the Vite build would need its own mount.
     }
     _INDEX_HTML = _static_dir / "index.html"
 

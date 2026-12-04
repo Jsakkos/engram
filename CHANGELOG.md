@@ -7,6 +7,11 @@ All notable changes to Engram will be documented in this file.
 ### Fixed
 
 - Organizing no longer fails on NAS library folders (NFS, SMB, ZFS ACLs) that accept the file but refuse to change its permissions. The copy completes and Engram logs a warning, and the ripped file in staging is deleted only after the library copy is confirmed complete. Retrying a failed job now keeps the movie's year, so the retry files `The Transporter (2002)` instead of `The Transporter` (#957, #962).
+- Correcting a disc from TV to movie before it is ripped now rips the movie's feature. When the
+  feature ran about as long as the disc's other titles together, the TV pass had set it aside
+  as a "Play All" title, and the correction kept that: the feature showed as a skipped extra,
+  was missing from the review page, and the job offered only "file all as extras" with the
+  longest title reported as the first bonus feature (#949).
 
 ## [0.46.0] - 2026-11-28
 
