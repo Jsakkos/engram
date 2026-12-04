@@ -1281,8 +1281,13 @@ class IdentificationCoordinator:
                 # classification below works from the disc label alone and would
                 # overwrite it, which filed "The Transporter (2002)" as
                 # "The Transporter" on retry (#957).
+                # Carried only with a known content type: that type pins the
+                # classification below, so the job can never pair a movie id
+                # with a TV classification or the reverse.
                 carried_identity = (
-                    (job.tmdb_id, job.tmdb_name, job.tmdb_year) if job.tmdb_id else None
+                    (job.tmdb_id, job.tmdb_name, job.tmdb_year)
+                    if job.tmdb_id and job.content_type in (ContentType.TV, ContentType.MOVIE)
+                    else None
                 )
 
                 staging_dir = Path(job.staging_path)
@@ -1347,6 +1352,9 @@ class IdentificationCoordinator:
                 )
                 if carried_identity is not None:
                     job.tmdb_id, job.tmdb_name, job.tmdb_year = carried_identity
+                    # The label lookup's candidates did not produce this identity;
+                    # keeping them would offer the wrong list in review.
+                    job.candidates_json = None
                     if job.tmdb_year is None:
                         job.tmdb_year = await asyncio.to_thread(
                             _resolve_year, job.content_type, job.tmdb_id, None
