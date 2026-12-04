@@ -5390,7 +5390,8 @@ class JobManager:
                     continue
 
                 logger.info(
-                    f"Backfill: found unmatched file {sanitize_log_value(mkv.name)} (Job {job_id})"
+                    f"Backfill: found unmatched file {sanitize_log_value(mkv.name)} "
+                    f"(Job {sanitize_log_value(job_id)})"
                 )
                 await self._on_title_ripped(job_id, 0, mkv, sorted_titles)
 

@@ -78,6 +78,11 @@ class TestTitleIndexFromFilename:
             ("B1.mkv", None),
             ("Part1.mkv", None),
             ("Extras - Outtakes Part 1.mkv", None),
+            # Only "_t" is MakeMKV's separator: a custom template that puts a
+            # dash or a space before "tNN" leaves the name unnumbered, and the
+            # file is recognised by its suggested name instead.
+            ("Show-t03.mkv", None),
+            ("Show t03.mkv", None),
         ],
     )
     def test_parses_makemkv_title_index(self, name, expected):

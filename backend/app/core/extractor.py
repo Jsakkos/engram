@@ -1496,6 +1496,11 @@ class MakeMKVExtractor:
             newest: tuple[int, str] | None = None
             for name in names:
                 native = title_index_from_filename(name)
+                # Known limit (#958): a name MakeMKV wrote without "_tNN"
+                # ("B1.mkv") has no number to place it on the disc, so it never
+                # counts as a boundary and a skip does not stop the pass early.
+                # The skipped title's file is still deleted when it lands
+                # (_on_title_ripped's SKIPPED path).
                 if native is None or native in seen_native:
                     continue
                 seen_native.add(native)

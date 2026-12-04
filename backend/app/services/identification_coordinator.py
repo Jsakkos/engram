@@ -25,6 +25,7 @@ from app.core.fingerprint_disc_classifier import (
     network_titles_to_mappings,
 )
 from app.core.media_formats import list_video_files
+from app.core.security import sanitize_log_value
 from app.core.tmdb_classifier import (
     TMDB_DEGRADED_AUTH_FAILED,
     TMDB_DEGRADED_NOT_CONFIGURED,
@@ -45,7 +46,7 @@ from app.services.identity_prompts import (
 )
 from app.services.job_state_machine import JobStateMachine
 from app.services.manual_identity import ManualIdentity
-from app.services.ripping_helpers import build_title_list
+from app.services.ripping_helpers import build_title_list, duplicate_suggested_names
 
 logger = logging.getLogger(__name__)
 
@@ -736,6 +737,17 @@ class IdentificationCoordinator:
 
                 # Clear any existing titles for this job
                 await session.execute(delete(DiscTitle).where(DiscTitle.job_id == job_id))
+
+                # Two titles with one suggested filename cannot be told apart by
+                # name (ripping_helpers.title_owns_output). MakeMKV normally
+                # prevents this, so make it diagnosable rather than silent.
+                shared = duplicate_suggested_names(t.disc_title for t in titles)
+                if shared:
+                    logger.warning(
+                        f"Job {sanitize_log_value(job_id)}: several titles share the "
+                        f"suggested output name(s) {sanitize_log_value(sorted(shared))}; "
+                        f"their ripped files may be attributed to the wrong title"
+                    )
 
                 # Save title information
                 for title in titles:

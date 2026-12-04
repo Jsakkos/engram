@@ -8,6 +8,7 @@ import pytest
 from app.models.disc_job import ContentType, DiscJob, DiscTitle, JobState, TitleState
 from app.services.ripping_helpers import (
     build_title_list,
+    duplicate_suggested_names,
     find_staging_file,
     find_title_output,
     resolve_title_from_filename,
@@ -354,3 +355,22 @@ async def test_resolve_suggested_name_wins_over_positional_fallback():
     async with _unit_session_factory() as session:
         t = await resolve_title_from_filename(Path("C1.mkv"), titles[1:], 1, job_id, session)
     assert t is None
+
+
+@pytest.mark.unit
+def test_duplicate_suggested_names_flags_shared_names_case_insensitively():
+    assert duplicate_suggested_names(["B1.mkv", "b1.MKV", "B2.mkv", "", None]) == {"B1.mkv"}
+
+
+@pytest.mark.unit
+def test_duplicate_suggested_names_empty_for_unique_names():
+    assert duplicate_suggested_names(["B1.mkv", "B2.mkv", "Show_t00.mkv"]) == set()
+
+
+@pytest.mark.unit
+def test_shared_suggested_name_is_owned_by_every_title_sharing_it():
+    """Pins the behaviour duplicate_suggested_names warns about: by name alone,
+    titles sharing a suggestion cannot be told apart."""
+    a = SimpleNamespace(suggested_filename="B1.mkv", output_index=None, title_index=0)
+    b = SimpleNamespace(suggested_filename="B1.mkv", output_index=None, title_index=1)
+    assert title_owns_output(a, "B1.mkv") and title_owns_output(b, "B1.mkv")

@@ -107,6 +107,27 @@ def title_owns_output(title, name: str) -> bool:
     return native is not None and native == expected_native_index(title)
 
 
+def duplicate_suggested_names(names) -> set[str]:
+    """Suggested filenames that more than one title shares (case-insensitive).
+
+    MakeMKV adds ``_tNN`` itself when its template would give two titles the
+    same name, so a duplicate means a configuration Engram cannot map files
+    from by name: ``title_owns_output`` would say yes for every title sharing
+    it. Returned so the scan can warn about it (#958 review).
+    """
+    seen: dict[str, str] = {}
+    dupes: set[str] = set()
+    for name in names:
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            dupes.add(seen[key])
+        else:
+            seen[key] = name
+    return dupes
+
+
 def find_title_output(directory: Path, title) -> Path | None:
     """This title's ripped ``.mkv`` in *directory*, or None (see ``title_owns_output``)."""
     for p in sorted(glob_media(directory, "*.mkv")):
@@ -143,8 +164,9 @@ async def resolve_title_from_filename(
         if title_owns_output(st, path.name):
             title = await session.get(DiscTitle, st.id)
             logger.debug(
-                f"Mapped {safe_name} to title_index={title.title_index if title else '?'} "
-                f"(Title DB id={st.id}, Job {job_id})"
+                f"Mapped {safe_name} to title_index="
+                f"{sanitize_log_value(title.title_index if title else '?')} "
+                f"(Title DB id={sanitize_log_value(st.id)}, Job {sanitize_log_value(job_id)})"
             )
             return title
 
@@ -165,8 +187,9 @@ async def resolve_title_from_filename(
         # mis-attribute it onto the wrong (subset) title and stamp it with
         # the wrong filename. Treat it as unresolved.
         logger.debug(
-            f"Ripped file {safe_name} has native title number {title_index} not in this "
-            f"rip's title set; ignoring as foreign (Job {job_id})"
+            f"Ripped file {safe_name} has native title number "
+            f"{sanitize_log_value(title_index)} not in this rip's title set; "
+            f"ignoring as foreign (Job {sanitize_log_value(job_id)})"
         )
         return None
 
@@ -181,7 +204,7 @@ async def resolve_title_from_filename(
         if path.name.casefold() in known:
             logger.debug(
                 f"Ripped file {safe_name} is another title's suggested output; "
-                f"ignoring as foreign (Job {job_id})"
+                f"ignoring as foreign (Job {sanitize_log_value(job_id)})"
             )
             return None
 
