@@ -112,3 +112,28 @@ def test_missing_ffprobe_is_reported_as_missing_ffprobe(monkeypatch):
 
     with pytest.raises(RuntimeError, match="ffprobe was not found"):
         episode_identification.get_video_duration("E:/Rips/x_t01.mkv", _retries=1)
+
+
+@pytest.mark.unit
+def test_warns_when_ffprobe_is_not_beside_ffmpeg(tmp_path, isolated_path, caplog):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ffmpeg = _make_tool(bin_dir, "ffmpeg")
+
+    with caplog.at_level("WARNING", logger="app.core.ffmpeg_env"):
+        expose_ffmpeg_dir(str(ffmpeg))
+
+    assert "ffprobe was not found" in caplog.text
+
+
+@pytest.mark.unit
+def test_no_warning_when_ffprobe_is_beside_ffmpeg(tmp_path, isolated_path, caplog):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ffmpeg = _make_tool(bin_dir, "ffmpeg")
+    _make_tool(bin_dir, "ffprobe")
+
+    with caplog.at_level("WARNING", logger="app.core.ffmpeg_env"):
+        expose_ffmpeg_dir(str(ffmpeg))
+
+    assert "ffprobe was not found" not in caplog.text

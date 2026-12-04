@@ -16,6 +16,7 @@ Engram validated wins over a different copy further along PATH.
 
 import logging
 import os
+import shutil
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -39,8 +40,16 @@ def expose_ffmpeg_dir(ffmpeg_path: str | None) -> bool:
     folder = str(binary.parent)
     current = os.environ.get("PATH", "")
     entries = [e for e in current.split(os.pathsep) if e]
-    if any(_same_dir(e, folder) for e in entries):
-        return False
-    os.environ["PATH"] = os.pathsep.join([folder, *entries])
-    logger.info(f"Added the FFmpeg folder to PATH so ffprobe and ffmpeg resolve: {folder}")
-    return True
+    changed = False
+    if not any(_same_dir(e, folder) for e in entries):
+        os.environ["PATH"] = os.pathsep.join([folder, *entries])
+        logger.info(f"Added the FFmpeg folder to PATH so ffprobe and ffmpeg resolve: {folder}")
+        changed = True
+    # Say so now rather than at the first match: a lone ffmpeg binary with no
+    # ffprobe beside it (and none elsewhere on PATH) cannot probe any rip.
+    if shutil.which("ffprobe") is None:
+        logger.warning(
+            f"ffprobe was not found beside {binary} or on PATH; episode matching needs it. "
+            f"Install a full FFmpeg build or add ffprobe's folder to PATH."
+        )
+    return changed
