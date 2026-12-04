@@ -948,6 +948,9 @@ class JobManager:
         import_manifest: dict | None = None,
         force: bool = False,
         source_spec: str | None = None,
+        tmdb_id: int | None = None,
+        tmdb_name: str | None = None,
+        tmdb_year: int | None = None,
     ) -> StagingJobResult:
         """Create a job from pre-ripped MKV files in a staging directory.
 
@@ -963,6 +966,10 @@ class JobManager:
         has no MKVs yet, so it takes ``identify_disc`` and the full scan,
         identify, rip, match, organize pipeline instead. A job with no
         ``source_spec`` is unaffected.
+
+        ``tmdb_id``/``tmdb_name``/``tmdb_year`` pre-fill an identity that is
+        already settled (a retry of a failed job), which identification keeps
+        instead of re-deriving it from the label (#957).
         """
         staging_dir = Path(staging_path)
 
@@ -1040,6 +1047,10 @@ class JobManager:
                     job.detected_title = detected_title
                 if detected_season is not None:
                     job.detected_season = detected_season
+                if tmdb_id is not None:
+                    job.tmdb_id = tmdb_id
+                    job.tmdb_name = tmdb_name
+                    job.tmdb_year = tmdb_year
                 if import_manifest is not None:
                     job.import_manifest_json = json.dumps(import_manifest)
 
