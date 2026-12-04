@@ -50,6 +50,7 @@ async def lifespan(app: FastAPI):
 
     # Auto-detect tools and populate config
     from app.api.validation import detect_ffmpeg, detect_makemkv
+    from app.core.ffmpeg_env import expose_ffmpeg_dir
     from app.services.config_service import get_config, update_config
 
     config = await get_config()
@@ -125,6 +126,11 @@ async def lifespan(app: FastAPI):
             logger.info(f"FFmpeg validated: {ffmpeg_result.version}")
         else:
             logger.warning(f"Configured FFmpeg path not working: {ffmpeg_result.error}")
+
+    # FFmpeg found off PATH (Settings or a common install folder) is still run
+    # as bare "ffprobe"/"ffmpeg", so its folder must be on PATH (#946). Read
+    # back from the DB: the detection above may have just corrected it.
+    expose_ffmpeg_dir((await get_config()).ffmpeg_path)
 
     await job_manager.start()
     logger.info("Job manager started")

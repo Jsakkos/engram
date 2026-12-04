@@ -8,6 +8,11 @@ All notable changes to Engram will be documented in this file.
 
 - A TheTVDB key saved in Settings can now be removed with **Remove saved key**, which goes back to the built-in key. Before, clearing the field kept the saved key, so a key TheTVDB rejects (for example a user-supported key, which also needs a subscriber PIN) made TheTVDB ordering fail with HTTP 401 even after you meant to switch back (#959).
 - When TheTVDB refuses a request, the log now says whether it rejected the key at login or the data request, gives TheTVDB's own reason (for example `InvalidAPIKey: apikey invalid`), and says whether the built-in key or a key from Settings was used. Before, every refusal was logged as a bare `HTTP 401`, so a bad key could not be told apart from a client bug (#959).
+- Episode matching no longer fails on every track with "The system cannot find the file
+  specified" when FFmpeg was found in Settings or a common install folder (such as
+  `C:\ffmpeg\bin`) that is not on the system PATH. Engram now adds that folder to its own PATH
+  at startup and whenever the FFmpeg path changes, so `ffprobe` is found too. If `ffprobe` is
+  still missing, the error now says so instead of reading as a missing video file (#946).
 - Correcting a disc from TV to movie before it is ripped now rips the movie's feature. When the
   feature ran about as long as the disc's other titles together, the TV pass had set it aside
   as a "Play All" title, and the correction kept that: the feature showed as a skipped extra,
