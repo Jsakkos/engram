@@ -223,3 +223,69 @@ def test_pack_discover_shows_ignores_tvdb_dirs(psc, tmp_path):
     shows = psc._discover_shows(tmp_path)
     assert "123" in shows
     assert "123@tvdb" not in shows
+
+
+@pytest.mark.unit
+class TestTvdbKeyRemoval:
+    """#959: a saved override could never be removed, because a blank secret is
+    ignored on save. "Fall back to the built-in key" silently kept the user's key."""
+
+    async def test_clear_removes_stored_key_and_cached_token(self):
+        from app.matcher import tvdb_client
+        from app.services.config_service import clear_tvdb_api_key, get_config
+        from tests.unit.conftest import _unit_session_factory
+
+        async with _unit_session_factory() as session:
+            session.add(AppConfig(staging_path="/tmp", tvdb_api_key="user-key"))
+            await session.commit()
+
+        tvdb_client._token_state.token = "tok"
+        tvdb_client._token_state.key = "user-key"
+        try:
+            await clear_tvdb_api_key()
+            assert (await get_config()).tvdb_api_key == ""
+            assert tvdb_client._token_state.token is None
+            assert tvdb_client._token_state.key is None
+        finally:
+            tvdb_client._token_state.token = None
+            tvdb_client._token_state.key = None
+
+    async def test_clear_leaves_other_secrets_alone(self):
+        from app.services.config_service import clear_tvdb_api_key, get_config
+        from tests.unit.conftest import _unit_session_factory
+
+        async with _unit_session_factory() as session:
+            session.add(
+                AppConfig(staging_path="/tmp", tvdb_api_key="user-key", tmdb_api_key="tmdb")
+            )
+            await session.commit()
+
+        await clear_tvdb_api_key()
+        assert (await get_config()).tmdb_api_key == "tmdb"
+
+    async def test_route_falls_back_to_built_in_key(self, monkeypatch):
+        from app.api import routes
+        from app.matcher import tvdb_client
+        from tests.unit.conftest import _unit_session_factory
+
+        monkeypatch.setenv("TVDB_API_KEY", "built-in")
+        async with _unit_session_factory() as session:
+            session.add(AppConfig(staging_path="/tmp", tvdb_api_key="user-key"))
+            await session.commit()
+
+        resp = await routes.remove_tvdb_api_key()
+        assert resp == {"tvdb_configured": True}
+        cfg = await routes.get_config()
+        assert cfg.tvdb_api_key == ""
+        assert tvdb_client.resolve_api_key(AppConfig(tvdb_api_key="")) == "built-in"
+
+    async def test_route_reports_unconfigured_without_built_in_key(self, monkeypatch):
+        from app.api import routes
+        from tests.unit.conftest import _unit_session_factory
+
+        monkeypatch.delenv("TVDB_API_KEY", raising=False)
+        async with _unit_session_factory() as session:
+            session.add(AppConfig(staging_path="/tmp", tvdb_api_key="user-key"))
+            await session.commit()
+
+        assert await routes.remove_tvdb_api_key() == {"tvdb_configured": False}

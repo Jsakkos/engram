@@ -768,6 +768,31 @@ describe('ConfigWizard: TheTVDB key copy', () => {
         expect(screen.queryByText(/A key is built in/)).not.toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Episode data: TheTVDB' })).toBeInTheDocument();
     });
+
+    // #959: a saved override could not be removed, so "use the built-in key"
+    // silently kept using the user's key.
+    it('removes a saved key override and falls back to the built-in key', async () => {
+        mockApi({ tvdb_api_key: '***', tvdb_configured: true });
+        render(<ConfigWizard {...noop} isOnboarding={false} initialSection="metadata" />);
+        const remove = await screen.findByRole('button', { name: 'Remove saved key' });
+        expect(screen.queryByText('Built-in key in use.')).not.toBeInTheDocument();
+
+        fireEvent.click(remove);
+
+        expect(await screen.findByText('Built-in key in use.')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Remove saved key' })).not.toBeInTheDocument();
+        const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+        expect(
+            calls.some(([url, init]) => url === '/api/config/tvdb-api-key' && init?.method === 'DELETE'),
+        ).toBe(true);
+    });
+
+    it('offers no remove button when no override is saved', async () => {
+        mockApi({ tvdb_api_key: '', tvdb_configured: true });
+        render(<ConfigWizard {...noop} isOnboarding={false} initialSection="metadata" />);
+        expect(await screen.findByText('Built-in key in use.')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Remove saved key' })).not.toBeInTheDocument();
+    });
 });
 
 describe('ConfigWizard: closing with unsaved edits (#711)', () => {
