@@ -11,6 +11,11 @@ All notable changes to Engram will be documented in this file.
   `C:\ffmpeg\bin`) that is not on the system PATH. Engram now adds that folder to its own PATH
   at startup and whenever the FFmpeg path changes, so `ffprobe` is found too. If `ffprobe` is
   still missing, the error now says so instead of reading as a missing video file (#946).
+- Correcting a disc from TV to movie before it is ripped now rips the movie's feature. When the
+  feature ran about as long as the disc's other titles together, the TV pass had set it aside
+  as a "Play All" title, and the correction kept that: the feature showed as a skipped extra,
+  was missing from the review page, and the job offered only "file all as extras" with the
+  longest title reported as the first bonus feature (#949).
 
 ## [0.46.0] - 2026-11-28
 
