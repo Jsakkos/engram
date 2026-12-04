@@ -787,6 +787,17 @@ describe('ConfigWizard: TheTVDB key copy', () => {
         ).toBe(true);
     });
 
+    it('after removing the only key, explains how to add one', async () => {
+        mockApi({ tvdb_api_key: '***', tvdb_configured: false });
+        render(<ConfigWizard {...noop} isOnboarding={false} initialSection="metadata" />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Remove saved key' }));
+
+        expect(await screen.findByText(/No TheTVDB key is configured/)).toBeInTheDocument();
+        expect(screen.queryByText('Built-in key in use.')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Remove saved key' })).not.toBeInTheDocument();
+        expect(screen.getByLabelText(/API Key override/)).toHaveValue('');
+    });
+
     it('offers no remove button when no override is saved', async () => {
         mockApi({ tvdb_api_key: '', tvdb_configured: true });
         render(<ConfigWizard {...noop} isOnboarding={false} initialSection="metadata" />);

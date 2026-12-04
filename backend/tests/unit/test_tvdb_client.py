@@ -354,3 +354,16 @@ def test_rejection_without_json_body_still_reports_status(monkeypatch):
     _install(monkeypatch, login=_NoJson(401, None))
     assert tvdb_client.fetch_season_roster(1, 1, api_key="k") is None
     assert "login" in warnings[0] and "HTTP 401" in warnings[0]
+
+
+def test_network_failure_log_names_the_key_source_too(monkeypatch):
+    warnings = _capture_warnings(monkeypatch)
+
+    def boom(*a, **k):
+        raise requests.ConnectionError("down")
+
+    monkeypatch.setattr(tvdb_client.requests, "post", boom)
+    monkeypatch.setattr(tvdb_client.time, "sleep", lambda s: None)
+    assert tvdb_client.fetch_season_roster(82046, 1, api_key="secret-key") is None
+    assert "down" in warnings[0] and "key from Settings" in warnings[0]
+    assert "secret-key" not in warnings[0]

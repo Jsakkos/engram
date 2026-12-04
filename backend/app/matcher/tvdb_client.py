@@ -49,6 +49,12 @@ def _key_source(api_key: str) -> str:
     return "built-in key (TVDB_API_KEY)" if builtin and api_key == builtin else "key from Settings"
 
 
+def _log_failure(series: int, season: int, error: Exception, api_key: str) -> None:
+    logger.warning(
+        f"TheTVDB roster fetch failed for {series} S{season}: {error} [{_key_source(api_key)}]"
+    )
+
+
 class _NonRetryable(Exception):
     """A failure retrying cannot fix (bad key, unknown series, malformed payload)."""
 
@@ -195,13 +201,11 @@ def fetch_season_roster(tvdb_id, season: int, *, api_key: str) -> list[dict] | N
                     logger.warning(f"TheTVDB roster cache write failed: {e}")
             return roster or None
         except _NonRetryable as e:
-            logger.warning(
-                f"TheTVDB roster fetch failed for {series} S{season}: {e} [{_key_source(api_key)}]"
-            )
+            _log_failure(series, season, e, api_key)
             return None
         except (requests.RequestException, ConnectionError, TimeoutError, ValueError) as e:
             if attempt == _RETRIES:
-                logger.warning(f"TheTVDB roster fetch failed for {series} S{season}: {e}")
+                _log_failure(series, season, e, api_key)
                 return None
             time.sleep(1.0 * (attempt + 1))
     return None
