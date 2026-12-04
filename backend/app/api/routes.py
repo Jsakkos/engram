@@ -1353,6 +1353,12 @@ async def retry_job_from_staging(
         content_type=content_type,
         detected_title=job.detected_title,
         detected_season=job.detected_season,
+        # The failed job's TMDB identity, year included. The retry's only other
+        # source is the disc label, which re-identifies "TRANSPORTER_16X9" from
+        # scratch and filed the movie without its year (#957).
+        tmdb_id=job.tmdb_id,
+        tmdb_name=job.tmdb_name,
+        tmdb_year=job.tmdb_year,
         destination_mode=job.destination_mode or "library",
         # A retried disc rip must not carry the drive letter (the retry never
         # touches the drive), and must not be "import" either: cleanup treats an

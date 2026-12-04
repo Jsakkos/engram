@@ -488,6 +488,22 @@ def resolve_conflict(dest_file: Path, conflict_resolution: str) -> tuple[Path | 
     }
 
 
+def _copy_metadata_best_effort(src: Path, dest: Path) -> None:
+    """Carry mode bits and timestamps over to ``dest``, if the filesystem allows it.
+
+    Network and ACL-managed mounts refuse ``chmod``/``utime`` from a user that may
+    still write the file (EPERM, EACCES, ENOTSUP). The file is complete either way,
+    so a refusal is logged and ignored rather than failing the organize (#957).
+    """
+    try:
+        shutil.copystat(str(src), str(dest))
+    except OSError as e:
+        logger.warning(
+            f"Copied {src.name} to {dest}, but the library filesystem would not take "
+            f"its permissions/timestamps ({e}); keeping the file with the defaults."
+        )
+
+
 def move_media_file(src: Path, dest: Path, *, attempts: int = 3, delay: float = 0.5) -> None:
     """Move ``src`` onto ``dest``, leaving nothing behind when it fails.
 
@@ -530,7 +546,20 @@ def move_media_file(src: Path, dest: Path, *, attempts: int = 3, delay: float = 
     # Rename is not going to work (cross-device, or the handle outlived our
     # budget). Copy, then delete. Both halves clean up after themselves.
     try:
-        shutil.copy2(str(src), str(dest))
+        # Data first, metadata second, and only the data is required. shutil.copy2
+        # treats a refused chmod as a failed copy, but NFS, SMB and ZFS-ACL library
+        # mounts routinely let the container write a file and not change its mode,
+        # which failed every organize with the movie already in place (#957).
+        shutil.copyfile(str(src), str(dest))
+        _copy_metadata_best_effort(src, dest)
+        # The staging rip is the only other copy, so it is deleted below only once
+        # the library copy is known to be whole.
+        src_size, dest_size = os.stat(src).st_size, os.stat(dest).st_size
+        if src_size != dest_size:
+            raise OSError(
+                errno.EIO,
+                f"Copy of {src} to {dest} is incomplete ({dest_size} of {src_size} bytes)",
+            )
     except OSError:
         # A partial copy is worse than no copy: it looks like a real library
         # file to every later run.

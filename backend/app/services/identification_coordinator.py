@@ -1277,6 +1277,14 @@ class IdentificationCoordinator:
             try:
                 await self._broadcaster.broadcast_job_state_changed(job_id, JobState.IDENTIFYING)
 
+                # A retried job arrives with the failed job's settled identity. The
+                # classification below works from the disc label alone and would
+                # overwrite it, which filed "The Transporter (2002)" as
+                # "The Transporter" on retry (#957).
+                carried_identity = (
+                    (job.tmdb_id, job.tmdb_name, job.tmdb_year) if job.tmdb_id else None
+                )
+
                 staging_dir = Path(job.staging_path)
                 if job.import_manifest_json:
                     manifest = json.loads(job.import_manifest_json)
@@ -1337,6 +1345,12 @@ class IdentificationCoordinator:
                 job.tmdb_year = await asyncio.to_thread(
                     _resolve_year, analysis.content_type, analysis.tmdb_id, _signal
                 )
+                if carried_identity is not None:
+                    job.tmdb_id, job.tmdb_name, job.tmdb_year = carried_identity
+                    if job.tmdb_year is None:
+                        job.tmdb_year = await asyncio.to_thread(
+                            _resolve_year, job.content_type, job.tmdb_id, None
+                        )
                 job.is_ambiguous_movie = analysis.is_ambiguous_movie
                 if analysis.play_all_title_indices:
                     job.play_all_indices_json = json.dumps(analysis.play_all_title_indices)
@@ -1417,7 +1431,9 @@ class IdentificationCoordinator:
                         _amb_signal.all_candidates, _label_has_year(job.volume_label)
                     )
                 )
-                if _amb or _noyear:
+                # A carried identity was already settled, by the user or the
+                # original job, so a fresh lookup's same-name twins don't reopen it.
+                if (_amb or _noyear) and carried_identity is None:
                     reason = (
                         analysis.review_reason
                         if _amb

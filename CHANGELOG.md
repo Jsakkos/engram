@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Organizing no longer fails on NAS library folders (NFS, SMB, ZFS ACLs) that accept the file but refuse to change its permissions. The copy completes and Engram logs a warning, and the ripped file in staging is deleted only after the library copy is confirmed complete. Retrying a failed job now keeps the movie's year, so the retry files `The Transporter (2002)` instead of `The Transporter` (#957).
+
 ## [0.46.0] - 2026-11-28
 
 _Highlights: speech recognition works again in the Linux downloads, "Review every disc" now holds movies too, the review page can always reach AI matching and retry a failed match, and failed rips say why._
