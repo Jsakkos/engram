@@ -265,11 +265,7 @@ async def update_config(**kwargs) -> AppConfig:
 
         # A new TheTVDB key must not keep using a token minted with the old one.
         if (kwargs.get("tvdb_api_key") or "").strip():
-            from app.matcher import tvdb_client
-
-            with tvdb_client._token_lock:
-                tvdb_client._token_state.token = None
-                tvdb_client._token_state.key = None
+            _reset_tvdb_token()
 
         # Bridge a changed MakeMKV key into MakeMKV's own settings.conf so
         # makemkvcon picks it up — Engram's config DB and MakeMKV's settings
@@ -281,6 +277,35 @@ async def update_config(**kwargs) -> AppConfig:
 
         logger.info(f"Updated configuration: {list(kwargs.keys())}")
         return config
+
+
+def _reset_tvdb_token() -> None:
+    from app.matcher import tvdb_client
+
+    with tvdb_client._token_lock:
+        tvdb_client._token_state.token = None
+        tvdb_client._token_state.key = None
+
+
+async def clear_tvdb_api_key() -> AppConfig:
+    """Remove the TheTVDB key override, so the built-in key (if any) is used again.
+
+    ``update_config`` ignores a blank secret by design (a form left blank must
+    not erase a saved credential), which made a saved override impossible to
+    remove (#959). This is the explicit way out, and only for this override:
+    every other secret is required, while this one has a built-in fallback.
+    """
+    async with async_session() as session:
+        result = await session.execute(select(AppConfig).limit(1))
+        config = result.scalar_one_or_none()
+        if config is None:
+            config = AppConfig()
+            session.add(config)
+        config.tvdb_api_key = ""
+        await session.commit()
+        await session.refresh(config)
+    _reset_tvdb_token()
+    return config
 
 
 async def ensure_paths_exist(config: AppConfig) -> None:

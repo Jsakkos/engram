@@ -292,3 +292,78 @@ def test_cached_token_is_returned_without_the_lock(monkeypatch):
         assert tvdb_client._token("k") == "warm"
     finally:
         tvdb_client._token_lock.release()
+
+
+# #959: "HTTP 401" alone could not say whether TheTVDB refused the key at login
+# or refused the token on the data request, nor which key was in use.
+def _capture_warnings(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(tvdb_client.logger, "warning", lambda msg: warnings.append(msg))
+    return warnings
+
+
+def test_login_rejection_names_login_tvdb_reason_and_key_source(monkeypatch):
+    warnings = _capture_warnings(monkeypatch)
+    _install(
+        monkeypatch,
+        login=_Resp(401, {"status": "failure", "message": "InvalidAPIKey: apikey invalid"}),
+    )
+    assert tvdb_client.fetch_season_roster(82046, 1, api_key="secret-key") is None
+    assert len(warnings) == 1
+    msg = warnings[0]
+    assert "82046 S1" in msg
+    assert "login" in msg
+    assert "HTTP 401" in msg
+    assert "InvalidAPIKey: apikey invalid" in msg
+    assert "key from Settings" in msg
+    assert "secret-key" not in msg
+
+
+def test_login_rejection_identifies_the_built_in_key(monkeypatch):
+    monkeypatch.setenv("TVDB_API_KEY", "shipped-key")
+    warnings = _capture_warnings(monkeypatch)
+    _install(monkeypatch, login=_Resp(401, {"message": "InvalidAPIKey: apikey invalid"}))
+    assert tvdb_client.fetch_season_roster(82046, 1, api_key="shipped-key") is None
+    assert "built-in key" in warnings[0]
+    assert "shipped-key" not in warnings[0]
+
+
+def test_data_401_after_relogin_names_the_episodes_request(monkeypatch):
+    warnings = _capture_warnings(monkeypatch)
+    _install(monkeypatch, gets=[_Resp(401, {"message": "Unauthorized"})] * 5)
+    assert tvdb_client.fetch_season_roster(82046, 1, api_key="k") is None
+    msg = warnings[0]
+    assert "episodes request" in msg and "HTTP 401" in msg and "Unauthorized" in msg
+    assert "login" not in msg
+
+
+def test_rejection_reason_is_one_bounded_line(monkeypatch):
+    warnings = _capture_warnings(monkeypatch)
+    _install(monkeypatch, login=_Resp(401, {"message": "bad\nforged line" + "x" * 500}))
+    assert tvdb_client.fetch_season_roster(1, 1, api_key="k") is None
+    assert "\n" not in warnings[0]
+    assert len(warnings[0]) < 400
+
+
+def test_rejection_without_json_body_still_reports_status(monkeypatch):
+    class _NoJson(_Resp):
+        def json(self):
+            raise ValueError("not json")
+
+    warnings = _capture_warnings(monkeypatch)
+    _install(monkeypatch, login=_NoJson(401, None))
+    assert tvdb_client.fetch_season_roster(1, 1, api_key="k") is None
+    assert "login" in warnings[0] and "HTTP 401" in warnings[0]
+
+
+def test_network_failure_log_names_the_key_source_too(monkeypatch):
+    warnings = _capture_warnings(monkeypatch)
+
+    def boom(*a, **k):
+        raise requests.ConnectionError("down")
+
+    monkeypatch.setattr(tvdb_client.requests, "post", boom)
+    monkeypatch.setattr(tvdb_client.time, "sleep", lambda s: None)
+    assert tvdb_client.fetch_season_roster(82046, 1, api_key="secret-key") is None
+    assert "down" in warnings[0] and "key from Settings" in warnings[0]
+    assert "secret-key" not in warnings[0]
