@@ -249,6 +249,9 @@ def _is_unripped_play_all(title: DiscTitle) -> bool:
     try:
         details = json.loads(title.match_details or "{}")
     except (ValueError, TypeError):
+        logger.debug(
+            f"Title {title.id}: unreadable match_details, not a Play All tag", exc_info=True
+        )
         return False
     return isinstance(details, dict) and details.get("reason") == PLAY_ALL_REASON
 
