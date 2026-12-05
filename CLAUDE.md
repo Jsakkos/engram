@@ -23,6 +23,15 @@ Keep the repo root clean. Where things belong:
 
 ## Commands
 
+### Both dev servers (from repo root)
+
+```bash
+uvx honcho start   # Runs the root Procfile: uv sync + npm ci (if lockfile changed), backend with DEBUG=true + Vite
+```
+
+`VITE_BACKEND_PORT` sets the backend `--port` AND the Vite proxy target; `VITE_PORT` the Vite port;
+`DEBUG=false` disables simulation. Ctrl+C stops both. Needs `sh` (macOS/Linux/WSL/Git Bash).
+
 ### Backend (from `backend/`)
 
 ```bash

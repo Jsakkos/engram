@@ -26,6 +26,10 @@ Set the `DEBUG` environment variable to `true` before starting the backend:
     uv run uvicorn app.main:app
     ```
 
+!!! tip
+    `uvx honcho start` from the repository root starts the backend with `DEBUG=true` already,
+    together with the frontend. See [Starting the Dev Servers](installation.md#starting-the-dev-servers).
+
 !!! warning
     Simulation endpoints are **only available** when `DEBUG=true`. In production mode, these endpoints return 404.
 

@@ -129,7 +129,16 @@ is the from-source shortcut that installs those libraries via pip. See
 [Performance & Hardware](docs/guide/performance.md) for GPU setup, storage recommendations, and
 concurrency tuning.
 
-Then start the two dev servers in separate terminals:
+Then start the two dev servers from the repository root:
+
+```bash
+uvx honcho start
+```
+
+This starts backend and frontend via the root `Procfile`; see
+[CONTRIBUTING.md](CONTRIBUTING.md#start-the-dev-servers) for ports and options.
+
+Or in separate terminals (required on native Windows, where the `Procfile`'s `sh -c` is unavailable):
 
 ```bash
 # Backend (API on port 8000)
