@@ -439,6 +439,197 @@ class TestRemapRewritesTheRipTarget:
         assert [expected_native_index(r) for r in rows] == [1, 2]
 
 
+def _episode_mappings():
+    """TheDiscDB's mappings for the seeded disc, bound to the DISC scan:
+    title 0 (00000.m2ts) is episode 1, title 1 (00001.m2ts) episode 2."""
+    from app.core.discdb_classifier import DiscDbTitleMapping
+
+    return [
+        DiscDbTitleMapping(
+            index=i,
+            title_type="Episode",
+            episode_title=f"Episode {i + 1}",
+            season=1,
+            episode=i + 1,
+            episodes=[i + 1],
+            duration_seconds=2600 + i,
+            source_file=f"0000{i}.m2ts",
+            segment_map=str(i + 1),
+        )
+        for i in (0, 1)
+    ]
+
+
+async def _store_mappings(job_id: int, mappings, *, in_memory: bool = True) -> None:
+    """As identification leaves them: in memory and persisted on the job."""
+    import json
+    from dataclasses import asdict
+
+    if in_memory:
+        job_manager._matching.set_discdb_mappings(job_id, mappings)
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        job.discdb_mappings_json = json.dumps([asdict(m) for m in mappings])
+        session.add(job)
+        await session.commit()
+
+
+def _swapped_scan():
+    # The backup enumerated the two titles in the opposite order, as MakeMKV
+    # does when the backup's directory lists its playlists unsorted (ext4).
+    return (
+        [
+            _ScannedTitle(0, 2601, "00001.m2ts", "2"),
+            _ScannedTitle(1, 2600, "00000.m2ts", "1"),
+        ],
+        "",
+    )
+
+
+class TestRemapRenumbersTheDiscDbMappings:
+    """TheDiscDB's mappings are keyed by title_index too, so a remap must move
+    them with the rows. Matching pairs them by ``m.index == title.title_index``
+    (and the MainMovie pick does the same), so a mapping left on the disc
+    scan's number names whichever title the backup put there, at full
+    confidence."""
+
+    @staticmethod
+    async def _episode_by_source(job_id: int) -> dict[str, int]:
+        """Each row's source file and the episode its title_index now maps to."""
+        by_index = {m.index: m.episode for m in job_manager._matching.get_discdb_mappings(job_id)}
+        return {r.source_filename: by_index.get(r.title_index) for r in await _titles(job_id)}
+
+    @pytest.mark.asyncio
+    async def test_a_swapped_pair_keeps_each_episode_on_its_own_title(self, spies, dest):
+        spies.scan_disc.return_value = _swapped_scan()
+        job_id = await _seed()
+        await _store_mappings(job_id, _episode_mappings())
+
+        await job_manager._run_backup(job_id)
+
+        # Without the remap these read {00000: 2, 00001: 1}: each title
+        # named as the other's episode.
+        assert await self._episode_by_source(job_id) == {"00000.m2ts": 1, "00001.m2ts": 2}
+
+    @pytest.mark.asyncio
+    async def test_the_persisted_mappings_are_renumbered_too(self, spies, dest):
+        import json
+
+        spies.scan_disc.return_value = _swapped_scan()
+        job_id = await _seed()
+        await _store_mappings(job_id, _episode_mappings())
+
+        await job_manager._run_backup(job_id)
+
+        job = await _load(job_id)
+        stored = {m["source_file"]: m["index"] for m in json.loads(job.discdb_mappings_json)}
+        assert stored == {"00000.m2ts": 1, "00001.m2ts": 0}
+
+    @pytest.mark.asyncio
+    async def test_mappings_only_on_disk_are_renumbered_into_memory(self, spies, dest):
+        # The stored mappings are the source; memory gets the renumbered ones.
+        spies.scan_disc.return_value = _swapped_scan()
+        job_id = await _seed()
+        await _store_mappings(job_id, _episode_mappings(), in_memory=False)
+
+        await job_manager._run_backup(job_id)
+
+        assert await self._episode_by_source(job_id) == {"00000.m2ts": 1, "00001.m2ts": 2}
+
+    @pytest.mark.asyncio
+    async def test_a_failed_commit_leaves_memory_as_the_rows_are(self, spies, dest, monkeypatch):
+        # The reconcile commit fails once: the rows and stored mappings roll
+        # back, and memory must not run ahead of them, or the next backup
+        # pass renumbers the mappings a second time.
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        spies.scan_disc.return_value = _swapped_scan()
+        job_id = await _seed()
+        await _store_mappings(job_id, _episode_mappings())
+
+        remap = job_manager._remap_discdb_mappings
+        real_commit = AsyncSession.commit
+        armed = []
+
+        def remap_then_fail(job, mapping):
+            armed.append(True)
+            return remap(job, mapping)
+
+        async def commit(session):
+            if armed:
+                armed.clear()
+                raise OSError("disk I/O error")
+            return await real_commit(session)
+
+        monkeypatch.setattr(job_manager, "_remap_discdb_mappings", remap_then_fail)
+        monkeypatch.setattr(AsyncSession, "commit", commit)
+        try:
+            await job_manager._run_backup(job_id)
+        except OSError:
+            # The injected commit failure may propagate; this test only checks
+            # that the in-memory mappings were left un-renumbered.
+            pass
+
+        assert [m.index for m in job_manager._matching.get_discdb_mappings(job_id)] == [0, 1]
+        assert {
+            m.source_file: m.index for m in job_manager._matching.get_discdb_mappings(job_id)
+        } == {
+            "00000.m2ts": 0,
+            "00001.m2ts": 1,
+        }
+
+        monkeypatch.setattr(job_manager, "_remap_discdb_mappings", remap)
+        await job_manager._run_backup(job_id)
+
+        assert await self._episode_by_source(job_id) == {"00000.m2ts": 1, "00001.m2ts": 2}
+
+    @pytest.mark.asyncio
+    async def test_an_identical_scan_leaves_the_mappings_alone(self, spies, dest):
+        import json
+
+        spies.scan_disc.return_value = (_matching_scan(), "")
+        job_id = await _seed()
+        await _store_mappings(job_id, _episode_mappings())
+        before = (await _load(job_id)).discdb_mappings_json
+
+        await job_manager._run_backup(job_id)
+
+        assert (await _load(job_id)).discdb_mappings_json == before
+        assert [m.index for m in job_manager._matching.get_discdb_mappings(job_id)] == [0, 1]
+        assert json.loads(before)[0]["index"] == 0
+
+    @pytest.mark.asyncio
+    async def test_a_mapping_with_no_stored_row_is_dropped(self, spies, dest):
+        # Index 5 names no stored title, so the remap has no entry for it.
+        from app.core.discdb_classifier import DiscDbTitleMapping
+
+        spies.scan_disc.return_value = _swapped_scan()
+        job_id = await _seed()
+        stray = DiscDbTitleMapping(index=5, title_type="Extra", episode_title="Stray")
+        await _store_mappings(job_id, [*_episode_mappings(), stray])
+
+        await job_manager._run_backup(job_id)
+
+        mappings = job_manager._matching.get_discdb_mappings(job_id)
+        assert sorted(m.index for m in mappings) == [0, 1]
+        assert "Stray" not in {m.episode_title for m in mappings}
+
+    @pytest.mark.asyncio
+    async def test_a_job_without_mappings_still_remaps_its_rows(self, spies, dest):
+        spies.scan_disc.return_value = _swapped_scan()
+        job_id = await _seed()
+
+        await job_manager._run_backup(job_id)
+
+        rows = await _titles(job_id)
+        assert {r.source_filename: r.title_index for r in rows} == {
+            "00000.m2ts": 1,
+            "00001.m2ts": 0,
+        }
+        assert job_manager._matching.get_discdb_mappings(job_id) == []
+        assert (await _load(job_id)).discdb_mappings_json is None
+
+
 class TestUnreconcilableBackup:
     """A good copy that cannot be lined up parks for review, never guesses."""
 
