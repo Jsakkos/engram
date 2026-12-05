@@ -313,12 +313,16 @@ def _strip_dangling_separators(name: str) -> str:
     "{title} ({year}) - {edition}" is the form Jellyfin needs to group movie
     versions, and with no edition it rendered "Movie (2001) -". Only a separator
     with whitespace on its open side is touched: at the end (" -"), at the start
-    ("- "), or doubled (" -  - ") where an empty middle placeholder sat. A hyphen
-    inside a word ("Spider-Man") or a single spaced separator mid-name
+    ("- "), doubled (" -  - ") where an empty middle placeholder sat, or before
+    another part ("{title} - {edition} ({year})" -> "Movie -  (2001)", spotted by
+    the two spaces the empty placeholder leaves after the hyphen). A hyphen inside
+    a word ("Spider-Man") or a single spaced separator mid-name
     ("X-Men - Days of Future Past") never matches, so a name without an empty
-    placeholder is returned unchanged.
+    placeholder is returned unchanged. Known limit: a title that itself ends in
+    " -" or starts with "- " loses it. Only the ASCII hyphen is handled.
     """
     name = re.sub(r"\s+-(?:\s+-)+(?=\s)", " -", name)  # doubled " -  - " -> " -"
+    name = re.sub(r"\s+-\s{2,}(?=\S)", " ", name)  # " -  (2001)" -> " (2001)"
     name = re.sub(r"(?:\s+-)+$", "", name)  # trailing " -"
     name = re.sub(r"^(?:-\s+)+", "", name)  # leading "- "
     return name
