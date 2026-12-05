@@ -21,6 +21,7 @@ from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
 from app.core.curator import curator as episode_curator
+from app.core.discdb_classifier import DiscDbTitleMapping
 from app.core.episode_codes import (
     episode_parts,
     format_episode_code,
@@ -383,6 +384,60 @@ def _is_rematchable_review(t) -> bool:
             if details.get("uncalibrated_language"):
                 return False
     return True
+
+
+# A confident ASR match the disc's own TheDiscDB / disc-network mapping
+# contradicts: another episode, or an episode for a title the mapping does not
+# list as one. Held for a person with both candidates. Re-matchable on purpose:
+# a denser pass that comes back agreeing with the mapping settles it.
+DISCDB_DISAGREEMENT_ERROR_CODE = "discdb_disagreement"
+
+# TheDiscDB title types that name content. Any other type says "not an
+# episode": an extra, a title the contributor left untyped (duplicate
+# playlists, menus, bonus material), or a type this list doesn't know.
+DISCDB_CONTENT_TYPES = frozenset({"Episode", "MainMovie"})
+
+
+def _mapping_source(mapping) -> str:
+    """A mapping's provenance: "discdb" (TheDiscDB) or "network_disc" (disc network).
+
+    Old persisted mappings predate the field; getattr keeps them on "discdb".
+    """
+    return getattr(mapping, "source", "discdb") or "discdb"
+
+
+def _discdb_origin(source: str) -> str:
+    """The reviewer-facing name of a mapping's provenance."""
+    return "disc network" if source == "network_disc" else "TheDiscDB"
+
+
+def _apply_discdb_disagreement(
+    title: "DiscTitle", disagreement: dict, conjoined_hint: int | None = None
+) -> None:
+    """Write a mapping disagreement into a held title's match_details.
+
+    An error the matcher already set keeps the error slot (and its message); the
+    two candidates are recorded either way. When the mapping names an episode it
+    is kept in discdb_match_details too, the plain form try_discdb_assignment
+    stores, so the review's match-source toggle can apply it; but not for a
+    conjoined track, which a single episode code must never be committed for
+    (as with the disc-order fallback).
+    """
+    details = _title_details(title)
+    if details.get("error"):
+        details["discdb_disagreement"] = disagreement["discdb_disagreement"]
+    else:
+        details.update(disagreement)
+    title.match_details = json.dumps(details)
+    record = disagreement["discdb_disagreement"]
+    if record.get("discdb_episode") and not conjoined_hint:
+        title.discdb_match_details = json.dumps(
+            {
+                "source": record["discdb_source"],
+                "episode_title": record.get("discdb_episode_title"),
+                "matched_episode": record["discdb_episode"],
+            }
+        )
 
 
 def _combined_mapping_review_details(details: dict, origin: str, episode_code: str) -> dict:
@@ -1005,34 +1060,34 @@ class MatchingCoordinator:
         await self.cancel_subtitle_download(job_id)
         self.start_subtitle_download(job_id, show_name, season, tmdb_id)
 
-    async def try_discdb_assignment(self, job_id: int, title: "DiscTitle", session) -> bool:
-        """Apply a DiscDB disc-order episode mapping as a post-ASR low-confidence fallback.
+    def _discdb_mapping_for_title(
+        self, job_id: int, title: "DiscTitle"
+    ) -> DiscDbTitleMapping | None:
+        """The job's TheDiscDB / disc-network mapping for this title, or None.
 
-        Called only after ASR has already run and returned a confidence below
-        DISCDB_FALLBACK_ASR_FLOOR. Returns True if a mapping was applied, False if
-        no usable mapping exists (and the caller should proceed to REVIEW).
+        Mappings exist only for a disc identified by content hash (or a
+        canonical disc-network hit), bound to this scan's title indices.
         """
-        mappings = self._discdb_mappings.get(job_id)
-        if not mappings:
-            return False
+        mappings = self._discdb_mappings.get(job_id) or []
+        return next((m for m in mappings if m.index == title.title_index), None)
 
-        # Find the mapping for this title index
-        mapping = None
-        for m in mappings:
-            if m.index == title.title_index:
-                mapping = m
-                break
+    def _discdb_episode_for_title(
+        self, job_id: int, title: "DiscTitle", job: DiscJob | None
+    ) -> tuple[DiscDbTitleMapping, str, str] | None:
+        """The episode TheDiscDB (or the disc network) maps this title to, or None.
 
+        Returns ``(mapping, source, episode_code)``, the code in the job's own
+        numbering. None when the job has no mapping for this title, the mapping
+        names no episode, or a TheTVDB job cannot translate it 1:1.
+        """
+        mapping = self._discdb_mapping_for_title(job_id, title)
         if not mapping or not mapping.season or not mapping.episode:
-            return False
+            return None
 
         if mapping.title_type not in ("Episode", "MainMovie"):
-            return False
+            return None
 
-        # Provenance: "discdb" (TheDiscDB) or "network_disc" (disc-hash network).
-        # Old persisted mappings predate the field; getattr keeps them on "discdb".
-        source = getattr(mapping, "source", "discdb") or "discdb"
-        origin = "disc network" if source == "network_disc" else "TheDiscDB"
+        source = _mapping_source(mapping)
         # A DiscDB title can claim several episodes (a combined block); build the
         # code from the whole claim rather than its first number. getattr keeps
         # mappings persisted before `episodes` existed working off `episode`.
@@ -1040,7 +1095,6 @@ class MatchingCoordinator:
         episode_code = format_episode_code(mapping.season, _eps)
         # DiscDB and the disc network publish TMDB numbering. A TheTVDB job
         # takes the hint only when it maps 1:1; otherwise the matcher decides.
-        job = await session.get(DiscJob, job_id)
         if job is not None and (job.episode_namespace or "tmdb") != "tmdb":
             translated = from_tmdb_code(
                 job.episode_namespace, job.episode_crosswalk_json, episode_code
@@ -1049,12 +1103,115 @@ class MatchingCoordinator:
                 logger.info(
                     "Job %s: dropping %s hint %s for title %s; it has no 1:1 TheTVDB equivalent",
                     sanitize_log_value(job_id),
-                    sanitize_log_value(origin),
+                    sanitize_log_value(_discdb_origin(source)),
                     sanitize_log_value(episode_code),
                     sanitize_log_value(title.title_index),
                 )
-                return False
+                return None
             episode_code = translated
+        return mapping, source, episode_code
+
+    def _discdb_disagreement(
+        self,
+        job_id: int,
+        title: "DiscTitle",
+        job: DiscJob,
+        result,
+    ) -> dict | None:
+        """Both candidates when the ASR match contradicts the disc's own mapping.
+
+        A content-hash match (or a canonical disc-network hit) maps this exact
+        disc's titles. ASR still decides, but when it names a different episode,
+        or names one for a title the mapping does not list as an episode (an
+        extra, or a title left untyped), one of the two is wrong and neither can
+        be filed silently. Returns the review details (``error``, ``message`` and
+        both candidates under ``discdb_disagreement``), or None when there is
+        nothing to compare or the two agree.
+
+        Left alone, as elsewhere in this file: a multi-episode match (its own
+        multi-episode review), a match in a half-hour pack's numbering (not a TMDB
+        coordinate; held by the numbering review), and a mapping that cannot be
+        put in the job's numbering (a TheTVDB job without a 1:1 crosswalk entry).
+        """
+        # On the match itself, not the runtime hint: a hinted title the
+        # multi-episode review then doesn't hold would be filed unchecked.
+        if _is_multi_episode_result(result.match_details):
+            return None
+        if _is_untranslated_segmented_result(result.match_details):
+            return None
+        asr_code = result.episode_code
+        asr_parsed = parse_episode_code(asr_code)
+        if asr_parsed is None:
+            return None
+        mapping = self._discdb_mapping_for_title(job_id, title)
+        if mapping is None:
+            return None
+        source = _mapping_source(mapping)
+        origin = _discdb_origin(source)
+        asr_claim = f"The audio match says {asr_code} ({result.confidence:.0%} confidence)"
+        record = {"asr_episode": asr_code, "asr_confidence": result.confidence}
+
+        title_type = mapping.title_type or ""
+        if title_type not in DISCDB_CONTENT_TYPES:
+            listed = {"Extra": "an extra", "": "a title with no episode"}.get(
+                title_type, f"a {title_type} title"
+            )
+            return {
+                "error": DISCDB_DISAGREEMENT_ERROR_CODE,
+                "message": (
+                    f"{asr_claim}, but {origin} lists this track on this disc as {listed}, "
+                    "not an episode. Check it before assigning an episode, or mark it as "
+                    "an extra."
+                ),
+                "discdb_disagreement": {
+                    **record,
+                    "discdb_episode": None,
+                    "discdb_title_type": title_type,
+                    "discdb_source": source,
+                },
+            }
+
+        mapped = self._discdb_episode_for_title(job_id, title, job)
+        if mapped is None:
+            return None
+        _, _, discdb_code = mapped
+        discdb_parsed = parse_episode_code(discdb_code)
+        if discdb_parsed is None:
+            return None
+        # Same season and the same episodes: a mapping that claims E01-E02 does
+        # not agree with a match on E01 alone, or E02 would leave the library.
+        if discdb_parsed[0] == asr_parsed[0] and set(discdb_parsed[1]) == set(asr_parsed[1]):
+            return None
+
+        named = f" ({mapping.episode_title})" if mapping.episode_title else ""
+        return {
+            "error": DISCDB_DISAGREEMENT_ERROR_CODE,
+            "message": (
+                f"{asr_claim}, but {origin} lists this track on this disc as "
+                f"{discdb_code}{named}. Check which episode it is before assigning it."
+            ),
+            "discdb_disagreement": {
+                **record,
+                "discdb_episode": discdb_code,
+                "discdb_episode_title": mapping.episode_title,
+                "discdb_title_type": mapping.title_type,
+                "discdb_source": source,
+            },
+        }
+
+    async def try_discdb_assignment(self, job_id: int, title: "DiscTitle", session) -> bool:
+        """Apply a DiscDB disc-order episode mapping as a post-ASR low-confidence fallback.
+
+        Called only after ASR has already run and returned a confidence below
+        DISCDB_FALLBACK_ASR_FLOOR. Returns True if a mapping was applied, False if
+        no usable mapping exists (and the caller should proceed to REVIEW).
+        """
+        job = await session.get(DiscJob, job_id)
+        mapped = self._discdb_episode_for_title(job_id, title, job)
+        if mapped is None:
+            return False
+        mapping, source, episode_code = mapped
+        origin = _discdb_origin(source)
         logger.info(
             f"Job {job_id}: {origin} applying disc-order fallback mapping for title "
             f"{title.title_index}: {episode_code} ({mapping.episode_title!r})"
@@ -2127,6 +2284,10 @@ class MatchingCoordinator:
                 title.matched_episode = result.episode_code
                 title.match_confidence = result.confidence
 
+                # Set when the disc's TheDiscDB mapping contradicts ASR; written into
+                # match_details below, after the matcher's own details.
+                disagreement: dict | None = None
+
                 if result.needs_review or advisory:
                     # ASR-preferred precedence: a very low-confidence ASR result
                     # (not a deliberate manual re-match) defers to a DiscDB episode
@@ -2176,6 +2337,10 @@ class MatchingCoordinator:
                     # even for a confident result: a user-initiated re-match must
                     # surface its candidate for confirmation, never auto-organize.
                     title.state = TitleState.REVIEW
+                    # Already held: record a contradicting mapping so the review
+                    # page shows it beside the matcher's guess, a manual re-match's
+                    # candidate included.
+                    disagreement = self._discdb_disagreement(job_id, title, job, result)
 
                     _why = (
                         "advisory (manual re-match)"
@@ -2186,6 +2351,23 @@ class MatchingCoordinator:
                         f"[MATCH] Title {title_id} (Job {job_id}): {_why} — "
                         f"episode={result.episode_code}, confidence={result.confidence:.2f}, "
                         f"state={title.state.value}, elapsed={elapsed:.1f}s"
+                    )
+                elif disagreement := self._discdb_disagreement(job_id, title, job, result):
+                    # A confident ASR match the disc's own mapping contradicts. Held
+                    # before the fingerprint work below, so a match that may be
+                    # wrong is never contributed to the network.
+                    title.state = TitleState.REVIEW
+                    # TheDiscDB's listing and the match are external data: keep them
+                    # from splitting the log line.
+                    discdb_episode = disagreement["discdb_disagreement"].get("discdb_episode")
+                    logger.info(
+                        sanitize_log_value(
+                            f"[MATCH] Title {title_id} (Job {job_id}): held for review — "
+                            f"episode={result.episode_code}, "
+                            f"confidence={result.confidence:.2f} "
+                            f"contradicts the disc's mapping ({discdb_episode!r}), "
+                            f"elapsed={elapsed:.1f}s"
+                        )
                     )
                 else:
                     title.state = TitleState.MATCHED
@@ -2328,6 +2510,9 @@ class MatchingCoordinator:
                     # A re-match that returned no details must not resurface an
                     # earlier refusal and its "could not be read" message.
                     title.match_details = None
+
+                if disagreement:
+                    _apply_discdb_disagreement(title, disagreement, conjoined_hint)
 
                 if advisory:
                     # Stamp the user-initiated re-match as a deliberate

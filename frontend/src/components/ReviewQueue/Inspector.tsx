@@ -24,6 +24,7 @@ const REVIEW_NOTICE_CODES = new Set([
     'multi_episode_detected',
     'numbering_divergent',
     'audio_language_unsupported',
+    'discdb_disagreement',
 ]);
 
 type TitleAction = 'episode' | 'extra' | 'discard' | 'skip';
@@ -94,8 +95,9 @@ export function Inspector({
     // the track looking like an ordinary unmatched one (#563).
     const organizeFailed = details.error === 'organize_failed';
     // Review reasons whose backend messages are written for the reviewer: a season
-    // with too few usable reference subtitles, and a track holding several
-    // episodes. Deliberately an allowlist: rip failures already have their own
+    // with too few usable reference subtitles, a track holding several
+    // episodes, and an audio match the disc's TheDiscDB mapping contradicts.
+    // Deliberately an allowlist: rip failures already have their own
     // DamagedTrackNotice above the inspector, and matching_task_failed carries raw
     // exception text that is not meant for display.
     const reviewNotice =
