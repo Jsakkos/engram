@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Link, useLocation } from "react-router-dom";
 import { Menu, X } from "lucide-react";
 import type { NavItem } from "../../navigation";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { IcoSettings, IcoLibrary, IcoDisc } from "../icons";
 import { sv } from "./tokens";
 import { SvMark } from "./SvMark";
@@ -46,16 +47,27 @@ export function SvTopBar({
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  // Defaults to false where matchMedia is missing (jsdom) so tests keep the menu.
+  const isWide = useMediaQuery("(min-width: 768px)", false);
   const visibleItems = navItems.filter((it) => it.show !== false);
 
   // Close the mobile menu on navigation, Escape, or a tap outside the header.
   useEffect(() => {
     setMenuOpen(false);
   }, [location.pathname]);
+  // Growing past md (rotating to landscape) hides the sheet; drop the state
+  // too, or it would reappear when the window narrows again.
+  useEffect(() => {
+    if (isWide) setMenuOpen(false);
+  }, [isWide]);
   useEffect(() => {
     if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        menuBtnRef.current?.focus();
+      }
     };
     const onPointer = (e: PointerEvent) => {
       if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
@@ -278,10 +290,11 @@ export function SvTopBar({
         </button>
         <button
           type="button"
+          ref={menuBtnRef}
           onClick={() => setMenuOpen((o) => !o)}
           aria-label={menuOpen ? "Close menu" : "Open menu"}
           aria-expanded={menuOpen}
-          aria-controls="sv-mobile-menu"
+          aria-controls={menuOpen ? "sv-mobile-menu" : undefined}
           data-testid="sv-menu-btn"
           className="flex md:hidden"
           style={{
@@ -317,7 +330,13 @@ export function SvTopBar({
         >
           <nav aria-label="Main" style={{ display: "flex", flexDirection: "column" }}>
             {visibleItems.map((item) => (
-              <NavTab key={item.label} item={item} active={isActive(item)} variant="menu" />
+              <NavTab
+                key={item.label}
+                item={item}
+                active={isActive(item)}
+                variant="menu"
+                onNavigate={() => setMenuOpen(false)}
+              />
             ))}
           </nav>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
@@ -393,9 +412,12 @@ function NavTab({
   item,
   active,
   variant = "bar",
+  onNavigate,
 }: {
   item: NavItem;
   active: boolean;
+  /** Called on click; the menu closes even when the link is the current page. */
+  onNavigate?: () => void;
   /** `menu` = full-width row in the mobile drop-down, active marked by a left rule. */
   variant?: "bar" | "menu";
 }) {
@@ -491,6 +513,7 @@ function NavTab({
   return (
     <Link
       to={item.to}
+      onClick={onNavigate}
       className={tabPad}
       style={wrap}
       data-testid={`sv-${inMenu ? "menu" : "nav"}-${item.label.toLowerCase()}`}
