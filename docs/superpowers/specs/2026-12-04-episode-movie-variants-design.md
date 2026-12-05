@@ -358,8 +358,8 @@ Doctor Who owner, 1.7), movies second; both default to unchanged behavior.
 
 ## 10. Open questions: findings and recommendations
 
-Investigated 2026-12-05. Each item ends with a recommendation; items 5 and 6 still need one
-action from the maintainer before implementation.
+Investigated 2026-12-05. Each item ends with a recommendation. Item 6 needs one Jellyfin test
+before the TV PR merges; item 5 is a question to TheDiscDB that does not block anything.
 
 ### 10.1 Reuse `edition`, or add a `variant` column?
 
@@ -411,35 +411,49 @@ and outside #966.)
 
 ### 10.5 TheDiscDB export
 
-Findings (1.7): TheDiscDB stores several titles on one episode as type `Episode` with the same
-season and episode, told apart by the item title and occasionally `description`. Engram's export
-already sends `season`, `episode` and `edition` per title. What is not verified is how
-TheDiscDB's Engram import endpoint maps `edition`: into the item title, the description, or
-nowhere.
+Findings (1.7): TheDiscDB's own data stores several titles on one episode as type `Episode`
+with the same season and episode, told apart by the item title and occasionally `description`.
+Engram's export row per title carries `season`, `episode`, `edition` and `extra_description`,
+but no item-title field, so the label can only travel in `edition`. The maintainer's
+understanding (2026-12-05) is that TheDiscDB's Engram import does not use `edition`.
 
-**Recommendation: export both titles as the same episode, label in `edition`** (no change).
-Sending the labelled one as an extra would contradict the data TheDiscDB already holds for these
-discs. **Action:** one question to TheDiscDB's maintainer: does the Engram import carry
-`edition` into the item title or description? If not, the exporter should also append
-` - {label}` to the title name it sends. This does not block the rest.
+**Recommendation: export both titles as the same episode with the label in `edition`** (no
+exporter change), and ask TheDiscDB's maintainer to map it. Sending the labelled title as an
+extra instead would contradict what TheDiscDB already records for these discs. If the import
+ignores `edition`, the cost is that a contributed disc arrives with two unlabelled titles on one
+episode, which a TheDiscDB editor can name; nothing is wrong, only less complete. This does not
+block the Engram work. Draft question:
 
-### 10.6 Plex verification
+> Engram's disc export can now carry two titles assigned to the same episode (for example the
+> broadcast and "Updated Effects" versions on the Doctor Who Blu-rays, which TheDiscDB already
+> lists this way). Each title row has `season`, `episode` and an `edition` string holding the
+> version name ("Updated Effects"). Does the Engram import accept two titles with the same
+> season and episode, and could `edition` be stored as the item title suffix or `description`?
+> If you would rather receive it in another field, which one?
+
+### 10.6 Media-server verification
 
 Findings: Plex documents nothing about two files with one `SxxEyy`; its forum (2022) said
 editions were movie-only, and the 2026 TV editions are show-level only. Worst case is benign:
-Plex lists both files under the episode. That makes it a docs question, not a design blocker.
+Plex lists both files under the episode. No Plex server is available to test, so Plex stays
+documented as "lists both, may merge" and does not drive the design. Jellyfin documents merging;
+what is unverified there is the label's position and the bracket form.
 
-**Recommendation: one 10-minute check before the TV PR merges**, on PMS 1.43.3 or later and, if
-available, Jellyfin 10.10+:
+**Recommendation: one Jellyfin test before the TV PR merges.** A test library (18 short clips,
+filename printed on screen, with steps and a result sheet) was generated locally under the
+gitignored `artifacts/jellyfin-variant-test/`. It covers:
 
-1. Make `Test Show (2000)/Season 01/` in a scratch library, with copies of any short video
-   named `Test Show - S01E01.mkv`, `Test Show - S01E01 - Updated Effects.mkv`, and
-   `Test Show - S01E02 - Pilot - Extended.mkv` beside `Test Show - S01E02 - Pilot.mkv`
-   (label after an episode title).
-2. Scan, then record per server: one episode with a version picker, or two entries; and whether
-   the label's position (S01E02 pair) changes that.
-3. Write the result into the user docs for naming formats. If position matters, move the
-   auto-append to right after the episode code (section 6).
+| Case | Files | Decides |
+|------|-------|---------|
+| E01 | `S01E01` + `S01E01 - Updated Effects` | the proposed default works |
+| E02 / E05 | label after vs before an episode title | where the auto-append goes when the format has `{episode_title}` (section 6) |
+| E03 | two labels, no plain file | which version plays by default (10.3) |
+| E04 | `[Special Edition]` | whether the bracket form is a usable alternative (10.2) |
+| E06-07 | combined code + label | multi-episode files (1.5) |
+| E08 | `- Trailer` | whether the extras-word guardrail is needed (section 6) |
+| Movies | ` - Widescreen` vs `{edition-Widescreen}` | whether Engram's default movie naming groups editions on Jellyfin |
+
+The results go into the user docs for naming formats and settle the open details above.
 
 ### 10.7 Disc-network schema
 
