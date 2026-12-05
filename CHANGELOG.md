@@ -12,7 +12,7 @@ All notable changes to Engram will be documented in this file.
   when the audio match scored below 50%. A confident audio match for a different episode, or
   for a track TheDiscDB lists as an extra or leaves untyped, was filed without a warning,
   under the wrong episode. The review page now names both answers, and the match-source
-  toggle there applies TheDiscDB's episode. When they agree, nothing changes (#954).
+  toggle there applies TheDiscDB's episode. When they agree, nothing changes (#953, #954, thanks @stuckj!).
 - With **Back up the disc before ripping** on, TheDiscDB's episode names now stay on the right titles when the backup lists its titles in a different order from the disc. On Linux this is the usual case (ext4 lists a backup's playlists unsorted), and episodes were named after the title at the same position instead, at full confidence (#952, thanks @stuckj!).
 
 ## [0.46.1] - 2026-12-04
