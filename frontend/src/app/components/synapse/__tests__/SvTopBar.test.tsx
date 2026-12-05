@@ -93,3 +93,42 @@ describe('SvTopBar buttons', () => {
         expect(screen.getByText(/v0\.0\.0-test/)).toBeInTheDocument();
     });
 });
+
+// #967: below md the nav and MANUAL / IMPORT fold into a menu sheet. jsdom has
+// no media queries, so these cover the sheet's behaviour, not the breakpoint.
+describe('SvTopBar mobile menu', () => {
+    it('is closed until the menu button opens it', () => {
+        renderTopBar();
+        const btn = screen.getByTestId('sv-menu-btn');
+        expect(btn).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByTestId('sv-mobile-menu')).not.toBeInTheDocument();
+
+        fireEvent.click(btn);
+        expect(btn).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByTestId('sv-mobile-menu')).toBeInTheDocument();
+        expect(screen.getByTestId('sv-menu-history')).toHaveAttribute('href', '/history');
+    });
+
+    it('runs IMPORT and MANUAL from the sheet and closes it', () => {
+        const onImportClick = vi.fn();
+        const onManualClick = vi.fn();
+        renderTopBar(buildNavItems({}), { onImportClick, onManualClick });
+
+        fireEvent.click(screen.getByTestId('sv-menu-btn'));
+        fireEvent.click(screen.getByTestId('sv-menu-import'));
+        expect(onImportClick).toHaveBeenCalledOnce();
+        expect(screen.queryByTestId('sv-mobile-menu')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('sv-menu-btn'));
+        fireEvent.click(screen.getByTestId('sv-menu-manual'));
+        expect(onManualClick).toHaveBeenCalledOnce();
+        expect(screen.queryByTestId('sv-mobile-menu')).not.toBeInTheDocument();
+    });
+
+    it('closes on Escape', () => {
+        renderTopBar();
+        fireEvent.click(screen.getByTestId('sv-menu-btn'));
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(screen.queryByTestId('sv-mobile-menu')).not.toBeInTheDocument();
+    });
+});

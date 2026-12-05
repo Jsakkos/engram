@@ -61,7 +61,9 @@ export function MediaTypeBadge({ mediaType, state }: MediaTypeBadgeProps) {
             }}
         >
             <Icon size={14} color={v.color} />
-            <span>{v.label}</span>
+            {/* Icon-only on phones, where the badge sits on a 72px poster (#967);
+                sr-only keeps the label for screen readers and text queries. */}
+            <span className="sr-only sm:not-sr-only">{v.label}</span>
         </div>
     );
 }

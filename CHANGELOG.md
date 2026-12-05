@@ -4,6 +4,13 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The dashboard is usable on phones held upright. The navigation and the Manual and Import
+  buttons fold into a menu, the filter bar and footer fit the screen, the poster shrinks beside
+  the title so rip progress and stats get the full card width, and track cards stack in one
+  column so titles and rip sizes stay readable. Landscape and desktop look as before (#967).
+
 ## [0.46.1] - 2026-12-04
 
 _Highlights: movies organize onto NAS library folders again, rips show live progress whatever MakeMKV names the files, matching finds `ffprobe` when FFmpeg is off PATH, a saved TheTVDB key can be removed, and the favicon loads._
