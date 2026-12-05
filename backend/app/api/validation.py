@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from app.api.guards import require_localhost_or_lan
 from app.core.disc_source import NOSCAN
+from app.core.makemkv_command import FLATPAK_APP_ID, makemkvcon_argv
 from app.core.security import executable_basename_allowed, sanitize_log_value
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ _MAKEMKV_EXE_NAMES = (
     "makemkvcon.exe",
     "makemkvcon64",
     "makemkvcon64.exe",
-    "com.makemkv.MakeMKV",
+    FLATPAK_APP_ID,  # the Flatpak's launcher, run as makemkvcon (makemkv_command)
 )
 _FFMPEG_EXE_NAMES = ("ffmpeg", "ffmpeg.exe")
 _FPCALC_EXE_NAMES = ("fpcalc", "fpcalc.exe")
@@ -256,7 +257,7 @@ def _probe_makemkv_version(path_str: str, *, timeout: float = _VERSION_PROBE_TIM
         result = subprocess.run(
             # NOSCAN: without it this probe blocks behind a drive that is mid-rip
             # and reports "version probe timed out" for the length of the rip.
-            [path_str, "-r", NOSCAN, "info", "disc:99999"],
+            [*makemkvcon_argv(path_str), "-r", NOSCAN, "info", "disc:99999"],
             capture_output=True,
             timeout=timeout,
             text=True,
@@ -287,7 +288,7 @@ def _validate_makemkv_binary(
         return ToolDetectionResult(found=False, error="Not a valid MakeMKV executable")
     try:
         result = subprocess.run(
-            [path_str],
+            makemkvcon_argv(path_str),
             capture_output=True,
             timeout=10,
             text=True,

@@ -6,6 +6,11 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
+- The MakeMKV Flatpak now works as Engram's MakeMKV. Engram found its launcher
+  (`com.makemkv.MakeMKV`) but ran it directly, which opens the MakeMKV window instead of
+  running `makemkvcon`. Engram now runs the Flatpak's `makemkvcon` through `flatpak run`, gives
+  it access to the staging and backup folders it reads and writes for that run (no
+  `flatpak override` needed), and stopping a rip stops it too (#955, #956, thanks @stuckj!).
 - The dashboard is usable on phones held upright. The navigation and the Manual and Import
   buttons fold into a menu, the filter bar and footer fit the screen, the poster shrinks beside
   the title so rip progress and stats get the full card width, and track cards stack in one
