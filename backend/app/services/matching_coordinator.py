@@ -2357,15 +2357,17 @@ class MatchingCoordinator:
                     # before the fingerprint work below, so a match that may be
                     # wrong is never contributed to the network.
                     title.state = TitleState.REVIEW
-                    # TheDiscDB's value is external data: keep it from splitting the log line.
-                    discdb_episode = sanitize_log_value(
-                        repr(disagreement["discdb_disagreement"].get("discdb_episode"))
-                    )
+                    # TheDiscDB's listing and the match are external data: keep them
+                    # from splitting the log line.
+                    discdb_episode = disagreement["discdb_disagreement"].get("discdb_episode")
                     logger.info(
-                        f"[MATCH] Title {title_id} (Job {job_id}): held for review — "
-                        f"episode={result.episode_code}, confidence={result.confidence:.2f} "
-                        f"contradicts the disc's mapping ({discdb_episode}), "
-                        f"elapsed={elapsed:.1f}s"
+                        sanitize_log_value(
+                            f"[MATCH] Title {title_id} (Job {job_id}): held for review — "
+                            f"episode={result.episode_code}, "
+                            f"confidence={result.confidence:.2f} "
+                            f"contradicts the disc's mapping ({discdb_episode!r}), "
+                            f"elapsed={elapsed:.1f}s"
+                        )
                     )
                 else:
                     title.state = TitleState.MATCHED
