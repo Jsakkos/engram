@@ -1,7 +1,8 @@
 # Several versions of one episode or movie, filed with a variant tag (#966)
 
 Status: proposal, awaiting maintainer sign-off. No production code yet. Open questions
-investigated 2026-12-05 (section 10).
+investigated 2026-12-05 (section 10); revised the same day after the PR review (normalization,
+validation matrix, movie version lifecycle, contribution race, phasing).
 
 Request: #966 (relayed from Discord, reporter fox8091). Doctor Who Blu-ray sets carry an
 original and a special-edition version of some episodes; some movie discs carry a 4:3 and a
@@ -25,8 +26,7 @@ TV conflict policy is set by `docs/superpowers/specs/2026-09-23-tv-conflict-reso
 per-track `overwrite` / `rename` reaches the organizer, and that spec left "a TV conflict notice
 in the review UI" out of scope. So today `rename` is reachable for TV only through the API.
 
-TV organize sites that must stay in sync (memory note "TV organize paths must stay in sync",
-and the table in the 09-23 spec):
+TV organize sites that must stay in sync (the table in the 09-23 spec):
 
 | Site | Path |
 |------|------|
@@ -177,14 +177,42 @@ concept ("this title is the <label> version"), one column, one API field. The UI
   prefers a separate `variant` column, it is a nullable `str` on `DiscTitle`:
   `_add_missing_columns()` adds it for frozen builds, which skip Alembic, and an Alembic revision
   covers source installs. No backfill needed.)
+- Reusing the column also makes the label the contributed TheDiscDB `edition` (7.7). That is
+  the intended export (10.5); if TheDiscDB later asks for the label in another field, the
+  exporter maps it there, and only then would a separate column be worth its cost (10.1).
 - A changed label already clears a recorded conflict choice (`_apply_decision_fields`).
 - Small fix needed either way: `apply_review` / `_apply_decision_fields` set the field only
   `if edition:`, so a label cannot be cleared. Treat an explicit empty string as "clear".
+  Clearing is a label change like any other: it resets the recorded conflict choice (decision
+  4 of the 09-23 spec) and goes through the contribution correction in 7.7, which
+  re-contributes the title as its episode, so a title retracted while labelled is not lost
+  to the fingerprint network once unlabelled.
 
 Normalization (one helper, used by organizer and the slot key): strip braces, path separators
 and the characters `sanitize_filename` drops; map `:` between digits to `x`
 (`4:3` to `4x3`, `16:9` to `16x9`) instead of deleting it; collapse whitespace; trim trailing
-`-`. Compare case-insensitively for collisions.
+`-`.
+
+The label is normalized **once, server-side, when it is stored** (`_apply_decision_fields`, the
+reassign path and `amend_title_assignment`), and the API returns the stored form. Everything
+after that compares stored values, so the frontend needs no port of the normalizer and the
+roster, the auto-escalation and the organizer cannot disagree about whether two labels are
+the same (`Cut {A}` and `Cut A` normalize to one label and collide everywhere, not only in
+the library). The slot key is `(normalized code, casefold(label))`. Case is kept for the
+filename but never distinguishes two versions: Windows and macOS would treat
+`... - Special Edition.mkv` and `... - special edition.mkv` as one file, Linux as two, so the
+library check (`_existing_media`) compares the label part of a TV stem case-insensitively too
+(section 6).
+
+Validation, per `(job, episode code)`, enforced by the backend and mirrored by the Save gate:
+
+| Titles on the episode | Allowed |
+|-----------------------|---------|
+| one, any label | yes (a lone labelled title is filed with its label) |
+| several, at most one with an empty label, the rest with distinct labels | yes |
+| several, two or more with an empty label | no: `duplicate`, as today |
+| several, two with the same label after normalization and casefold | no: `duplicate` |
+| a label refused by the section 6 guardrails | no, with the reason |
 
 ## 4. UI sketch: TV review page
 
@@ -203,9 +231,10 @@ Inspector, beneath the episode picker of the selected title:
 
 "Keep both as versions…" opens a mini form, one row per claiming title. Prefill, in order:
 the suffix TheDiscDB gives each title (1.7: text after the base episode title, `Updated
-Effects`, `Extended Version`, `Original Effects`); else "Extended" on a title more than 5%
-longer than the other; else empty. A title TheDiscDB lists with no suffix is left unlabelled.
-At least one row must carry a label and labels must differ:
+Effects`, `Extended Version`, `Original Effects`); else empty. A title TheDiscDB lists with no
+suffix is left unlabelled. Runtime is not used to guess a label (a wrong prefill is easy to
+accept by mistake); the form shows each title's runtime and the difference (`+7:43`) as a hint
+instead. The validation matrix in section 3 applies: at most one row empty, the rest distinct:
 
 ```
  Keep both versions of S01E01
@@ -248,6 +277,20 @@ and is excluded from `unselected_titles`. Rules: a held version requires a non-e
 and all kept editions (main plus versions) must differ, or the second would collide with the
 first. With no held versions, Select behaves exactly as today.
 
+A held version reuses the held-extra state (`is_extra` stays false; a `keep_version` marker in
+the title's review decision plays the role `kept_extras` plays), so there is no new
+`JobState` or `TitleState`. Its lifecycle:
+
+- **Undo** releases the hold; the title is back to an ordinary candidate.
+- **Discard** on a held version releases the hold and deletes its rip, like Discard today.
+- **Select** on a held version makes it the main title; the previous main title is not held
+  unless the user holds it, so it is deleted like any unselected rip.
+- **Select** on another title organizes the main title and every held version; held versions
+  are never in `unselected_titles`, so nothing held is deleted.
+- **`always_review`** (`_hold_movie_for_always_review`, #937) and **imports** both end in
+  `_finalize_ripped_movie` and the same review page, so they follow the same rules; the only
+  code change there is excluding held versions wherever the non-held rips are listed.
+
 ## 6. Organizer naming
 
 TV, `organize_tv_episode(..., variant: str | None = None)`:
@@ -264,11 +307,16 @@ TV, `organize_tv_episode(..., variant: str | None = None)`:
 - `ALLOWED_EPISODE_PLACEHOLDERS` gains `variant`; `format_episode_filename` gains `variant=`.
 - Auto-append ` - {variant}` only when the label is set and the format lacks `{variant}`, so a
   no-label file is byte-identical.
-- An empty `{variant}` inside ` - {variant}` in a user format leaves a dangling ` - `;
-  `_strip_empty_name_groups` must learn to drop a trailing ` - ` (it handles `()`, `{..-}`,
-  `[..-]` today).
-- `_existing_media` / `resolve_conflict` need no change: the label is part of the stem, so a
-  labelled file is its own slot, and two titles with the same label still get FILE_EXISTS.
+- An empty `{variant}` inside ` - {variant}` in a user format leaves a dangling ` - `. That is
+  already handled: #972 and #974 made `_strip_empty_name_groups` drop a ` - ` left at the end
+  or in the middle of a name.
+- An empty `[{variant}]` leaves `[]`, which is **not** handled: the helper strips `()` and the
+  `{..-}` / `[..-]` provider tags, and its `[...]` pattern needs a `-` before `]`. Stripping an
+  empty `[]` (and `{}`) is new work in 7.1, with tests.
+- `_existing_media` / `resolve_conflict`: the label is part of the stem, so a labelled file is
+  its own slot, and two titles with the same label still get FILE_EXISTS. One change: for TV
+  the stem comparison ignores case (section 3), so a library on Linux cannot hold two
+  versions that differ only in case.
 - The ordering projection (#200) and `{episode_title}` lookup are untouched: the label is
   appended after them. Jellyfin 12.4 merges versions with the label before or after an
   episode title (10.6), so the end of the stem is fine.
@@ -285,14 +333,21 @@ trailing ` - ` stripping in `format_movie_filename` (10.9).
 Backend:
 
 1. `app/core/organizer.py`: `variant` in `ALLOWED_EPISODE_PLACEHOLDERS`,
-   `format_episode_filename`, `organize_tv_episode`, `tv_organizer`'s wrapper; trailing
-   ` - ` stripping; shared label normalization (also used by `format_movie_filename`).
+   `format_episode_filename`, `organize_tv_episode`, `tv_organizer`'s wrapper; stripping an
+   empty `[]` / `{}` group (new; the ` - ` case landed in #972/#974), with tests; shared label
+   normalization (also used by `format_movie_filename`); case-insensitive TV stem comparison
+   in `_existing_media`.
 2. The four TV organize sites (1.1 table) pass `variant=title.edition`.
-   `amend_title_assignment`'s `NewTarget` gains an optional label so a completed job can be
-   corrected into a version (could be phase 2).
+   `amend_title_assignment`'s `NewTarget` gains an optional label in v1, so a user who
+   mislabels a version (or files one as the plain episode) can fix it after the job completes.
+   The amend path already moves the file and corrects contributions; the label only changes
+   the target name and the slot it is checked against.
 3. `finalization_coordinator._detect_conflicts` and `_normalize_episode_code` grouping: key by
    `(normalized code, normalized label)`, so labelled versions are never deep re-matched behind
-   the reviewer's back on `check_job_completion` re-entry.
+   the reviewer's back on `check_job_completion` re-entry. The same key applies to every other
+   place that groups titles by episode code: roster coverage (`get_season_roster` in `routes.py`,
+   `coverage.ts` on the frontend). Any new or changed `matched_episode` reader must be
+   classified in `tests/unit/test_matched_episode_consumers.py`, which fails until it is.
 4. `_apply_decision_fields`: allow clearing the label with an explicit empty string (it
    ignores a falsy `edition` today; `JobManager`'s reassign path already treats `""` as a value).
 5. Movie `apply_review` branch: a "keep as version" decision (held, like `kept_extras`),
@@ -303,9 +358,19 @@ Backend:
    per-title review request (`routes.py` review models).
 7. Contributions:
    - Fingerprint: `_may_contribute_fingerprint` refuses a labelled title; setting a label in
-     review calls `correct_title_contribution` with a non-episode target, so a row enqueued at
-     match time is retracted (or deleted before upload). The unlabelled title keeps
-     contributing.
+     review calls `correct_title_contribution` with a non-episode target. That service
+     already covers a row that uploaded (`upload_status == "success"`: it queues a
+     `FingerprintRetraction`, then drops the row), so a version labelled after its upload is
+     retracted, not left on the network as the plain episode. Clearing a label calls it with
+     the episode target, which re-contributes. The unlabelled title keeps contributing.
+   - Race: enqueue happens at match time and the uploader runs concurrently with the review
+     request, so a row can be mid-upload when the label is set. Today the service deletes any
+     row not yet marked `success` without a retraction; if the upload lands a moment later,
+     the fingerprint stays on the network. Fix in the service, not per caller: queue a
+     retraction for every row except one the uploader has never picked up (claim the row
+     with a status update in the same transaction, so the uploader skips it), and rely on
+     the server treating a retraction of an unknown fingerprint as a no-op. The same race
+     affects today's reassignments, so the fix is worth having on its own.
    - Disc layout: unchanged. A labelled title is still sent as `episode` (10.7).
    - TheDiscDB export: unchanged: `season`/`episode` plus the label in `edition` (10.5).
 8. Diagnostics: include the label in the per-track lines of `build_job_detail` so bundles show
@@ -355,6 +420,16 @@ Labelled titles are kept out of the fingerprint network; the disc layout and The
 send them as the episode they are. Ship TV first (the reported case, and it unblocks every
 Doctor Who owner, 1.7), movies second; both default to unchanged behavior.
 
+Implementation phasing, so follow-up PRs can reference it:
+
+1. Organizer: label normalization, `{variant}` placeholder, empty `[]` stripping,
+   case-insensitive TV slot check (7.1). No behavior change without a label.
+2. TV review: Version field, collision key, validation matrix, "Keep both" form, roster
+   marker, TV FILE_EXISTS notice, amend with a label (7.2 to 7.4, 7.10 to 7.12).
+3. Contributions: fingerprint refusal and the race-safe correction (7.7).
+4. Movies: "Keep as version" and its lifecycle (7.5, 7.6).
+5. TheDiscDB prefill and diagnostics (7.8, 7.9), once real discs have been seen.
+
 ## 10. Open questions: findings and recommendations
 
 Investigated 2026-12-05. Each item ends with a recommendation. Item 6 was tested on Jellyfin;
@@ -372,7 +447,10 @@ for the same idea.
 
 **Recommendation: reuse `edition`.** Call it "Version" in the TV UI and keep "Edition" for
 movies. A separate column only pays off if one title needed a version label and an edition at
-once, which no disc in the TheDiscDB sample does.
+once, which no disc in the TheDiscDB sample does. This depends on 10.5: reuse means the label
+is exported as `edition`, which is the recommendation there. If TheDiscDB asks for the label
+elsewhere, the exporter maps it, and only an answer of "send the version as an extra" would
+reopen this question.
 
 ### 10.2 Separator for TV
 
@@ -394,7 +472,8 @@ Effects`, `- Broadcast Version` / `- Updated Effects`). In the Jellyfin test (10
 unlabelled file was the default version; with both labelled, the alphabetically first was. A
 server that does not merge versions shows both files either way.
 
-**Recommendation: no requirement.** Allow all versions to be labelled, as long as labels differ.
+**Recommendation: no requirement.** Allow all versions to be labelled; at most one may be
+unlabelled, and the labels must be distinct (validation matrix, section 3).
 The prefill follows TheDiscDB: a title it lists without a suffix stays unlabelled, so the plain
 `S01E01.mkv` is the broadcast version whenever the disc data says so.
 
