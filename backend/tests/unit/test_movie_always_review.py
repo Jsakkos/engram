@@ -107,8 +107,8 @@ async def _job(job_id):
         return await session.get(DiscJob, job_id)
 
 
-async def _finalize(jm, job_id, tmp_path, **kwargs):
-    jm.job_manager._matching.get_discdb_mappings = lambda _job_id: []
+async def _finalize(jm, job_id, tmp_path, monkeypatch, **kwargs):
+    monkeypatch.setattr(jm.job_manager._matching, "get_discdb_mappings", lambda _job_id: [])
     await jm.job_manager._finalize_ripped_movie(
         job_id,
         tmp_path,
@@ -130,7 +130,7 @@ class TestRippedMovieHeld:
         organize = _organize_ok(monkeypatch, tmp_path / "lib" / "Austin Powers (1997).mkv")
         job_id, ids = await _seed(tmp_path, specs=[(0, 89.6, False)])
 
-        await _finalize(job_manager_module, job_id, tmp_path)
+        await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
 
         organize.assert_not_called()
         job = await _job(job_id)
@@ -154,7 +154,7 @@ class TestRippedMovieHeld:
         organize = _organize_ok(monkeypatch, tmp_path / "lib" / "Austin Powers (1997).mkv")
         job_id, _ = await _seed(tmp_path, specs=[(0, 89.6, False)])
 
-        await _finalize(job_manager_module, job_id, tmp_path)
+        await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
 
         organize.assert_called_once()
         assert (await _job(job_id)).state == JobState.COMPLETED
@@ -172,7 +172,7 @@ class TestRippedMovieHeld:
         organize = _organize_ok(monkeypatch, tmp_path / "lib" / "Austin Powers (1997).mkv")
         job_id, ids = await _seed(tmp_path, specs=[(0, 89.6, False), (1, 15, False)])
 
-        await _finalize(job_manager_module, job_id, tmp_path)
+        await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
 
         organize.assert_not_called()
         assert (await _job(job_id)).state == JobState.REVIEW_NEEDED
@@ -199,7 +199,7 @@ class TestRippedMovieHeld:
         organize = _organize_ok(monkeypatch, tmp_path / "lib" / "Austin Powers (1997).mkv")
         job_id, ids = await _seed(tmp_path, specs=[(0, 89.6, False), (1, 15, False)])
 
-        await _finalize(job_manager_module, job_id, tmp_path)
+        await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
 
         organize.assert_called_once()
         assert organize.call_args.kwargs["move_extras"] is True
@@ -219,7 +219,7 @@ class TestRippedMovieHeld:
     ):
         job_id, ids = await _seed(tmp_path, specs=[(0, 89.6, False), (1, 15, False)])
         _organize_ok(monkeypatch, tmp_path / "unused.mkv")
-        await _finalize(job_manager_module, job_id, tmp_path)
+        await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
         assert (await _job(job_id)).state == JobState.REVIEW_NEEDED
 
         extra_file = tmp_path / "title_t01.mkv"
@@ -260,7 +260,7 @@ class TestImportedMovieHeld:
             "app.services.config_service.get_config_sync",
             return_value=AppConfig(library_movies_path=str(library)),
         ):
-            await _finalize(job_manager_module, job_id, tmp_path, import_files=True)
+            await _finalize(job_manager_module, job_id, tmp_path, monkeypatch, import_files=True)
 
         assert (await _job(job_id)).state == JobState.REVIEW_NEEDED
         (feature,) = await _titles(ids)

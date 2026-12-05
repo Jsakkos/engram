@@ -106,8 +106,8 @@ async def _job(job_id):
 
 
 class TestRipEndOrganize:
-    async def _finalize(self, jm, job_id, tmp_path):
-        jm.job_manager._matching.get_discdb_mappings = lambda _job_id: []
+    async def _finalize(self, jm, job_id, tmp_path, monkeypatch):
+        monkeypatch.setattr(jm.job_manager._matching, "get_discdb_mappings", lambda _job_id: [])
         await jm.job_manager._finalize_ripped_movie(
             job_id, tmp_path, "HAIRSPRAY_DISC1", "Hairspray"
         )
@@ -130,7 +130,7 @@ class TestRipEndOrganize:
             ],
         )
 
-        await self._finalize(job_manager_module, job_id, tmp_path)
+        await self._finalize(job_manager_module, job_id, tmp_path, monkeypatch)
 
         assert organize.call_args.kwargs["move_extras"] is False
         feature, extra = await _titles(ids)
@@ -156,7 +156,7 @@ class TestRipEndOrganize:
             ],
         )
 
-        await self._finalize(job_manager_module, job_id, tmp_path)
+        await self._finalize(job_manager_module, job_id, tmp_path, monkeypatch)
 
         assert organize.call_args.kwargs["move_extras"] is True
 
@@ -179,7 +179,7 @@ class TestRipEndOrganize:
             ],
         )
 
-        await self._finalize(job_manager_module, job_id, tmp_path)
+        await self._finalize(job_manager_module, job_id, tmp_path, monkeypatch)
 
         assert organize.call_args.kwargs["move_extras"] is True
 
@@ -201,7 +201,7 @@ class TestRipEndOrganize:
             ],
         )
 
-        await self._finalize(job_manager_module, job_id, tmp_path)
+        await self._finalize(job_manager_module, job_id, tmp_path, monkeypatch)
 
         organize.assert_not_called()
         assert (await _job(job_id)).state == JobState.REVIEW_NEEDED
