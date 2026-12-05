@@ -11,6 +11,11 @@ All notable changes to Engram will be documented in this file.
   running `makemkvcon`. Engram now runs the Flatpak's `makemkvcon` through `flatpak run`, gives
   it access to the staging and backup folders it reads and writes for that run (no
   `flatpak override` needed), and stopping a rip stops it too (#955, #956, thanks @stuckj!).
+- The dashboard is usable on phones held upright. The navigation and the Manual and Import
+  buttons fold into a menu, the filter bar and footer fit the screen, the poster shrinks beside
+  the title so rip progress and stats get the full card width, and track cards stack in one
+  column so titles and rip sizes stay readable. Landscape and desktop look as before (#967).
+- With **Back up the disc before ripping** on, TheDiscDB's episode names now stay on the right titles when the backup lists its titles in a different order from the disc. On Linux this is the usual case (ext4 lists a backup's playlists unsorted), and episodes were named after the title at the same position instead, at full confidence (#952, thanks @stuckj!).
 
 ## [0.46.1] - 2026-12-04
 

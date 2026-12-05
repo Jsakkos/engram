@@ -373,14 +373,20 @@ function MainDashboard() {
 
       {/* Filter + view-mode strip */}
       <div
+        // Wraps onto two rows on narrow phones (#967) so the ASR badge and
+        // view toggles drop under the filters instead of running off-screen.
+        className="px-4 sm:px-7"
         style={{
-          padding: "10px 28px",
+          paddingTop: 10,
+          paddingBottom: 10,
           borderBottom: `1px solid ${sv.line}`,
           background: "rgba(10,14,24,0.45)",
           display: "flex",
+          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 16,
+          columnGap: 16,
+          rowGap: 8,
         }}
         data-testid="sv-filter-strip"
       >
@@ -414,7 +420,7 @@ function MainDashboard() {
           })()}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
           <AsrStatusBadge onOpenSettings={() => openSettings("gpu")} />
           {/* View mode toggle */}
           <div style={{ display: "inline-flex", border: `1px solid ${sv.line}` }}>

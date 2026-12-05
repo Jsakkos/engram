@@ -38,7 +38,7 @@ export function DiscMetadata({
         !!discLabel && !(subtitle && subtitle.toUpperCase().includes(discLabel.toUpperCase()));
 
     return (
-        <div style={{ flex: 1, minWidth: 0 }} data-testid="sv-disc-metadata">
+        <div style={{ flex: "1 1 160px", minWidth: 0 }} data-testid="sv-disc-metadata">
             <h3
                 data-testid="sv-job-title"
                 style={{

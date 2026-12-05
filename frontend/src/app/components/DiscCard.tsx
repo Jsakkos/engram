@@ -310,16 +310,18 @@ const DiscCardComponent = React.forwardRef<HTMLDivElement, DiscCardProps>(
             background: `linear-gradient(180deg, ${sv.bg2}cc, ${sv.bg1}ee)`,
           }}
         >
-          <div style={{ display: "flex", gap: 20 }}>
+          {/* Grid areas (theme.css, #967): poster beside header, rip info
+              beside the poster on wide screens and spanning the full card
+              width under a small poster on phones. */}
+          <div className="sv-disc-card-layout">
             {/* Cover art — sharp 90° corners, holographic overlay on hover */}
             <motion.div
               whileHover={{ scale: 1.03 }}
               transition={{ type: "spring", stiffness: 300 }}
+              className="sv-disc-card-poster"
               style={{
                 position: "relative",
                 flexShrink: 0,
-                width: 144,
-                height: 144,
                 overflow: "hidden",
                 border: `1px solid ${sv.lineMid}`,
                 background: sv.bg1,
@@ -417,16 +419,17 @@ const DiscCardComponent = React.forwardRef<HTMLDivElement, DiscCardProps>(
               )}
             </motion.div>
 
-            {/* Content */}
-            <div style={{ flex: 1, minWidth: 0 }}>
-              {/* Header — title + state pill + actions */}
+            {/* Header: title, state pill and actions. Wraps so the actions
+                drop under the title rather than squeezing it to nothing. */}
               <div
+                className="sv-disc-card-header"
                 style={{
                   display: "flex",
+                  flexWrap: "wrap",
                   alignItems: "flex-start",
                   justifyContent: "space-between",
-                  gap: 16,
-                  marginBottom: 16,
+                  columnGap: 16,
+                  rowGap: 8,
                 }}
               >
                 <DiscMetadata
@@ -436,7 +439,7 @@ const DiscCardComponent = React.forwardRef<HTMLDivElement, DiscCardProps>(
                   backupStatus={disc.backupStatus}
                   backupStatusReason={disc.backupStatusReason}
                 />
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginLeft: "auto" }}>
                   {isManualIdentity && (
                     <span
                       data-testid="disccard-manual-badge"
@@ -545,6 +548,9 @@ const DiscCardComponent = React.forwardRef<HTMLDivElement, DiscCardProps>(
                   />
                 </div>
               </div>
+
+            {/* Body: CTAs, progress, stats and tracks */}
+            <div className="sv-disc-card-body">
 
               {/* Identify CTA — the non-modal affordance for a disc that needs a
                   name or season before it can proceed (P13). The prompt no longer
@@ -778,7 +784,8 @@ const DiscCardComponent = React.forwardRef<HTMLDivElement, DiscCardProps>(
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: `repeat(${2 + (disc.currentSpeed ? 1 : 0) + (disc.etaSeconds !== undefined ? 1 : 0)}, 1fr)`,
+                      // One row on wide cards; wraps into rows on phones (#967).
+                      gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))",
                       gap: 16,
                     }}
                   >

@@ -240,6 +240,8 @@ function baseStyle(tone: Tone, hovered: boolean): CSSProperties {
         fontWeight: 700,
         textTransform: "uppercase",
         letterSpacing: "0.20em",
+        // A fixed-height button must not break its label across lines (#967).
+        whiteSpace: "nowrap",
         cursor: "pointer",
         transition: "background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out, box-shadow 120ms ease-out",
     };
@@ -433,7 +435,7 @@ export function ActionButtons({ state, isHovered, onCancel, onReview, onReIdenti
                 />
             )}
         </AnimatePresence>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
             {showRetry && (
                 <ToneButton
                     tone={CYAN}
