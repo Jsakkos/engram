@@ -85,7 +85,7 @@ Researched 2026-12-05 from the servers' own docs (sources at the end of section 
 
 | Server | Two files `S01E01.mkv` + `S01E01 - Extended.mkv` in one season folder | Documented version naming for episodes |
 |--------|------|------|
-| Jellyfin | **Merged as versions.** The shows docs: "For episodes, multiple versions are recognized when they are in the same season folder and are identified as the same episode per the standard naming scheme"; the first version in the list plays by default. | `Series Name S01E01 - Extended.mkv` (also `- 1080p`, `- 720p`). |
+| Jellyfin | **Merged as versions** (docs, and tested on 12.4.0, 10.6). The shows docs: "For episodes, multiple versions are recognized when they are in the same season folder and are identified as the same episode per the standard naming scheme"; the first version in the list plays by default. | `Series Name S01E01 - Extended.mkv` (also `- 1080p`, `- 720p`). |
 | Emby | Merged; the text after the last ` - ` is shown in the version picker (up to 8 versions). | `Show - S01E01 - Original Broadcast.mkv`. |
 | Plex | **Not documented.** The TV naming article says optional text after the code is a matching hint, and that text in brackets is ignored. "TV Show Editions" (announced July 9, 2026, PMS 1.43.3+) are show-level only (`{edition-...}` on the show folder), so they do not fit per-episode versions. | None for episodes. |
 | Kodi | Not verified (wiki unreachable). | |
@@ -95,9 +95,10 @@ Hazards in Jellyfin's parser that a label must avoid: the 3D tokens (`3D`, `hsbs
 `-short`, `-scene`, `-trailer`), and bare resolutions (`1080p`, `480i`), which it sorts as
 resolutions. Brackets, parentheses and braces are scanned for provider ids (`[tvdbid-...]`).
 
-Movies: Plex reads `{edition-X}` off the file. Jellyfin does not document `{edition-...}`; it
-groups movie versions named `<folder name> - <label>.mkv`, which users already get by setting
-`naming_movie_file_format` to `{title} ({year}) - {edition}`.
+Movies: Plex reads `{edition-X}` off the file. Jellyfin does not understand `{edition-...}`
+(tested: two such files are two separate movies, 10.6); it groups movie versions named
+`<folder name> - <label>.mkv`, which users get by setting `naming_movie_file_format` to
+`{title} ({year}) - {edition}`.
 
 Conclusion: for TV the tag is ` - {label}` after the episode code, never `{edition-...}`: it is
 the one form two servers document as an episode version, and Plex at worst lists both files.
@@ -269,17 +270,15 @@ TV, `organize_tv_episode(..., variant: str | None = None)`:
 - `_existing_media` / `resolve_conflict` need no change: the label is part of the stem, so a
   labelled file is its own slot, and two titles with the same label still get FILE_EXISTS.
 - The ordering projection (#200) and `{episode_title}` lookup are untouched: the label is
-  appended after them. Jellyfin's documented example puts the label right after the code, and
-  two 2025 forum reports of versions NOT merging had it after an episode title. Whether the
-  position matters is part of the verification in 10.6; if it does, the auto-append moves to
-  right after the episode code.
+  appended after them. Jellyfin 12.4 merges versions with the label before or after an
+  episode title (10.6), so the end of the stem is fine.
 - Label guardrails (review-time validation, not silent rewriting): refuse a label that is a
   Jellyfin 3D token, an extras word (`trailer`, `sample`, `extra`, `other`, `short`, `scene`)
   or a bare resolution, with a message saying why; such a label would make the file an extra or
-  a 3D version on Jellyfin.
+  a 3D version on Jellyfin (confirmed: `S01E08 - Trailer.mkv` became a trailer, 10.6).
 
-Movies: unchanged renderer. Apply the shared label normalization (the `4:3` fix) in
-`format_movie_filename`.
+Movies: unchanged renderer. Apply the shared label normalization (the `4:3` fix) and the
+trailing ` - ` stripping in `format_movie_filename` (10.9).
 
 ## 7. Places that must change
 
@@ -358,8 +357,8 @@ Doctor Who owner, 1.7), movies second; both default to unchanged behavior.
 
 ## 10. Open questions: findings and recommendations
 
-Investigated 2026-12-05. Each item ends with a recommendation. Item 6 needs one Jellyfin test
-before the TV PR merges; item 5 is a question to TheDiscDB that does not block anything.
+Investigated 2026-12-05. Each item ends with a recommendation. Item 6 was tested on Jellyfin;
+item 5 is a question to TheDiscDB that does not block anything; item 9 came out of the test.
 
 ### 10.1 Reuse `edition`, or add a `variant` column?
 
@@ -379,9 +378,9 @@ once, which no disc in the TheDiscDB sample does.
 
 Findings (1.6): ` - Label` is the only form Jellyfin and Emby document as an episode version
 (`S01E01 - Extended.mkv`, `S01E01 - Original Broadcast.mkv`). `[Label]` is ignored by Plex but
-documented as a version by neither; `(Label)` is documented by none, and Jellyfin scans
-brackets and parentheses for provider ids. It is also what TheDiscDB's titles use
-(`Castrovalva (1) - Updated Effects`).
+documented as a version by neither (Jellyfin 12.4 did merge it in the test, 10.6); `(Label)` is
+documented by none, and Jellyfin scans brackets and parentheses for provider ids. ` - Label` is
+also what TheDiscDB's titles use (`Castrovalva (1) - Updated Effects`).
 
 **Recommendation: ` - Label`, appended, with the review-time guardrails in section 6.** Users
 who prefer brackets can place `[{variant}]` in their episode format; the empty group is stripped
@@ -391,8 +390,9 @@ when there is no label.
 
 Findings: TheDiscDB shows both patterns. Some sets list `Castrovalva (1)` beside
 `Castrovalva (1) - Updated Effects`; others label both (`- Original Effects` / `- Updated
-Effects`, `- Broadcast Version` / `- Updated Effects`). Jellyfin plays the first listed version
-by default; a server that does not merge versions shows both files either way.
+Effects`, `- Broadcast Version` / `- Updated Effects`). In the Jellyfin test (10.6) the
+unlabelled file was the default version; with both labelled, the alphabetically first was. A
+server that does not merge versions shows both files either way.
 
 **Recommendation: no requirement.** Allow all versions to be labelled, as long as labels differ.
 The prefill follows TheDiscDB: a title it lists without a suffix stays unlabelled, so the plain
@@ -433,27 +433,38 @@ block the Engram work. Draft question:
 
 ### 10.6 Media-server verification
 
-Findings: Plex documents nothing about two files with one `SxxEyy`; its forum (2022) said
-editions were movie-only, and the 2026 TV editions are show-level only. Worst case is benign:
-Plex lists both files under the episode. No Plex server is available to test, so Plex stays
-documented as "lists both, may merge" and does not drive the design. Jellyfin documents merging;
-what is unverified there is the label's position and the bracket form.
+Plex: documents nothing about two files with one `SxxEyy`; its forum (2022) said editions were
+movie-only, and the 2026 TV editions are show-level only. Worst case is benign: Plex lists both
+files under the episode. No Plex server is available to test, so Plex stays documented as
+"lists both, may merge" and does not drive the design.
 
-**Recommendation: one Jellyfin test before the TV PR merges.** A test library (18 short clips,
-filename printed on screen, with steps and a result sheet) was generated locally under the
-gitignored `artifacts/jellyfin-variant-test/`. It covers:
+**Jellyfin: tested 2026-12-05 on Jellyfin 12.4.0** (`jellyfin/jellyfin:latest`), in a
+throwaway container with its own config and metadata fetchers off, deleted afterwards. The
+grouping was read from the instance's database (`BaseItems.PrimaryVersionId` and each primary's
+`LocalAlternateVersions`). The test files (18 clips, filename on screen, README) are generated
+under the gitignored `artifacts/jellyfin-variant-test/`.
 
-| Case | Files | Decides |
-|------|-------|---------|
-| E01 | `S01E01` + `S01E01 - Updated Effects` | the proposed default works |
-| E02 / E05 | label after vs before an episode title | where the auto-append goes when the format has `{episode_title}` (section 6) |
-| E03 | two labels, no plain file | which version plays by default (10.3) |
-| E04 | `[Special Edition]` | whether the bracket form is a usable alternative (10.2) |
-| E06-07 | combined code + label | multi-episode files (1.5) |
-| E08 | `- Trailer` | whether the extras-word guardrail is needed (section 6) |
-| Movies | ` - Widescreen` vs `{edition-Widescreen}` | whether Engram's default movie naming groups editions on Jellyfin |
+| Case | Files | Result |
+|------|-------|--------|
+| E01 | `S01E01` + `S01E01 - Updated Effects` | **Merged**; plain file is the primary (default) version. |
+| E02 | `S01E02 - Pilot` + `S01E02 - Pilot - Extended` (label after an episode title) | **Merged**; plain is primary. |
+| E03 | `S01E03 - Original Effects` + `S01E03 - Updated Effects` (no plain file) | **Merged**; `Original Effects` is primary (the alphabetically first). |
+| E04 | `S01E04` + `S01E04 [Special Edition]` | **Merged**; plain is primary. |
+| E05 | `S01E05 - Rose` + `S01E05 - Special Edition - Rose` (label before the title) | **Merged**. |
+| E06-07 | `S01E06-E07` + `S01E06-E07 - Special Edition` | **Merged** (episode 6, range kept). |
+| E08 | `S01E08` + `S01E08 - Trailer` | **Not a version**: the second file became a `Trailer` extra. |
+| Movie | `Variant Movie (2001) - Widescreen` + `- Fullscreen` | **Merged** into one movie. |
+| Movie | `Edition Movie (2002) {edition-Widescreen}` + `{edition-Fullscreen}` | **Two separate movies**, both titled "Edition Movie". |
 
-The results go into the user docs for naming formats and settle the open details above.
+Conclusions:
+
+- The TV design works on Jellyfin as proposed: the label's position relative to an episode
+  title does not matter, so the auto-append stays at the end of the stem (section 6).
+- The unlabelled file is the default version, which supports 10.3's prefill rule.
+- The extras-word guardrail is needed (section 6).
+- **New finding, movies:** Engram's movie default (blank `naming_movie_file_format`, which
+  appends `{edition-X}`) produces separate movies on Jellyfin. That already affects anyone who
+  files two editions today, and it would affect #966's 4:3 / 16:9 case. See 10.9.
 
 ### 10.7 Disc-network schema
 
@@ -495,3 +506,21 @@ for the reported case, and TheDiscDB prefill covers it better.
 - TheDiscDB GraphQL (`https://thediscdb.com/graphql/`), `mediaItems` titled "Doctor Who",
   "Kingdom of Heaven", "Blade Runner", queried 2026-12-05.
 - `engram-fingerprint-server` `src/schemas.ts`, `src/disc_canonical_form.ts` at `ffe16b0`.
+
+### 10.9 Movie edition naming on Jellyfin (from the test)
+
+Findings: with the default (blank) movie filename format, an edition is appended as Plex's
+`{edition-X}`. Jellyfin 12.4 does not read that tag, so two editions of one movie show as two
+separate "Edition Movie" entries. ` - X` merges on Jellyfin, but Plex reads a plain ` - X` only
+as part of the title, not as an edition.
+
+That workaround is broken today: `format_movie_filename("{title} ({year}) - {edition}", ...)`
+returns `Variant Movie (2001) -` for a movie with no edition (checked against the current code),
+because `_strip_empty_name_groups` only removes empty `()`, `{..-}` and `[..-]` groups. The
+trailing ` - ` fix section 6 needs for `{variant}` fixes this too.
+
+**Recommendation:** do not change the default inside #966; it would rename files for Plex users.
+Make the trailing ` - ` fix shared by the episode and movie formatters, then have the user docs
+and the Settings help text say: Jellyfin users who keep several editions set the movie filename
+format to `{title} ({year}) - {edition}`. A media-server preset (Plex / Jellyfin) for naming
+formats is a reasonable separate issue.
