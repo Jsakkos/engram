@@ -10,7 +10,8 @@ All notable changes to Engram will be documented in this file.
   (`com.makemkv.MakeMKV`) but ran it directly, which opens the MakeMKV window instead of
   running `makemkvcon`. Engram now runs the Flatpak's `makemkvcon` through `flatpak run`, gives
   it access to the staging and backup folders it reads and writes for that run (no
-  `flatpak override` needed), and stopping a rip stops it too (#955).
+  `flatpak override` needed), and stopping a rip stops it too (#955, #956, thanks @stuckj!).
+
 ## [0.46.1] - 2026-12-04
 
 _Highlights: movies organize onto NAS library folders again, rips show live progress whatever MakeMKV names the files, matching finds `ffprobe` when FFmpeg is off PATH, a saved TheTVDB key can be removed, and the favicon loads._
