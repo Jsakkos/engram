@@ -4,14 +4,19 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+## [0.46.2] - 2026-12-05
+
+_Highlights: the MakeMKV Flatpak works on Linux, TheDiscDB episode names stay right when ripping from a backup, an audio match that contradicts TheDiscDB goes to review instead of being filed, the dashboard fits phones held upright, and naming formats no longer leave a stray hyphen._
+
 ### Fixed
 
 - A naming format with a ` - ` before an optional placeholder no longer leaves a dangling
   hyphen when that placeholder is empty. `{title} ({year}) - {edition}`, the form Jellyfin
   needs to group movie versions, named a movie with no edition `Movie (2001) -`; it is now
-  `Movie (2001)`. The same applies to episode, show folder and movie folder formats.
+  `Movie (2001)`, and `{title} - {edition} ({year})` no longer gives `Movie -  (2001)`.
+  The same applies to episode, show folder and movie folder formats.
   Hyphens that are part of a title (`Spider-Man`, `X-Men - Days of Future Past`) are
-  unchanged, as are the default formats (#972).
+  unchanged, as are the default formats (#972, #974).
 - A track whose audio match contradicts TheDiscDB's listing for the disc is now held for
   review instead of being filed under the audio match. When a disc is identified by its
   content hash, TheDiscDB says which episode each track holds, but that listing was used only
@@ -27,8 +32,11 @@ All notable changes to Engram will be documented in this file.
 - The dashboard is usable on phones held upright. The navigation and the Manual and Import
   buttons fold into a menu, the filter bar and footer fit the screen, the poster shrinks beside
   the title so rip progress and stats get the full card width, and track cards stack in one
-  column so titles and rip sizes stay readable. Landscape and desktop look as before (#967).
-- With **Back up the disc before ripping** on, TheDiscDB's episode names now stay on the right titles when the backup lists its titles in a different order from the disc. On Linux this is the usual case (ext4 lists a backup's playlists unsorted), and episodes were named after the title at the same position instead, at full confidence (#952, thanks @stuckj!).
+  column so titles and rip sizes stay readable. Landscape and desktop look as before (#967, #969).
+- With **Back up the disc before ripping** on, TheDiscDB's episode names now stay on the right
+  titles when the backup lists its titles in a different order from the disc. On Linux this is
+  the usual case (ext4 lists a backup's playlists unsorted), and episodes were named after the
+  title at the same position instead, at full confidence (#950, #952, thanks @stuckj!).
 
 ## [0.46.1] - 2026-12-04
 
