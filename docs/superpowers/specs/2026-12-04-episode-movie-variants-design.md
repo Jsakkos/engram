@@ -1,6 +1,7 @@
 # Several versions of one episode or movie, filed with a variant tag (#966)
 
-Status: proposal, awaiting maintainer sign-off. No production code yet.
+Status: proposal, awaiting maintainer sign-off. No production code yet. Open questions
+investigated 2026-12-05 (section 10).
 
 Request: #966 (relayed from Discord, reporter fox8091). Doctor Who Blu-ray sets carry an
 original and a special-edition version of some episodes; some movie discs carry a 4:3 and a
@@ -68,8 +69,8 @@ more than one title from the review page, plus a guard for the `:` in `4:3`.
 | Path | Today | Risk with variants |
 |------|-------|--------------------|
 | Fingerprint network (`MatchingCoordinator`, `_may_contribute_fingerprint`, `_contribution_season_episode`) | Enqueued at match time, before review. One row means "this audio IS episode X". Corrections go through `ContributionCorrectionService.correct_title_contribution` (retract, then re-contribute when the new target is an episode). | A re-cut with extra scenes or new audio published as S01E01 teaches the network a second, different "S01E01". |
-| Disc layout (`disc_contribution_queue._derive_assignment`) | A TV title with a single-episode code is sent as `episode`. | Two titles on one disc both sent as S01E01: the next user of that disc gets two titles assigned to one episode by the network classifier and lands in the conflict path. |
-| TheDiscDB export | `season`/`episode` plus `edition` per title. | Two titles with the same episode, told apart only by `edition`. Unknown whether TheDiscDB ingest accepts that (open question 5). |
+| Disc layout (`disc_contribution_queue._derive_assignment`) | A TV title with a single-episode code is sent as `episode`. Rows are keyed by `title_index`; the server (`engram-fingerprint-server`, `DiscTitleRowSchema`) does not require episodes to be unique across a disc. | Low. "Title 12 on this disc is S19E01" is true for a special edition. See 10.7. |
+| TheDiscDB export | `season`/`episode` plus `edition` per title. | Low. TheDiscDB already stores several titles on one episode (1.7). |
 
 ### 1.5 Multi-episode codes
 
@@ -78,25 +79,55 @@ the FILE, so it composes cleanly: `Show - S01E01-E03 - Special Edition.mkv`. The
 (`coverage.ts`) counts a combined track against every episode it claims; that rule stays, with
 the slot key widened as below.
 
-### 1.6 What Plex and Jellyfin do with two versions of one episode
+### 1.6 What media servers do with two versions of one episode
 
-- **Plex, TV:** "TV Show Editions" (announced July 9, 2026, PMS 1.43.3 or later) are
-  **show-level only**: the `{edition-...}` tag goes on the show folder, and the announcement
-  states editions are not defined per season or per episode. So `{edition-...}` on an episode
-  filename is not the right tool. Plex's long-standing behavior for two files with the same
-  `SxxEyy` in one season folder is to list them as versions of one episode, ignoring trailing
-  text after the episode code, so `Show - S01E01 - Special Edition.mkv` beside
-  `Show - S01E01.mkv` shows one episode with two versions. **Verify on a current PMS before
-  implementing** (open question 6).
-- **Jellyfin, TV:** no merged versions for episodes (movies only). Both files are listed as
-  separate entries of the same episode. Acceptable: both are visible and playable; the variant
-  text tells them apart.
-- **Movies:** Plex reads `{edition-X}` off the file. Jellyfin groups movie versions named
-  `<folder name> - <label>.mkv` inside the movie folder; a user who wants that already has the
-  `naming_movie_file_format` setting (`{title} ({year}) - {edition}`).
+Researched 2026-12-05 from the servers' own docs (sources at the end of section 10).
 
-Conclusion: for TV the tag is plain text after the episode code (` - {variant}`), never
-`{edition-...}`; for movies the existing `{edition}` rendering is kept.
+| Server | Two files `S01E01.mkv` + `S01E01 - Extended.mkv` in one season folder | Documented version naming for episodes |
+|--------|------|------|
+| Jellyfin | **Merged as versions.** The shows docs: "For episodes, multiple versions are recognized when they are in the same season folder and are identified as the same episode per the standard naming scheme"; the first version in the list plays by default. | `Series Name S01E01 - Extended.mkv` (also `- 1080p`, `- 720p`). |
+| Emby | Merged; the text after the last ` - ` is shown in the version picker (up to 8 versions). | `Show - S01E01 - Original Broadcast.mkv`. |
+| Plex | **Not documented.** The TV naming article says optional text after the code is a matching hint, and that text in brackets is ignored. "TV Show Editions" (announced July 9, 2026, PMS 1.43.3+) are show-level only (`{edition-...}` on the show folder), so they do not fit per-episode versions. | None for episodes. |
+| Kodi | Not verified (wiki unreachable). | |
+
+Hazards in Jellyfin's parser that a label must avoid: the 3D tokens (`3D`, `hsbs`, `fsbs`,
+`htab`, `ftab`, `mvc`), the extras words (`trailer`, `sample`, suffixes `-extra`, `-other`,
+`-short`, `-scene`, `-trailer`), and bare resolutions (`1080p`, `480i`), which it sorts as
+resolutions. Brackets, parentheses and braces are scanned for provider ids (`[tvdbid-...]`).
+
+Movies: Plex reads `{edition-X}` off the file. Jellyfin does not document `{edition-...}`; it
+groups movie versions named `<folder name> - <label>.mkv`, which users already get by setting
+`naming_movie_file_format` to `{title} ({year}) - {edition}`.
+
+Conclusion: for TV the tag is ` - {label}` after the episode code, never `{edition-...}`: it is
+the one form two servers document as an episode version, and Plex at worst lists both files.
+
+### 1.7 TheDiscDB already models this, and Engram already trips on it
+
+A query of TheDiscDB's GraphQL (2026-12-05) for "Doctor Who" returns dozens of discs where two
+or three titles carry the same `season`/`episode`, told apart only by the item title (rarely by
+`description`). Examples:
+
+| Release / disc | Episode | Titles |
+|----------------|---------|--------|
+| Peter Davison Season One, disc 1 | S19E01 | `Castrovalva (1)` / `Castrovalva (1) - Updated Effects` |
+| Peter Davison Season One, disc 5 | S19E17 | `Black Orchid (1)` 24:59 / `Black Orchid (1) - Extended Version` 27:32 |
+| Tom Baker Season One, disc 2 | S12E05 | `The Ark in Space (1) - Original Effects` / `... - Updated Effects` |
+| Colin Baker Season Two, disc 3 | S23E09 | `The Trial of a Time Lord: Part 9` / `... - Special Edition` |
+| Jon Pertwee Season Four, disc 4 | S10E15 | `Planet of the Daleks (1) - Broadcast Version` / `... - Updated Effects` |
+
+Movies are modelled the same way (`Kingdom of Heaven (Theatrical Cut)` and `(Director's Cut)`
+both `MainMovie` on one disc), but so are language dubs (Blade Runner 2049's UHD lists five
+`MainMovie` titles whose `description` is a language), and a few discs list the same playlist
+twice under one name. So "two titles, one episode" in TheDiscDB is usually a version, not
+always.
+
+Consequence today: the audio matcher gives both versions the same episode (their dialogue is the
+same; `try_discdb_assignment`, the low-confidence fallback, would too), `_detect_conflicts` deep
+re-matches them, the tie cannot break, and the review page will not save until the reviewer
+discards one or files it as an extra. Every owner of these sets hits that, not only those who
+want both versions kept. `DiscDbTitleMapping.episode_title` already holds the text a label can
+be prefilled from (`Castrovalva (1) - Updated Effects` gives `Updated Effects`).
 
 ## 2. Options
 
@@ -169,10 +200,11 @@ Inspector, beneath the episode picker of the selected title:
    [ Deep re-match ]   [ Keep both as versions… ]
 ```
 
-"Keep both as versions…" opens a two-row mini form, one row per claiming title, with the
-longer title prefilled "Special Edition" only if its runtime exceeds the other by more than
-5%, otherwise both empty; at least one of the two must get a label, and the two labels must
-differ:
+"Keep both as versions…" opens a mini form, one row per claiming title. Prefill, in order:
+the suffix TheDiscDB gives each title (1.7: text after the base episode title, `Updated
+Effects`, `Extended Version`, `Original Effects`); else "Extended" on a title more than 5%
+longer than the other; else empty. A title TheDiscDB lists with no suffix is left unlabelled.
+At least one row must carry a label and labels must differ:
 
 ```
  Keep both versions of S01E01
@@ -185,9 +217,14 @@ Roster strip: a cell holding one unlabelled title plus labelled ones reads as `a
 small stacked marker (for example `E01 ×2`), not red. Red `duplicate` remains for two titles in
 the same `(episode, label)` slot. TitleList shows the label as a chip after the episode code.
 
-Bulk: a multi-select "Set version for selected…" in the title list, for a whole
-special-edition disc. Optionally a job-level "Version for every title on this disc" field in
-the header that prefills each title; it is a convenience over the same per-title field.
+Bulk: a "Set version…" action on the title list's existing multi-select (checkboxes with
+shift-range, `bulkSelectedIds` in `ReviewQueue.tsx`), for a run of special-edition titles. No
+job-level field (10.8).
+
+When TheDiscDB (or the disc network) says two titles share an episode and gives them distinct
+suffixes, the review opens with those labels already filled in, so the Doctor Who case is
+"check and press Finish". It is a prefill only: nothing is filed as a version without a person
+confirming it, because TheDiscDB duplicates are sometimes language dubs or repeated playlists.
 
 Library conflict (FILE_EXISTS, the cross-disc case: the original was ripped from disc 1, the
 special edition arrives on disc 5): the review reason notice offers
@@ -232,7 +269,14 @@ TV, `organize_tv_episode(..., variant: str | None = None)`:
 - `_existing_media` / `resolve_conflict` need no change: the label is part of the stem, so a
   labelled file is its own slot, and two titles with the same label still get FILE_EXISTS.
 - The ordering projection (#200) and `{episode_title}` lookup are untouched: the label is
-  appended after them.
+  appended after them. Jellyfin's documented example puts the label right after the code, and
+  two 2025 forum reports of versions NOT merging had it after an episode title. Whether the
+  position matters is part of the verification in 10.6; if it does, the auto-append moves to
+  right after the episode code.
+- Label guardrails (review-time validation, not silent rewriting): refuse a label that is a
+  Jellyfin 3D token, an extras word (`trailer`, `sample`, `extra`, `other`, `short`, `scene`)
+  or a bare resolution, with a message saying why; such a label would make the file an extra or
+  a 3D version on Jellyfin.
 
 Movies: unchanged renderer. Apply the shared label normalization (the `4:3` fix) in
 `format_movie_filename`.
@@ -250,7 +294,8 @@ Backend:
 3. `finalization_coordinator._detect_conflicts` and `_normalize_episode_code` grouping: key by
    `(normalized code, normalized label)`, so labelled versions are never deep re-matched behind
    the reviewer's back on `check_job_completion` re-entry.
-4. `_apply_decision_fields`: allow clearing the label with an explicit empty string.
+4. `_apply_decision_fields`: allow clearing the label with an explicit empty string (it
+   ignores a falsy `edition` today; `JobManager`'s reassign path already treats `""` as a value).
 5. Movie `apply_review` branch: a "keep as version" decision (held, like `kept_extras`),
    excluded from `unselected_titles`, organized after the main title with its edition; reject
    duplicate editions. The same exclusion in `_hold_movie_for_always_review` and the import path
@@ -262,23 +307,25 @@ Backend:
      review calls `correct_title_contribution` with a non-episode target, so a row enqueued at
      match time is retracted (or deleted before upload). The unlabelled title keeps
      contributing.
-   - Disc layout: `_derive_assignment` sends a labelled title as `discarded` (v1), so the
-     network never learns two titles for one episode.
-   - TheDiscDB export: keep `season`/`episode`, send the label in `edition` (already wired),
-     pending open question 5.
+   - Disc layout: unchanged. A labelled title is still sent as `episode` (10.7).
+   - TheDiscDB export: unchanged: `season`/`episode` plus the label in `edition` (10.5).
 8. Diagnostics: include the label in the per-track lines of `build_job_detail` so bundles show
    why two tracks share an episode.
+9. TheDiscDB prefill: a helper that derives a label from `DiscDbTitleMapping.episode_title`
+   for titles whose mapping shares `(season, episodes)` with another mapping on the disc (strip
+   the shared base title and a leading ` - `), exposed on the review payload as a suggestion.
+   Persisted mappings already carry `episode_title`, so no schema change.
 
 Frontend:
 
-9. `ReviewQueue/coverage.ts`: collision key `(code, label)`; roster status for a stacked
-   episode; tests in `coverage.test.ts`.
-10. `ReviewQueue.tsx`: per-title label state for TV (reuse `selectedEditions`), Save/Finish gate
+10. `ReviewQueue/coverage.ts`: collision key `(code, label)`; roster status for a stacked
+    episode; tests in `coverage.test.ts`.
+11. `ReviewQueue.tsx`: per-title label state for TV (reuse `selectedEditions`), Save/Finish gate
     reads the new collision set; movie "Keep as version" action.
-11. `Inspector.tsx`: Version field and "Keep both as versions…" form; `TitleList.tsx` label
+12. `Inspector.tsx`: Version field and "Keep both as versions…" form; `TitleList.tsx` label
     chip; `SeasonRosterStrip.tsx` stacked marker; `ReviewReasonNotice.tsx` TV FILE_EXISTS
     actions.
-12. Settings: document `{variant}` in the episode-format help text and preview.
+13. Settings: document `{variant}` in the episode-format help text and preview.
 
 Docs: user docs on naming formats; the bot's docs pick it up through `BOT_DOCS_INCLUDE`.
 
@@ -289,8 +336,10 @@ episode.
 
 ## 8. Out of scope
 
-- Detecting variants automatically (the matcher cannot tell an original from a special edition;
-  a runtime gap is only used to prefill the label suggestion).
+- Filing variants without a person (the matcher cannot tell an original from a special edition,
+  and TheDiscDB duplicates are sometimes dubs or repeated playlists; TheDiscDB suffixes and a
+  runtime gap only prefill the review). Auto-applying an exact-hash TheDiscDB label set is a
+  possible follow-up once the prefill has been seen on real discs.
 - Plex show-level TV editions (`{edition-...}` on the show folder): a different feature
   (a whole series in a second edition), and it would need a second show folder.
 - Renaming files already in the library.
@@ -300,30 +349,135 @@ episode.
 **Option C.** Per-title "Version" label set in review, stored in the existing
 `DiscTitle.edition` column (no migration), filed as ` - {label}` after the episode code or
 wherever the user's episode format puts `{variant}`. A labelled title is its own slot in the
-roster, the auto-escalation and the library, so the plain episode keeps today's behavior. Movies
-reuse the edition tag as-is, and gain "Keep as version" so more than one title survives the
-Select. Labelled titles are never contributed to the fingerprint or disc networks as the episode.
-Ship TV first (it is the reported case), movies second; both default to unchanged behavior.
+roster, the auto-escalation and the library, so the plain episode keeps today's behavior.
+When TheDiscDB names the versions, the review opens with the labels prefilled. Movies reuse the
+edition tag as-is and gain "Keep as version" so more than one title survives the Select.
+Labelled titles are kept out of the fingerprint network; the disc layout and TheDiscDB export
+send them as the episode they are. Ship TV first (the reported case, and it unblocks every
+Doctor Who owner, 1.7), movies second; both default to unchanged behavior.
 
-## 10. Open questions for the maintainer
+## 10. Open questions: findings and recommendations
 
-1. **Reuse `edition` or add a `variant` column?** Recommendation: reuse. A separate column
-   only pays off if a TV title could ever need both a version label and a distinct edition.
-2. **Separator for TV:** ` - Special Edition` (recommended, Plex-friendly) or
-   ` [Special Edition]` / ` (Special Edition)`? The default matters for users who never edit
-   the format.
-3. **Must one title stay unlabelled?** Recommendation: no; allow `Original` + `Special Edition`
-   with no plain file, as long as labels differ.
-4. **Keep "Keep both" as `(v2)` too?** Today's `rename` strategy can still be offered for TV as
-   a no-label fallback, or retired from the TV UI in favor of the labelled form.
-5. **TheDiscDB export:** send both titles as the same episode with `edition` set, or send the
-   labelled one as an extra? Needs a check against TheDiscDB's ingest (lfoust's examples) before
-   implementing.
-6. **Plex verification:** confirm on PMS 1.43.3+ that `Show - S01E01.mkv` and
-   `Show - S01E01 - Special Edition.mkv` merge as versions rather than one hiding the other.
-   Jellyfin is known to list both.
-7. **Disc-network schema:** is it worth adding a `variant` assignment to the fingerprint server
-   so a labelled title is shared instead of dropped as `discarded`? That is a server-repo change
-   (`engram-fingerprint-server`) and could follow later.
-8. **Job-level label:** include the header-level "version for every title on this disc" field
-   in v1, or only multi-select?
+Investigated 2026-12-05. Each item ends with a recommendation; items 5 and 6 still need one
+action from the maintainer before implementation.
+
+### 10.1 Reuse `edition`, or add a `variant` column?
+
+Findings: `DiscTitle.edition` is written only by a person in review (`_apply_decision_fields`,
+`JobManager`'s reassign path, `ReassignRequest.edition`). Nothing automatic writes it, and no TV
+code reads it, so on TV jobs it is always empty today: reusing it changes no existing data. Its
+readers already suit a version label: the dashboard track grid (`TrackGrid.tsx`) and the history
+detail panel (`HistoryPage.tsx`) render it as a badge for any title, and the TheDiscDB export
+sends it. A second column would need its own API field, adapter, two badges and an export field
+for the same idea.
+
+**Recommendation: reuse `edition`.** Call it "Version" in the TV UI and keep "Edition" for
+movies. A separate column only pays off if one title needed a version label and an edition at
+once, which no disc in the TheDiscDB sample does.
+
+### 10.2 Separator for TV
+
+Findings (1.6): ` - Label` is the only form Jellyfin and Emby document as an episode version
+(`S01E01 - Extended.mkv`, `S01E01 - Original Broadcast.mkv`). `[Label]` is ignored by Plex but
+documented as a version by neither; `(Label)` is documented by none, and Jellyfin scans
+brackets and parentheses for provider ids. It is also what TheDiscDB's titles use
+(`Castrovalva (1) - Updated Effects`).
+
+**Recommendation: ` - Label`, appended, with the review-time guardrails in section 6.** Users
+who prefer brackets can place `[{variant}]` in their episode format; the empty group is stripped
+when there is no label.
+
+### 10.3 Must one title stay unlabelled?
+
+Findings: TheDiscDB shows both patterns. Some sets list `Castrovalva (1)` beside
+`Castrovalva (1) - Updated Effects`; others label both (`- Original Effects` / `- Updated
+Effects`, `- Broadcast Version` / `- Updated Effects`). Jellyfin plays the first listed version
+by default; a server that does not merge versions shows both files either way.
+
+**Recommendation: no requirement.** Allow all versions to be labelled, as long as labels differ.
+The prefill follows TheDiscDB: a title it lists without a suffix stays unlabelled, so the plain
+`S01E01.mkv` is the broadcast version whenever the disc data says so.
+
+### 10.4 Keep `(v2)` for TV?
+
+Findings: TV `rename` (`S01E01 (v2).mkv`) is reachable only through the API today; the 09-23
+spec left TV conflict UI out of scope. No server documents `(v2)` as a version; Jellyfin scans
+parentheses for ids, and Plex treats unbracketed text as a matching hint. `v2` also tells a
+viewer nothing.
+
+**Recommendation: do not expose `(v2)` in the TV UI.** "Keep both" always asks for a label. Keep
+the API value for compatibility. (Movie `rename` is unchanged; it is the movie conflict default
+and outside #966.)
+
+### 10.5 TheDiscDB export
+
+Findings (1.7): TheDiscDB stores several titles on one episode as type `Episode` with the same
+season and episode, told apart by the item title and occasionally `description`. Engram's export
+already sends `season`, `episode` and `edition` per title. What is not verified is how
+TheDiscDB's Engram import endpoint maps `edition`: into the item title, the description, or
+nowhere.
+
+**Recommendation: export both titles as the same episode, label in `edition`** (no change).
+Sending the labelled one as an extra would contradict the data TheDiscDB already holds for these
+discs. **Action:** one question to TheDiscDB's maintainer: does the Engram import carry
+`edition` into the item title or description? If not, the exporter should also append
+` - {label}` to the title name it sends. This does not block the rest.
+
+### 10.6 Plex verification
+
+Findings: Plex documents nothing about two files with one `SxxEyy`; its forum (2022) said
+editions were movie-only, and the 2026 TV editions are show-level only. Worst case is benign:
+Plex lists both files under the episode. That makes it a docs question, not a design blocker.
+
+**Recommendation: one 10-minute check before the TV PR merges**, on PMS 1.43.3 or later and, if
+available, Jellyfin 10.10+:
+
+1. Make `Test Show (2000)/Season 01/` in a scratch library, with copies of any short video
+   named `Test Show - S01E01.mkv`, `Test Show - S01E01 - Updated Effects.mkv`, and
+   `Test Show - S01E02 - Pilot - Extended.mkv` beside `Test Show - S01E02 - Pilot.mkv`
+   (label after an episode title).
+2. Scan, then record per server: one episode with a version picker, or two entries; and whether
+   the label's position (S01E02 pair) changes that.
+3. Write the result into the user docs for naming formats. If position matters, move the
+   auto-append to right after the episode code (section 6).
+
+### 10.7 Disc-network schema
+
+Findings: the server keys disc rows by `title_index`; nothing in `DiscTitleRowSchema`, the
+canonical form or the digest requires episodes to be unique on a disc. An unknown field such as
+`variant` would be stripped by the schema and left out of the digest, so it would be silently
+dropped, not rejected. Sending a labelled title as `episode` is true ("title 12 on this disc is
+S19E01"), and the next owner of that disc reaches the same review whether the second title comes
+back as `episode` or is matched by audio: the prefill and label are what help them, and
+TheDiscDB already provides the label text.
+
+**Recommendation: no server change.** Send labelled titles as `episode` (reverting the earlier
+draft's `discarded`, which would throw away a true assignment). Keep them out of the
+fingerprint network, which stores one audio fingerprint per episode; an extended cut there
+would raise poison-check conflicts against the broadcast cut. Revisit a `variant` field only if
+the disc network becomes a source of labels for discs TheDiscDB lacks.
+
+### 10.8 Job-level label
+
+Findings: the review page already has bulk multi-select with shift-range
+(`bulkSelectedIds`). The Doctor Who sets interleave plain and labelled titles on one disc
+(Castrovalva: titles 11/12, 13/14, ...), so "one label for every title on this disc" is wrong
+for the reported case, and TheDiscDB prefill covers it better.
+
+**Recommendation: no job-level field.** Add "Set version…" to the existing bulk actions.
+
+### Sources
+
+- Jellyfin shows: https://jellyfin.org/docs/general/server/media/shows/
+- Jellyfin movies: https://jellyfin.org/docs/general/server/media/movies/
+- Jellyfin identifiers: https://jellyfin.org/docs/general/server/metadata/identifiers
+- Jellyfin discussion: https://github.com/jellyfin/jellyfin/discussions/7900
+- Jellyfin forum, Doctor Who alternate presentations:
+  https://forum.jellyfin.org/t-doctor-who-1963-how-to-organize-alternate-episode-presentations
+- Emby TV naming: https://emby.media/support/articles/TV-Naming.html
+- Plex TV naming: https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/
+- Plex forum, multiple versions of TV episodes: https://forums.plex.tv/t/multiple-versions-tv-episodes/824731
+- Plex TV Show Editions announcement: https://forums.plex.tv/t/tv-show-editions-release/940424
+- TheDiscDB GraphQL (`https://thediscdb.com/graphql/`), `mediaItems` titled "Doctor Who",
+  "Kingdom of Heaven", "Blade Runner", queried 2026-12-05.
+- `engram-fingerprint-server` `src/schemas.ts`, `src/disc_canonical_form.ts` at `ffe16b0`.
