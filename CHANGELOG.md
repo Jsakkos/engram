@@ -6,7 +6,8 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
-- With **Back up the disc before ripping** on, TheDiscDB's episode names now stay on the right titles when the backup lists its titles in a different order from the disc. On Linux this is the usual case (ext4 lists a backup's playlists unsorted), and episodes were named after the title at the same position instead, at full confidence.
+- With **Back up the disc before ripping** on, TheDiscDB's episode names now stay on the right titles when the backup lists its titles in a different order from the disc. On Linux this is the usual case (ext4 lists a backup's playlists unsorted), and episodes were named after the title at the same position instead, at full confidence (#952, thanks @stuckj!).
+
 ## [0.46.1] - 2026-12-04
 
 _Highlights: movies organize onto NAS library folders again, rips show live progress whatever MakeMKV names the files, matching finds `ffprobe` when FFmpeg is off PATH, a saved TheTVDB key can be removed, and the favicon loads._
