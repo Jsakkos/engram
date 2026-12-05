@@ -34,10 +34,8 @@ export function SvStatusBar({
 }: Props) {
   const root: CSSProperties = {
     height: 44,
-    padding: "0 20px",
     display: "flex",
     alignItems: "center",
-    gap: 24,
     borderTop: `1px solid ${sv.line}`,
     background: "rgba(18,24,39,0.55)",
     backdropFilter: "blur(8px)",
@@ -52,24 +50,34 @@ export function SvStatusBar({
     zIndex: 20,
   };
 
+  const hasTelemetry = !!telemetry && telemetry.length > 0;
+
   return (
-    <footer style={root} data-testid="sv-statusbar">
+    // Phones (#967): tighter padding, and the telemetry marquee and version
+    // chip drop out so the counts and WS state fit on one line.
+    <footer style={root} className="px-3 gap-3 sm:px-5 sm:gap-6" data-testid="sv-statusbar">
       {/* Left: live counts + drive */}
-      <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 18, minWidth: 0 }}>
         <CountPill color={sv.magenta} label={`${activeCount} ACTIVE`} />
         <CountPill color={sv.green} label={`${completedCount} ARCHIVED`} />
-        {driveLabel && <span style={{ color: sv.inkDim }}>{driveLabel}</span>}
+        {driveLabel && (
+          <span className="hidden sm:inline" style={{ color: sv.inkDim, whiteSpace: "nowrap" }}>
+            {driveLabel}
+          </span>
+        )}
       </div>
 
       {/* Center: scrolling telemetry */}
-      {telemetry && telemetry.length > 0 ? (
-        <SvTelemetryBand items={telemetry} />
-      ) : (
-        <div style={{ flex: 1 }} />
+      {hasTelemetry && (
+        <div className="hidden sm:flex" style={{ flex: 1, minWidth: 0 }}>
+          <SvTelemetryBand items={telemetry} />
+        </div>
       )}
+      {/* Spacer: always without telemetry; on phones only when it is hidden. */}
+      <div style={{ flex: 1 }} className={hasTelemetry ? "sm:hidden" : undefined} />
 
       {/* Right: WS state + version */}
-      <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 14, whiteSpace: "nowrap" }}>
         <span
           style={{ color: isConnected ? sv.green : sv.inkFaint }}
           data-testid="sv-status-ws"
@@ -77,6 +85,7 @@ export function SvStatusBar({
           WS · {isConnected ? "CONNECTED" : "OFFLINE"}
         </span>
         <span
+          className="hidden sm:inline"
           style={{
             border: `1px solid ${sv.lineMid}`,
             padding: "2px 8px",
@@ -92,7 +101,7 @@ export function SvStatusBar({
 
 function CountPill({ color, label }: { color: string; label: string }) {
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color }}>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color, whiteSpace: "nowrap" }}>
       <span
         style={{
           width: 6,

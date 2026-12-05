@@ -123,7 +123,11 @@ export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus,
   const passInfo = parsePassInfo(conflictStatus);
   const autoSkipped = tracks.filter(t => t.autoSkipReason).length;
   return (
-    <div data-testid="sv-track-grid" style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+    <div
+      data-testid="sv-track-grid"
+      className="@container"
+      style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 10 }}
+    >
       <SvLabel>TRACK STATUS</SvLabel>
 
       {/* A wrong auto-skip is only cheap to undo while the disc is still in the
@@ -145,13 +149,10 @@ export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus,
         </div>
       )}
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(2, 1fr)",
-          gap: 8,
-        }}
-      >
+      {/* Two columns once the card is wide enough; a single column on phones
+          in portrait (#967), where two would truncate every title. A container
+          query, so it follows the card's width rather than the viewport's. */}
+      <div className="grid grid-cols-1 @sm:grid-cols-2" style={{ gap: 8 }}>
         {tracks.map((track, index) => {
           const config = STATE[track.state];
           const Icon = config.Icon;
@@ -430,11 +431,16 @@ export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus,
               {track.state === "ripping" && (
                 <div style={{ marginTop: 6 }}>
                   <SvBar value={ripPct} color={sv.magenta} secondary={sv.magentaHi} height={3} chunked={false} />
+                  {/* Wraps as whole units on narrow cards (#967) instead of
+                      breaking "870 MB / 1.0 GB" across four lines. */}
                   <div
                     style={{
                       display: "flex",
+                      flexWrap: "wrap",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      columnGap: 8,
+                      rowGap: 2,
                       marginTop: 4,
                     }}
                   >
@@ -442,7 +448,7 @@ export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus,
                       {config.label}
                     </span>
                     {track.expectedSizeBytes && track.actualSizeBytes ? (
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", columnGap: 8, marginLeft: "auto", whiteSpace: "nowrap" }}>
                         <span className="sv-tnum" style={{ fontFamily: sv.mono, fontSize: 10, color: sv.inkDim }}>
                           {formatBytesBinary(track.actualSizeBytes)} / {formatBytesBinary(track.expectedSizeBytes)}
                         </span>
