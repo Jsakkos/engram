@@ -6,6 +6,12 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
+- A naming format with a ` - ` before an optional placeholder no longer leaves a dangling
+  hyphen when that placeholder is empty. `{title} ({year}) - {edition}`, the form Jellyfin
+  needs to group movie versions, named a movie with no edition `Movie (2001) -`; it is now
+  `Movie (2001)`. The same applies to episode, show folder and movie folder formats.
+  Hyphens that are part of a title (`Spider-Man`, `X-Men - Days of Future Past`) are
+  unchanged, as are the default formats.
 - A track whose audio match contradicts TheDiscDB's listing for the disc is now held for
   review instead of being filed under the audio match. When a disc is identified by its
   content hash, TheDiscDB says which episode each track holds, but that listing was used only

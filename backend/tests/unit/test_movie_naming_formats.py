@@ -7,8 +7,10 @@ behavior is covered in tests/pipeline/test_organization_paths.py.
 from app.core.organizer import (
     ALLOWED_MOVIE_FILE_PLACEHOLDERS,
     ALLOWED_MOVIE_PLACEHOLDERS,
+    format_episode_filename,
     format_movie_filename,
     format_movie_folder,
+    format_tv_show_folder,
     validate_naming_format,
 )
 
@@ -129,6 +131,83 @@ class TestFormatMovieFilename:
         assert format_movie_filename(self.DEFAULT, "Blade Runner", 1982, edition="}{") == (
             "Blade Runner (1982)"
         )
+
+
+class TestDanglingSeparator:
+    """An empty placeholder must not leave a dangling " - " separator behind.
+
+    Jellyfin groups movie versions only with the "Movie (2001) - Label" form (it
+    ignores Plex's {edition-X}), so a movie with no edition rendered as
+    "Movie (2001) -" under that format. See the #966 spec (PR #968, section 10.9).
+    """
+
+    JELLYFIN = "{title} ({year}) - {edition}"
+
+    def test_empty_edition_leaves_no_trailing_separator(self):
+        assert format_movie_filename(self.JELLYFIN, "Variant Movie", 2001, None, None) == (
+            "Variant Movie (2001)"
+        )
+
+    def test_empty_string_edition_leaves_no_trailing_separator(self):
+        assert format_movie_filename(self.JELLYFIN, "Variant Movie", 2001, edition="") == (
+            "Variant Movie (2001)"
+        )
+
+    def test_set_edition_keeps_the_separator(self):
+        result = format_movie_filename(
+            self.JELLYFIN, "Variant Movie", 2001, edition="Director's Cut"
+        )
+        assert result == "Variant Movie (2001) - Director's Cut"
+
+    def test_no_year_and_no_edition(self):
+        assert format_movie_filename(self.JELLYFIN, "Variant Movie", None) == "Variant Movie"
+
+    def test_empty_middle_placeholder_collapses_doubled_separator(self):
+        result = format_movie_filename(
+            "{title} - {edition} - {year}", "Variant Movie", 2001, edition=None
+        )
+        assert result == "Variant Movie - 2001"
+
+    def test_empty_leading_placeholder_drops_leading_separator(self):
+        assert format_movie_filename("{edition} - {title}", "Variant Movie", 2001) == (
+            "Variant Movie"
+        )
+
+    def test_hyphenated_titles_are_untouched(self):
+        assert format_movie_filename(self.JELLYFIN, "Spider-Man", 2002) == "Spider-Man (2002)"
+        assert format_movie_folder("{title} ({year})", "Spider-Man", 2002) == "Spider-Man (2002)"
+
+    def test_title_containing_spaced_hyphen_is_untouched(self):
+        title = "X-Men - Days of Future Past"
+        assert format_movie_filename(self.JELLYFIN, title, 2014) == f"{title} (2014)"
+        assert format_movie_filename(self.JELLYFIN, title, 2014, edition="Rogue Cut") == (
+            f"{title} (2014) - Rogue Cut"
+        )
+        assert format_movie_folder("{title} ({year})", title, None) == title
+
+    def test_empty_year_after_separator_in_folder(self):
+        assert format_movie_folder("{title} - {year}", "Blade Runner", None) == "Blade Runner"
+
+    def test_episode_format_with_empty_year_leaves_no_trailing_separator(self):
+        result = format_episode_filename(
+            "{show} - S{season:02d}E{episode:02d} - {year}", "Frasier", 1, 2, year=None
+        )
+        assert result == "Frasier - S01E02"
+
+    def test_episode_format_with_empty_episode_title(self):
+        fmt = "{show} - S{season:02d}E{episode:02d} - {episode_title}"
+        assert format_episode_filename(fmt, "Frasier", 1, 2, episode_title=None) == (
+            "Frasier - S01E02"
+        )
+        assert format_episode_filename(fmt, "Frasier", 1, 2, episode_title="") == (
+            "Frasier - S01E02"
+        )
+        assert format_episode_filename(fmt, "Frasier", 1, 2, episode_title="Space Quest") == (
+            "Frasier - S01E02 - Space Quest"
+        )
+
+    def test_tv_show_folder_with_empty_year(self):
+        assert format_tv_show_folder("{show} - {year}", "Frasier", None, None) == "Frasier"
 
 
 class TestMovieFilePlaceholderValidation:

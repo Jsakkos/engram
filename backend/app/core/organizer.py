@@ -304,7 +304,24 @@ def _strip_empty_name_groups(name: str) -> str:
     name = re.sub(r"\s*\(\s*\)", "", name)  # empty parens (+ leading ws)
     name = re.sub(r"\s*\{[^{}]*-\s*\}", "", name)  # empty Plex tag, e.g. {tmdb-}
     name = re.sub(r"\s*\[[^\[\]]*-\s*\]", "", name)  # empty Jellyfin tag, e.g. [tmdbid-]
-    return name.strip()
+    return _strip_dangling_separators(name.strip())
+
+
+def _strip_dangling_separators(name: str) -> str:
+    """Drop a " - " separator an empty placeholder left dangling.
+
+    "{title} ({year}) - {edition}" is the form Jellyfin needs to group movie
+    versions, and with no edition it rendered "Movie (2001) -". Only a separator
+    with whitespace on its open side is touched: at the end (" -"), at the start
+    ("- "), or doubled (" -  - ") where an empty middle placeholder sat. A hyphen
+    inside a word ("Spider-Man") or a single spaced separator mid-name
+    ("X-Men - Days of Future Past") never matches, so a name without an empty
+    placeholder is returned unchanged.
+    """
+    name = re.sub(r"\s+-(?:\s+-)+(?=\s)", " -", name)  # doubled " -  - " -> " -"
+    name = re.sub(r"(?:\s+-)+$", "", name)  # trailing " -"
+    name = re.sub(r"^(?:-\s+)+", "", name)  # leading "- "
+    return name
 
 
 def format_tv_show_folder(fmt: str, show: str, year: int | None, tmdb_id: str | int | None) -> str:
