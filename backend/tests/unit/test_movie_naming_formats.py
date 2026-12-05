@@ -173,6 +173,13 @@ class TestDanglingSeparator:
             "Variant Movie"
         )
 
+    def test_empty_placeholder_before_a_later_part_drops_its_separator(self):
+        fmt = "{title} - {edition} ({year})"
+        assert format_movie_filename(fmt, "Variant Movie", 2001) == "Variant Movie (2001)"
+        assert format_movie_filename(fmt, "Variant Movie", 2001, edition="Rogue Cut") == (
+            "Variant Movie - Rogue Cut (2001)"
+        )
+
     def test_hyphenated_titles_are_untouched(self):
         assert format_movie_filename(self.JELLYFIN, "Spider-Man", 2002) == "Spider-Man (2002)"
         assert format_movie_folder("{title} ({year})", "Spider-Man", 2002) == "Spider-Man (2002)"
