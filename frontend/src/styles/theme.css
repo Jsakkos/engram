@@ -414,3 +414,45 @@
   outline: 2px solid #5eead4;
   outline-offset: 2px;
 }
+
+/* Disc card layout (#967). Phones: a small poster beside the header, with the
+   rip info spanning the full card width below. From 640px: the classic
+   144px poster column with header and body stacked beside it. */
+.sv-disc-card-layout {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-areas:
+    "poster header"
+    "body body";
+  align-items: start;
+  column-gap: 14px;
+  row-gap: 14px;
+}
+.sv-disc-card-poster {
+  grid-area: poster;
+  width: 72px;
+  height: 72px;
+}
+.sv-disc-card-header {
+  grid-area: header;
+  min-width: 0;
+}
+.sv-disc-card-body {
+  grid-area: body;
+  min-width: 0;
+}
+@media (min-width: 640px) {
+  .sv-disc-card-layout {
+    grid-template-columns: 144px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "poster header"
+      "poster body";
+    column-gap: 20px;
+    row-gap: 16px;
+  }
+  .sv-disc-card-poster {
+    width: 144px;
+    height: 144px;
+  }
+}

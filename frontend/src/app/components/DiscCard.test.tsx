@@ -541,7 +541,9 @@ describe('DiscCard — ripping track counters (#717)', () => {
     expect(statValue('RIPPED')).toHaveTextContent('1/3');
   });
 
-  it('sizes the stat grid to the visible stats so no empty cell is left', () => {
+  // auto-fit collapses unused tracks, so the visible stats always fill the row
+  // (no empty cell) on wide cards, and wrap into rows on phones (#967).
+  it('lays the stat grid out with auto-fit so no empty cell is left', () => {
     const grid = (disc: DiscData) => {
       const { unmount } = render(<DiscCard disc={disc} />);
       const cols = (statValue('RIPPED').parentElement as HTMLElement).style.gridTemplateColumns;
@@ -550,9 +552,10 @@ describe('DiscCard — ripping track counters (#717)', () => {
     };
     const base = makeRippingDisc(['queued', 'ripping']);
 
-    expect(grid({ ...base, currentSpeed: undefined, etaSeconds: undefined })).toBe('repeat(2, 1fr)');
-    expect(grid({ ...base, currentSpeed: '10 MB/s', etaSeconds: undefined })).toBe('repeat(3, 1fr)');
-    expect(grid({ ...base, currentSpeed: '10 MB/s', etaSeconds: 60 })).toBe('repeat(4, 1fr)');
+    const autoFit = 'repeat(auto-fit, minmax(110px, 1fr))';
+    expect(grid({ ...base, currentSpeed: undefined, etaSeconds: undefined })).toBe(autoFit);
+    expect(grid({ ...base, currentSpeed: '10 MB/s', etaSeconds: undefined })).toBe(autoFit);
+    expect(grid({ ...base, currentSpeed: '10 MB/s', etaSeconds: 60 })).toBe(autoFit);
   });
 
   it('keeps the matching-phase MATCHED counter unchanged', () => {
