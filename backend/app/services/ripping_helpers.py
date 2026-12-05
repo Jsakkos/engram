@@ -9,6 +9,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+from sqlmodel import select
+
 from app.core.extractor import title_index_from_filename
 from app.core.media_formats import glob_media
 from app.core.security import sanitize_log_value
@@ -75,6 +77,65 @@ def expected_native_index(title) -> int:
     return output_index if output_index is not None else title.title_index
 
 
+def title_owns_output(title, name: str) -> bool:
+    """Whether a ripped file called *name* is this title's output.
+
+    The one recogniser every site that maps a MakeMKV output file onto a title
+    goes through. MakeMKV names files from a user-editable template whose
+    ``_tNN`` part is optional, so a title may be written as ``Show_t03.mkv``,
+    a bare ``t03.mkv``, or with no number at all (``B1.mkv``, #958):
+
+    1. The scan-time suggested filename (TINFO attr 27,
+       ``DiscTitle.suggested_filename``) names the file exactly. Compared
+       case-insensitively, since Windows and macOS filesystems are.
+    2. When that suggestion carries no number, nothing else can identify the
+       file, so the ``title_index`` fallback number is NOT tried: it would let
+       an unnumbered title claim another title's ``..._t00.mkv``.
+    3. Otherwise the disc-native number (``expected_native_index``) is matched,
+       which also covers a label that differs between scan and rip and legacy
+       rows recorded before the suggestion was stored.
+
+    Takes a duck-typed title, like ``expected_native_index``.
+    """
+    suggested = getattr(title, "suggested_filename", None)
+    if suggested:
+        if name.casefold() == Path(suggested).name.casefold():
+            return True
+        if title_index_from_filename(suggested) is None:
+            return False
+    native = title_index_from_filename(name)
+    return native is not None and native == expected_native_index(title)
+
+
+def duplicate_suggested_names(names) -> set[str]:
+    """Suggested filenames that more than one title shares (case-insensitive).
+
+    MakeMKV adds ``_tNN`` itself when its template would give two titles the
+    same name, so a duplicate means a configuration Engram cannot map files
+    from by name: ``title_owns_output`` would say yes for every title sharing
+    it. Returned so the scan can warn about it (#958 review).
+    """
+    seen: dict[str, str] = {}
+    dupes: set[str] = set()
+    for name in names:
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            dupes.add(seen[key])
+        else:
+            seen[key] = name
+    return dupes
+
+
+def find_title_output(directory: Path, title) -> Path | None:
+    """This title's ripped ``.mkv`` in *directory*, or None (see ``title_owns_output``)."""
+    for p in sorted(glob_media(directory, "*.mkv")):
+        if title_owns_output(title, p.name):
+            return p
+    return None
+
+
 async def resolve_title_from_filename(
     path: Path,
     sorted_titles: list[DiscTitle],
@@ -85,13 +146,29 @@ async def resolve_title_from_filename(
     """Resolve a ripped .mkv file to a DiscTitle record.
 
     Matches using:
-    1. Title index extracted from filename (e.g. B1_t03.mkv → index 3)
-    2. Fallback: sequential rip_index mapped to sorted titles
+    1. ``title_owns_output``: the scan-time suggested filename, then the
+       title number in the name (e.g. B1_t03.mkv → index 3)
+    2. Fallback: sequential rip_index mapped to sorted titles, only for a name
+       that is neither numbered nor any title's suggested name
     """
     title = None
     # path.name derives from the disc volume label (user-controlled), so sanitize
     # it before it reaches any log sink (py/log-injection).
     safe_name = sanitize_log_value(path.name)
+
+    # The exact name MakeMKV announced for a title at scan time is the most
+    # direct evidence, and the only one for a name without "_tNN" (#958). A
+    # name that some title of the JOB suggested, but none of this rip's subset,
+    # is another title's file: foreign, never positionally mapped.
+    for st in sorted_titles:
+        if title_owns_output(st, path.name):
+            title = await session.get(DiscTitle, st.id)
+            logger.debug(
+                f"Mapped {safe_name} to title_index="
+                f"{sanitize_log_value(title.title_index if title else '?')} "
+                f"(Title DB id={sanitize_log_value(st.id)}, Job {sanitize_log_value(job_id)})"
+            )
+            return title
 
     # Try to extract the MakeMKV title index from the filename (e.g.
     # B1_t00.mkv -> 0). MakeMKV's _tNN suffix is its own disc-native title
@@ -103,32 +180,38 @@ async def resolve_title_from_filename(
     title_index = title_index_from_filename(path.name)
 
     if title_index is not None:
-        for st in sorted_titles:
-            expected = expected_native_index(st)
-            if expected == title_index:
-                title = await session.get(DiscTitle, st.id)
-                break
-        if title:
+        # The filename names a real title number that isn't among the titles
+        # this rip produced: it's a foreign file (e.g. another title's
+        # already-finished output sitting in the staging dir during a
+        # single-title re-rip). Do NOT positionally fall back: that would
+        # mis-attribute it onto the wrong (subset) title and stamp it with
+        # the wrong filename. Treat it as unresolved.
+        logger.debug(
+            f"Ripped file {safe_name} has native title number "
+            f"{sanitize_log_value(title_index)} not in this rip's title set; "
+            f"ignoring as foreign (Job {sanitize_log_value(job_id)})"
+        )
+        return None
+
+    # A subset rip only knows its own titles' suggested names, so an unnumbered
+    # file another title of the job owns is caught here rather than mapped by
+    # position onto the subset.
+    if any(getattr(st, "suggested_filename", None) for st in sorted_titles):
+        rows = await session.execute(
+            select(DiscTitle.suggested_filename).where(DiscTitle.job_id == job_id)
+        )
+        known = {n.casefold() for n in rows.scalars().all() if n}
+        if path.name.casefold() in known:
             logger.debug(
-                f"Mapped {safe_name} to native title number {title_index} "
-                f"(Title DB id={title.id}, title_index={title.title_index}, Job {job_id})"
-            )
-        else:
-            # The filename names a real title number that isn't among the titles
-            # this rip produced — it's a foreign file (e.g. another title's
-            # already-finished output sitting in the staging dir during a
-            # single-title re-rip). Do NOT positionally fall back: that would
-            # mis-attribute it onto the wrong (subset) title and stamp it with
-            # the wrong filename. Treat it as unresolved.
-            logger.debug(
-                f"Ripped file {safe_name} has native title number {title_index} not in this "
-                f"rip's title set — ignoring as foreign (Job {job_id})"
+                f"Ripped file {safe_name} is another title's suggested output; "
+                f"ignoring as foreign (Job {sanitize_log_value(job_id)})"
             )
             return None
 
     # Fallback: map by sequential rip order — only when the filename carried no
-    # parseable title index at all (an odd disc naming scheme).
-    if not title and 0 <= (rip_index - 1) < len(sorted_titles):
+    # parseable title index and matched no suggested name (an odd disc naming
+    # scheme, or rows scanned before suggested names were stored).
+    if 0 <= (rip_index - 1) < len(sorted_titles):
         st = sorted_titles[rip_index - 1]
         title = await session.get(DiscTitle, st.id)
         logger.debug(
@@ -148,7 +231,8 @@ def find_staging_file(job: DiscJob, title: DiscTitle) -> Path | None:
     Tries, in order:
     1. The recorded ``output_filename`` path directly.
     2. ``staging_path / output_filename.name`` (file moved/renamed staging dir).
-    3. A ``*_t{index:02d}.mkv`` glob within ``staging_path``.
+    3. The title's own output within ``staging_path`` (``find_title_output``:
+       its suggested filename, or its ``_tNN`` number).
     4. ``organized_to`` — the library path, for re-matching an already-organized
        title (e.g. from a completed job).
     """
@@ -162,10 +246,9 @@ def find_staging_file(job: DiscJob, title: DiscTitle) -> Path | None:
                 return p2
 
     if job.staging_path:
-        glob_index = expected_native_index(title)
-        matches = list(glob_media(Path(job.staging_path), f"*_t{glob_index:02d}.mkv"))
-        if matches:
-            return matches[0]
+        found = find_title_output(Path(job.staging_path), title)
+        if found is not None:
+            return found
 
     organized_to = getattr(title, "organized_to", None)
     if organized_to:

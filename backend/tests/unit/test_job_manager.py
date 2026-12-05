@@ -185,6 +185,68 @@ class TestBackfillUnmatchedTitles:
         # Must NOT be reprocessed — it's already assigned under its native number.
         assert called == []
 
+    async def test_backfills_an_unnumbered_file_by_its_suggested_name(self, tmp_path, monkeypatch):
+        """#958: MakeMKV wrote "B1.mkv" (no "_tNN"). Backfill used to skip every
+        name without a title number, so the title was never picked up."""
+        (tmp_path / "B1.mkv").write_text("")
+        (tmp_path / "stray.mkv").write_text("")
+        job, title = await _seed(
+            content_type=ContentType.TV,
+            staging=str(tmp_path),
+            title_index=0,
+            suggested_filename="B1.mkv",
+        )
+        called = []
+        monkeypatch.setattr(
+            job_manager,
+            "_on_title_ripped",
+            AsyncMock(side_effect=lambda *a, **k: called.append(a)),
+        )
+
+        await job_manager._backfill_unmatched_titles(job.id, tmp_path, [title])
+
+        assert [a[2].name for a in called] == ["B1.mkv"]
+
+
+@pytest.mark.unit
+class TestTitleFileLookupUnnumbered:
+    """#958: every staging lookup must find a title MakeMKV wrote without "_tNN"."""
+
+    def _title(self, **kw):
+        defaults = dict(job_id=1, title_index=0, duration_seconds=100)
+        defaults.update(kw)
+        return DiscTitle(**defaults)
+
+    def test_has_complete_output_finds_unnumbered_file(self, tmp_path):
+        (tmp_path / "B1.mkv").write_bytes(b"x")
+        title = self._title(suggested_filename="B1.mkv")
+        assert job_manager._has_complete_output(tmp_path, title) is True
+
+    def test_has_complete_output_ignores_another_titles_file(self, tmp_path):
+        (tmp_path / "B2.mkv").write_bytes(b"x")
+        (tmp_path / "Other_t00.mkv").write_bytes(b"x")
+        title = self._title(suggested_filename="B1.mkv")
+        assert job_manager._has_complete_output(tmp_path, title) is False
+
+    def test_has_complete_output_ignores_empty_file(self, tmp_path):
+        (tmp_path / "B1.mkv").write_bytes(b"")
+        title = self._title(suggested_filename="B1.mkv")
+        assert job_manager._has_complete_output(tmp_path, title) is False
+
+    def test_find_title_file_finds_label_prefixed_name(self, tmp_path):
+        f = tmp_path / "SCOOBY DOO WHERE ARE YOU DISC 1-C1_t01.mkv"
+        f.write_bytes(b"x")
+        title = self._title(
+            output_index=1, suggested_filename="SCOOBY DOO WHERE ARE YOU DISC 1-C1_t01.mkv"
+        )
+        assert job_manager._find_title_file(title, tmp_path) == f
+
+    def test_find_title_file_finds_unnumbered_name(self, tmp_path):
+        f = tmp_path / "B1.mkv"
+        f.write_bytes(b"x")
+        title = self._title(suggested_filename="B1.mkv")
+        assert job_manager._find_title_file(title, tmp_path) == f
+
 
 _PROMPT = json.dumps({"kind": "name", "reason": "Disc label unreadable"})
 

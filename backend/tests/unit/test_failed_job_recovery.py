@@ -267,6 +267,36 @@ class TestRetryFromStaging:
         assert kwargs["import_manifest"] is None
         assert kwargs.get("force", False) is False
 
+    async def test_retry_carries_the_resolved_tmdb_identity(self, client, tmp_path):
+        """#957: the retry re-identified from the label and filed the movie without its year.
+
+        The failed job already knew "The Transporter (2002)"; the retry must carry
+        that identity rather than re-deriving it from "TRANSPORTER_16X9".
+        """
+        _mkv(tmp_path / "B1_t00.mkv")
+        job_id = await _persist(
+            _job(
+                volume_label="TRANSPORTER_16X9",
+                staging_path=str(tmp_path),
+                content_type=ContentType.MOVIE,
+                detected_title="The Transporter",
+                tmdb_id=4108,
+                tmdb_name="The Transporter",
+                tmdb_year=2002,
+            )
+        )
+        with patch(
+            "app.services.job_manager.job_manager.create_job_from_staging",
+            new_callable=AsyncMock,
+            return_value=StagingJobResult(job_id=4243),
+        ) as create:
+            resp = await client.post(f"/api/jobs/{job_id}/retry-from-staging")
+        assert resp.status_code == 200
+        kwargs = create.await_args.kwargs
+        assert kwargs["tmdb_id"] == 4108
+        assert kwargs["tmdb_name"] == "The Transporter"
+        assert kwargs["tmdb_year"] == 2002
+
     async def test_import_job_retry_stays_an_import(self, client, tmp_path):
         f = _mkv(tmp_path / "a.mkv")
         manifest = {"root": str(tmp_path), "files": [str(f)], "picked_is_show": False}

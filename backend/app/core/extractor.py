@@ -189,14 +189,26 @@ def title_index_from_filename(name: str) -> int | None:
     timeout, so the risk is redundant reprocessing rather than data loss. This
     is a documented, narrow gap (see issue #517's fix plan, Follow-up
     section), not an oversight.
+
+    The suffix is optional. MakeMKV builds the name from a user-editable
+    template (default ``{NAME1}{-:CMNT1}{-:DT}{title:+DFLT}{_t:N2}``), so a
+    title can be written as ``B1.mkv`` with no number at all (#958), or as a
+    bare ``t00.mkv`` when the disc has no name. Only ``_tNN`` or a whole-name
+    ``tNN`` counts: a ``t`` followed by digits inside a word (``Part1.mkv``) is
+    not MakeMKV's numbering. A name without a number is recognised by its exact
+    suggested filename instead (``ripping_helpers.title_owns_output``).
     """
-    m = re.search(r"t(\d+)\.mkv$", name, re.IGNORECASE)
+    m = re.search(r"(?:^|_)t(\d+)\.mkv$", name, re.IGNORECASE)
     if not m:
         m = re.search(r"title[_]?(\d+)\.mkv$", name, re.IGNORECASE)
     return int(m.group(1)) if m else None
 
 
-def _files_to_ignore(output_dir: Path, title_indices: list[int] | None) -> set[str]:
+def _files_to_ignore(
+    output_dir: Path,
+    title_indices: list[int] | None,
+    own_names: set[str] | None = None,
+) -> set[str]:
     """``*.mkv`` files already in *output_dir* that this rip must not touch.
 
     A single-title re-rip writes into a staging dir that still holds the disc's
@@ -210,12 +222,21 @@ def _files_to_ignore(output_dir: Path, title_indices: list[int] | None) -> set[s
     will be overwritten and re-detected normally). When ``title_indices`` is
     falsy (None for a full ``rip all``, or an empty list) nothing is ignored —
     the dir is fresh.
+
+    ``own_names`` are the exact filenames the titles being ripped will be
+    written as (their scan-time suggested names). A name in it is never
+    ignored, which is the only way to recognise a title MakeMKV writes without
+    a ``_tNN`` suffix (``B1.mkv``, #958): without it such a title's leftover
+    stub would be ignored and its fresh rip never reported complete.
     """
     if not title_indices:  # None → full "rip all"; [] → same (no titles to re-rip)
         return set()
     ripping = set(title_indices)
+    own = {n.casefold() for n in own_names or ()}
     ignore: set[str] = set()
     for p in glob_media(output_dir, "*.mkv"):
+        if p.name.casefold() in own:
+            continue
         idx = title_index_from_filename(p.name)
         if idx is None or idx not in ripping:
             ignore.add(p.name)
@@ -1252,6 +1273,7 @@ class MakeMKVExtractor:
         job_id: int = 0,
         disc_title_map: dict[int, int] | None = None,
         log_append: bool = False,
+        own_names: set[str] | None = None,
     ) -> RipResult:
         """Rip selected titles from a disc.
 
@@ -1274,6 +1296,10 @@ class MakeMKVExtractor:
             log_append: Append this rip's output to an existing ``rip.log``
                 instead of replacing it, so a recovery pass keeps the first
                 pass's output beside its own.
+            own_names: Exact filenames (scan-time suggested names) of the
+                titles in ``title_indices``. A subset rip into a populated
+                staging dir uses them to tell its own output from other
+                titles' files when the names carry no ``_tNN`` (#958).
 
         Returns:
             RipResult with success status and output files
@@ -1297,6 +1323,7 @@ class MakeMKVExtractor:
                 job_id=job_id,
                 disc_title_map=disc_title_map,
                 log_append=log_append,
+                own_names=own_names,
             )
 
     async def _rip_titles_unlocked(
@@ -1312,6 +1339,7 @@ class MakeMKVExtractor:
         job_id: int = 0,
         disc_title_map: dict[int, int] | None = None,
         log_append: bool = False,
+        own_names: set[str] | None = None,
     ) -> RipResult:
         """Internal rip implementation (caller must hold the source lock)."""
         self._cancelled_jobs.discard(job_id)
@@ -1357,7 +1385,8 @@ class MakeMKVExtractor:
         # mis-attributes them to the title being re-ripped) nor deletes them on
         # a stall.
         completion = TitleCompletionDetector(
-            STABLE_CHECKS_REQUIRED, ignore=_files_to_ignore(output_dir, title_indices)
+            STABLE_CHECKS_REQUIRED,
+            ignore=_files_to_ignore(output_dir, title_indices, own_names),
         )
         _fs_lock = threading.Lock()
 
@@ -1476,6 +1505,11 @@ class MakeMKVExtractor:
             newest: tuple[int, str] | None = None
             for name in names:
                 native = title_index_from_filename(name)
+                # Known limit (#958): a name MakeMKV wrote without "_tNN"
+                # ("B1.mkv") has no number to place it on the disc, so it never
+                # counts as a boundary and a skip does not stop the pass early.
+                # The skipped title's file is still deleted when it lands
+                # (_on_title_ripped's SKIPPED path).
                 if native is None or native in seen_native:
                     continue
                 seen_native.add(native)

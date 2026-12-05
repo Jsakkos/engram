@@ -65,6 +65,32 @@ async def _drain(job_id: int) -> None:
     await asyncio.gather(task)
 
 
+class TestCreateJobFromStagingIdentity:
+    async def test_retry_identity_is_persisted_on_the_new_job(self, stub_pipeline):
+        """#957: a retry is pre-filled with the failed job's TMDB identity, year included."""
+        path = r"X:\staging\job_20261202_001004_9"
+        result = await job_manager.create_job_from_staging(
+            staging_path=path,
+            volume_label="TRANSPORTER_16X9",
+            content_type="movie",
+            detected_title="The Transporter",
+            tmdb_id=4108,
+            tmdb_name="The Transporter",
+            tmdb_year=2002,
+        )
+        try:
+            async with jm_mod.async_session() as session:
+                job = await session.get(DiscJob, result.job_id)
+                assert (job.tmdb_id, job.tmdb_name, job.tmdb_year) == (
+                    4108,
+                    "The Transporter",
+                    2002,
+                )
+        finally:
+            if result.job_id is not None:
+                await _drain(result.job_id)
+
+
 class TestCreateJobFromStagingOwnership:
     async def test_failed_job_does_not_block_reimport(self, stub_pipeline):
         """A FAILED job for the path must not prevent a fresh import job."""

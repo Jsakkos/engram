@@ -275,6 +275,10 @@ class DiscTitle(SQLModel, table=True):
     # equal to title_index, but not guaranteed — some discs number titles starting at 1
     # or with gaps (issue #517). None on rows created before this field existed, or
     # where MakeMKV supplied no suggested filename; those fall back to title_index.
+    suggested_filename: str | None = None  # The exact name MakeMKV will write this title
+    # as (TINFO attr 27), captured at scan time. MakeMKV builds it from a user-editable
+    # template, so the "_tNN" suffix above is optional: a title can be written as plain
+    # "B1.mkv" (#958). ``ripping_helpers.title_owns_output`` reads both.
     duration_seconds: int
     file_size_bytes: int = 0
     chapter_count: int = 0

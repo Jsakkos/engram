@@ -240,6 +240,11 @@ Separate `uv` project (never imports `backend/`), deployed with Docker from `dep
   files every kept title under `Movies/Name (Year)/Extras/`. The organizer files exactly
   the title the job selected (never "the largest MKV"), and extras numbering continues
   past ones already in the folder (`_move_extras`), so a second disc never overwrites.
+- **MakeMKV output names are not always `*_tNN.mkv` (#958).** The name comes from MakeMKV's
+  user-editable template, so a title can be `B1.mkv` (no number) or a bare `t00.mkv`. The
+  scan's TINFO attr 27 is stored as `DiscTitle.suggested_filename`; anything that maps a
+  staging file to a title goes through `ripping_helpers.title_owns_output` /
+  `find_title_output`, never a `*_t{NN}.mkv` glob.
 - **Episode codes are multi-episode capable**: `app/core/episode_codes.py` owns parsing and
   canonicalization. One track can hold several TMDB episodes (`S01E01-E03`) — real for
   segment-format shows, where TMDB numbers ~7min segments and the DVD carries the assembled
