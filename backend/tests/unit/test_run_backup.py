@@ -566,6 +566,8 @@ class TestRemapRenumbersTheDiscDbMappings:
         try:
             await job_manager._run_backup(job_id)
         except OSError:
+            # The injected commit failure may propagate; this test only checks
+            # that the in-memory mappings were left un-renumbered.
             pass
 
         assert [m.index for m in job_manager._matching.get_discdb_mappings(job_id)] == [0, 1]
