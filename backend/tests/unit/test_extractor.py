@@ -70,6 +70,19 @@ class TestTitleIndexFromFilename:
             ("title09.mkv", 9),
             ("weird_name.mkv", None),
             ("not_an_mkv_t01.txt", None),
+            # Empty label: MakeMKV writes a bare "tNN.mkv" (#958).
+            ("t00.mkv", 0),
+            ("SCOOBY DOO WHERE ARE YOU DISC 1-C1_t01.mkv", 1),
+            # Unnumbered names carry no title number (#958). A trailing digit
+            # after a "t" inside a word is not MakeMKV's "_tNN" suffix.
+            ("B1.mkv", None),
+            ("Part1.mkv", None),
+            ("Extras - Outtakes Part 1.mkv", None),
+            # Only "_t" is MakeMKV's separator: a custom template that puts a
+            # dash or a space before "tNN" leaves the name unnumbered, and the
+            # file is recognised by its suggested name instead.
+            ("Show-t03.mkv", None),
+            ("Show t03.mkv", None),
         ],
     )
     def test_parses_makemkv_title_index(self, name, expected):
@@ -108,6 +121,17 @@ class TestFilesToIgnore:
         # A foreign file we can't map to a title index still predates our rip.
         self._seed(tmp_path, "stray.mkv")
         assert _files_to_ignore(tmp_path, [3]) == {"stray.mkv"}
+
+    def test_own_unnumbered_leftover_is_not_ignored(self, tmp_path):
+        # #958: names without "_tNN" can only be recognised by the suggested
+        # names of the titles being ripped. Without them the re-ripped title's
+        # own "B2.mkv" would be shielded and its fresh rip never completed.
+        self._seed(tmp_path, "B1.mkv", "B2.mkv")
+        assert _files_to_ignore(tmp_path, [1], own_names={"B2.mkv"}) == {"B1.mkv"}
+
+    def test_own_names_compare_case_insensitively(self, tmp_path):
+        self._seed(tmp_path, "b2.MKV")
+        assert _files_to_ignore(tmp_path, [1], own_names={"B2.mkv"}) == set()
 
 
 @pytest.mark.unit

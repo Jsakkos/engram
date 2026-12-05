@@ -76,7 +76,9 @@ from app.services.matching_coordinator import (
 from app.services.ripping_helpers import (
     SpeedCalculator,
     expected_native_index,
+    find_title_output,
     resolve_title_from_filename,
+    title_owns_output,
 )
 from app.services.simulation_service import SimulationService
 from app.services.transcription_prewarm import TranscriptionPrewarmer
@@ -946,6 +948,9 @@ class JobManager:
         import_manifest: dict | None = None,
         force: bool = False,
         source_spec: str | None = None,
+        tmdb_id: int | None = None,
+        tmdb_name: str | None = None,
+        tmdb_year: int | None = None,
     ) -> StagingJobResult:
         """Create a job from pre-ripped MKV files in a staging directory.
 
@@ -961,6 +966,10 @@ class JobManager:
         has no MKVs yet, so it takes ``identify_disc`` and the full scan,
         identify, rip, match, organize pipeline instead. A job with no
         ``source_spec`` is unaffected.
+
+        ``tmdb_id``/``tmdb_name``/``tmdb_year`` pre-fill an identity that is
+        already settled (a retry of a failed job), which identification keeps
+        instead of re-deriving it from the label (#957).
         """
         staging_dir = Path(staging_path)
 
@@ -1038,6 +1047,10 @@ class JobManager:
                     job.detected_title = detected_title
                 if detected_season is not None:
                     job.detected_season = detected_season
+                if tmdb_id is not None:
+                    job.tmdb_id = tmdb_id
+                    job.tmdb_name = tmdb_name
+                    job.tmdb_year = tmdb_year
                 if import_manifest is not None:
                     job.import_manifest_json = json.dumps(import_manifest)
 
@@ -2026,13 +2039,16 @@ class JobManager:
 
     @staticmethod
     def _has_complete_output(output_dir: Path, title: DiscTitle) -> bool:
-        """Whether a non-empty ``*_tNN.mkv`` for this title exists in staging.
+        """Whether a non-empty output file for this title exists in staging.
 
         Used by the one-pass rip fallback to tell which selected titles a single
         'all' invocation actually produced (vs. ones it never reached after a
         stall), so only the truly-missing titles are re-ripped individually.
+        Files are recognised by ``title_owns_output`` (suggested name or ``_tNN``).
         """
-        for mkv in glob_media(output_dir, f"*_t{expected_native_index(title):02d}.mkv"):
+        for mkv in glob_media(output_dir, "*.mkv"):
+            if not title_owns_output(title, mkv.name):
+                continue
             try:
                 if mkv.stat().st_size > 0:
                     return True
@@ -2051,9 +2067,7 @@ class JobManager:
             if p.exists():
                 return p
         if staging:
-            matches = list(glob_media(staging, f"*_t{expected_native_index(title):02d}.mkv"))
-            if matches:
-                return matches[0]
+            return find_title_output(staging, title)
         return None
 
     async def reconcile_stuck_titles(self, job_id: int) -> None:
@@ -3210,6 +3224,7 @@ class JobManager:
             # Keep the original rip's output: it is usually what explains why
             # this title needed a re-rip.
             log_append=True,
+            own_names={t.suggested_filename for t in subset_sorted if t.suggested_filename},
         )
 
         # A clean MakeMKV failure (disc unreadable) returns success=False without
@@ -3642,11 +3657,19 @@ class JobManager:
                 matched = scanned_by_index.get(new_index)
                 if matched is None:
                     continue
-                native = title_index_from_filename(getattr(matched, "disc_title", "") or "")
-                if new_index == row.title_index and native == row.output_index:
+                suggested = getattr(matched, "disc_title", "") or ""
+                native = title_index_from_filename(suggested)
+                if (
+                    new_index == row.title_index
+                    and native == row.output_index
+                    and (suggested or None) == row.suggested_filename
+                ):
                     continue
                 row.title_index = new_index
                 row.output_index = native
+                # Re-derived with output_index for the same reason: the backup is
+                # what MakeMKV now rips from, and it names the files (#958).
+                row.suggested_filename = suggested or None
                 session.add(row)
                 changed += 1
 
@@ -3911,11 +3934,16 @@ class JobManager:
                             total_done = 0
                             current_title_num = 0
                             file_sizes: dict[int, int] = {}
+                            # One listing per tick, each file attributed through
+                            # title_owns_output: MakeMKV's "_tNN" suffix is
+                            # optional, and a "B1.mkv" rip read as 0% for its
+                            # whole length when only "*_tNN.mkv" was globbed (#958).
+                            outputs = sorted(glob_media(output_dir, "*.mkv"))
                             for t in sorted_titles:
-                                pattern = f"*_t{expected_native_index(t):02d}.mkv"
-                                matches = list(glob_media(output_dir, pattern))
-                                if matches:
-                                    file_sizes[t.id] = matches[0].stat().st_size
+                                for mkv in outputs:
+                                    if title_owns_output(t, mkv.name):
+                                        file_sizes[t.id] = mkv.stat().st_size
+                                        break
 
                             active_title_id = None
                             for t in sorted_titles:
@@ -4216,6 +4244,9 @@ class JobManager:
                             log_dir=get_makemkv_log_dir(job_id),
                             log_append=True,
                             job_id=job_id,
+                            own_names={
+                                t.suggested_filename for t in missing if t.suggested_filename
+                            },
                         )
                     finally:
                         fallback_monitor.cancel()
@@ -5431,22 +5462,21 @@ class JobManager:
         async with async_session() as session:
             result = await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id))
             titles = result.scalars().all()
-            assigned_native = {
-                expected_native_index(t) for t in titles if t.output_filename is not None
-            }
+            assigned = [t for t in titles if t.output_filename is not None]
 
             mkv_files = list(glob_media(staging_dir, "*.mkv")) if staging_dir.exists() else []
 
             for mkv in mkv_files:
-                native_index = title_index_from_filename(mkv.name)
-                if native_index is None:
+                # Only a file some title of this job owns (its suggested name or
+                # its "_tNN" number, see title_owns_output) can be backfilled.
+                if not any(title_owns_output(t, mkv.name) for t in titles):
                     continue
-                if native_index in assigned_native:
+                if any(title_owns_output(t, mkv.name) for t in assigned):
                     continue
 
                 logger.info(
-                    f"Backfill: found unmatched file {mkv.name} "
-                    f"(native title number={native_index}, Job {job_id})"
+                    f"Backfill: found unmatched file {sanitize_log_value(mkv.name)} "
+                    f"(Job {sanitize_log_value(job_id)})"
                 )
                 await self._on_title_ripped(job_id, 0, mkv, sorted_titles)
 

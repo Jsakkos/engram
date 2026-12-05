@@ -7,6 +7,32 @@ All notable changes to Engram will be documented in this file.
 ### Fixed
 
 - With **Back up the disc before ripping** on, TheDiscDB's episode names now stay on the right titles when the backup lists its titles in a different order from the disc. On Linux this is the usual case (ext4 lists a backup's playlists unsorted), and episodes were named after the title at the same position instead, at full confidence.
+## [0.46.1] - 2026-12-04
+
+_Highlights: movies organize onto NAS library folders again, rips show live progress whatever MakeMKV names the files, matching finds `ffprobe` when FFmpeg is off PATH, a saved TheTVDB key can be removed, and the favicon loads._
+
+### Fixed
+
+- The browser tab now shows Engram's icon in the downloaded builds. The icon files were answered
+  with the dashboard page instead, so no favicon ever loaded (#947, #948, thanks @mattdcamp!).
+- Rips whose files MakeMKV names without a `_t00`-style number (for example `B1.mkv`, which
+  happens when MakeMKV's output file name template has been changed) now show live progress,
+  speed and time remaining instead of sitting at 0% for the whole rip. Engram now records the
+  exact file name MakeMKV announces for each track when it scans the disc, so re-rips, recovery
+  after a restart and organizing also find these files (#958).
+- Organizing no longer fails on NAS library folders (NFS, SMB, ZFS ACLs) that accept the file but refuse to change its permissions. The copy completes and Engram logs a warning, and the ripped file in staging is deleted only after the library copy is confirmed complete. Retrying a failed job now keeps the movie's year, so the retry files `The Transporter (2002)` instead of `The Transporter` (#957, #962).
+- A TheTVDB key saved in Settings can now be removed with **Remove saved key**, which goes back to the built-in key. Before, clearing the field kept the saved key, so a key TheTVDB rejects (for example a user-supported key, which also needs a subscriber PIN) made TheTVDB ordering fail with HTTP 401 even after you meant to switch back (#959).
+- When TheTVDB refuses a request, the log now says whether it rejected the key at login or the data request, gives TheTVDB's own reason (for example `InvalidAPIKey: apikey invalid`), and says whether the built-in key or a key from Settings was used. Before, every refusal was logged as a bare `HTTP 401`, so a bad key could not be told apart from a client bug (#959).
+- Episode matching no longer fails on every track with "The system cannot find the file
+  specified" when FFmpeg was found in Settings or a common install folder (such as
+  `C:\ffmpeg\bin`) that is not on the system PATH. Engram now adds that folder to its own PATH
+  at startup and whenever the FFmpeg path changes, so `ffprobe` is found too. If `ffprobe` is
+  still missing, the error now says so instead of reading as a missing video file (#946).
+- Correcting a disc from TV to movie before it is ripped now rips the movie's feature. When the
+  feature ran about as long as the disc's other titles together, the TV pass had set it aside
+  as a "Play All" title, and the correction kept that: the feature showed as a skipped extra,
+  was missing from the review page, and the job offered only "file all as extras" with the
+  longest title reported as the first bonus feature (#949).
 
 ## [0.46.0] - 2026-11-28
 
