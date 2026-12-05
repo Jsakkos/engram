@@ -1353,6 +1353,12 @@ async def retry_job_from_staging(
         content_type=content_type,
         detected_title=job.detected_title,
         detected_season=job.detected_season,
+        # The failed job's TMDB identity, year included. The retry's only other
+        # source is the disc label, which re-identifies "TRANSPORTER_16X9" from
+        # scratch and filed the movie without its year (#957).
+        tmdb_id=job.tmdb_id,
+        tmdb_name=job.tmdb_name,
+        tmdb_year=job.tmdb_year,
         destination_mode=job.destination_mode or "library",
         # A retried disc rip must not carry the drive letter (the retry never
         # touches the drive), and must not be "import" either: cleanup treats an
@@ -2103,6 +2109,19 @@ async def get_network_info(request: Request) -> NetworkInfoResponse:
         port=port,
         lan_url=lan_url,
     )
+
+
+@router.delete("/config/tvdb-api-key")
+async def remove_tvdb_api_key() -> dict:
+    """Remove the saved TheTVDB key override and fall back to the built-in key.
+
+    PUT /config cannot do this: a blank secret there means "keep the saved one"
+    (#959). Returns whether a key is still configured (the built-in one).
+    """
+    from app.services.config_service import clear_tvdb_api_key
+
+    config = await clear_tvdb_api_key()
+    return {"tvdb_configured": bool(tvdb_client.resolve_api_key(config))}
 
 
 @router.put("/config")

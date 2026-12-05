@@ -408,3 +408,96 @@ async def test_import_broadcasts_adopted_tmdb_name(tmp_path, monkeypatch):
     ]
     assert matching_updates, "expected a MATCHING job_update"
     assert matching_updates[-1].kwargs.get("detected_title") == "Psych"
+
+
+# --- A retry keeps the identity the failed job already resolved (#957) ----------
+# The retry is a new staging job named by the disc label ("TRANSPORTER_16X9"), so
+# re-classification from that label misses TMDB and used to overwrite the carried
+# tmdb_id/tmdb_year with nothing: the movie was then filed without its year.
+
+
+def _movie_analysis_without_tmdb() -> SimpleNamespace:
+    return SimpleNamespace(
+        content_type=ContentType.MOVIE,
+        detected_name="Transporter 16X9",
+        detected_season=None,
+        confidence=0.9,
+        classification_source="staging_import",
+        tmdb_id=None,
+        tmdb_name=None,
+        is_ambiguous_movie=False,
+        play_all_title_indices=None,
+        review_reason=None,
+        _tmdb_signal=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_retry_keeps_carried_tmdb_identity_and_year(tmp_path, monkeypatch):
+    staging = _make_staging(tmp_path, count=1)
+    # The label lookup misses, and a fresh title lookup would land on the
+    # wrong same-name candidate: neither may replace what the retry carried.
+    coordinator, _bw, _mw = _build_coordinator(
+        _movie_analysis_without_tmdb(), monkeypatch, signal=_ambiguous_signal()
+    )
+    coordinator._finalize_movie = AsyncMock(return_value=None)
+    async with _unit_session_factory() as session:
+        job = DiscJob(
+            drive_id="staging",
+            volume_label="TRANSPORTER_16X9",
+            staging_path=str(staging),
+            state=JobState.IDENTIFYING,
+            content_type=ContentType.MOVIE,
+            detected_title="The Transporter",
+            tmdb_id=4108,
+            tmdb_name="The Transporter",
+            tmdb_year=2002,
+        )
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+        job_id = job.id
+
+    await coordinator.identify_from_staging(job_id)
+
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        assert (job.tmdb_id, job.tmdb_name, job.tmdb_year) == (4108, "The Transporter", 2002)
+        assert job.detected_title == "The Transporter"
+        assert job.content_type == ContentType.MOVIE
+        assert job.candidates_json is None
+        # Not parked for the twins a fresh lookup would have found.
+        assert job.state == JobState.ORGANIZING
+    coordinator._finalize_movie.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_identity_without_a_content_type_is_not_carried(tmp_path, monkeypatch):
+    """With no type to pin the classification, a carried id could land on a job of
+    the other type, so identification re-derives it as for any import (#962 review)."""
+    staging = _make_staging(tmp_path, count=1)
+    coordinator, _bw, _mw = _build_coordinator(
+        _movie_analysis_without_tmdb(), monkeypatch, signal=None
+    )
+    coordinator._finalize_movie = AsyncMock(return_value=None)
+    async with _unit_session_factory() as session:
+        job = DiscJob(
+            drive_id="staging",
+            volume_label="TRANSPORTER_16X9",
+            staging_path=str(staging),
+            state=JobState.IDENTIFYING,
+            detected_title="The Transporter",
+            tmdb_id=4108,
+            tmdb_name="The Transporter",
+            tmdb_year=2002,
+        )
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+        job_id = job.id
+
+    await coordinator.identify_from_staging(job_id)
+
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        assert job.tmdb_id is None

@@ -2687,6 +2687,16 @@ def get_video_duration(video_file, _retries: int = 6, _retry_delay: float = 5.0)
             raise RuntimeError(error_msg) from e
         except RuntimeError:
             raise
+        except FileNotFoundError as e:
+            # The executable is missing, not the video: subprocess raises this
+            # (WinError 2 on Windows) only when it cannot start ffprobe. Saying
+            # so keeps it from reading as a vanished rip (#946).
+            error_msg = (
+                f"ffprobe was not found, so the duration of {video_file} could not be read. "
+                f"Check the FFmpeg path in Settings ({e})"
+            )
+            logger.error(error_msg)
+            raise RuntimeError(error_msg) from e
         except Exception as e:
             error_msg = f"Unexpected error getting video duration for {video_file}: {e}"
             logger.error(error_msg)

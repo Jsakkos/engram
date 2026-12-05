@@ -8,8 +8,11 @@ import pytest
 from app.models.disc_job import ContentType, DiscJob, DiscTitle, JobState, TitleState
 from app.services.ripping_helpers import (
     build_title_list,
+    duplicate_suggested_names,
     find_staging_file,
+    find_title_output,
     resolve_title_from_filename,
+    title_owns_output,
 )
 from tests.unit.conftest import _unit_session_factory
 
@@ -236,3 +239,138 @@ def test_build_title_list_keeps_an_auto_skipped_rows_state_and_reason():
 
     assert entry["state"] == "skipped"
     assert entry["match_details"] == short.match_details
+
+
+# --- MakeMKV output names without a "_tNN" suffix (#958) -----------------
+#
+# MakeMKV's output name comes from a user-editable template (default
+# ``{NAME1}{-:CMNT1}{-:DT}{title:+DFLT}{_t:N2}``). With the ``_t`` part removed,
+# or when the label is empty, a title is written as ``B1.mkv`` or ``t00.mkv``.
+# The scan's TINFO attr 27 names the file exactly, so it is recorded as
+# ``DiscTitle.suggested_filename`` and every recogniser accepts it.
+
+
+@pytest.mark.unit
+def test_disc_title_suggested_filename_defaults_to_none():
+    t = DiscTitle(job_id=1, title_index=0, duration_seconds=100)
+    assert t.suggested_filename is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "suggested, output_index, title_index, name, expected",
+    [
+        # Unnumbered name (#958): recognised only by its exact suggested name.
+        ("B1.mkv", None, 0, "B1.mkv", True),
+        ("B1.mkv", None, 0, "b1.MKV", True),
+        ("B1.mkv", None, 0, "B2.mkv", False),
+        # An unnumbered title does not claim another file's "_t00" by its
+        # scan-order fallback number.
+        ("B1.mkv", None, 0, "Other_t00.mkv", False),
+        # Label prefix with spaces and a DVD cell comment (#946's naming).
+        (
+            "SCOOBY DOO WHERE ARE YOU DISC 1-C1_t01.mkv",
+            1,
+            0,
+            "SCOOBY DOO WHERE ARE YOU DISC 1-C1_t01.mkv",
+            True,
+        ),
+        # Numbered suggestion: the native number still matches a renamed label.
+        ("SHOW-C1_t01.mkv", 1, 0, "Renamed-C1_t01.mkv", True),
+        ("SHOW-C1_t01.mkv", 1, 0, "SHOW-C1_t00.mkv", False),
+        # Empty label: MakeMKV writes a bare "t00.mkv" (no underscore).
+        ("t00.mkv", 0, 0, "t00.mkv", True),
+        # Legacy row with no suggestion: native number only, underscore optional.
+        (None, None, 3, "E1_t03.mkv", True),
+        (None, None, 3, "t03.mkv", True),
+        (None, None, 3, "B1.mkv", False),
+    ],
+)
+def test_title_owns_output(suggested, output_index, title_index, name, expected):
+    title = SimpleNamespace(
+        suggested_filename=suggested, output_index=output_index, title_index=title_index
+    )
+    assert title_owns_output(title, name) is expected
+
+
+@pytest.mark.unit
+def test_find_title_output_finds_unnumbered_file(tmp_path):
+    (tmp_path / "A1.mkv").write_bytes(b"x")
+    target = tmp_path / "B1.mkv"
+    target.write_bytes(b"x")
+    title = SimpleNamespace(suggested_filename="B1.mkv", output_index=None, title_index=1)
+    assert find_title_output(tmp_path, title) == target
+
+
+@pytest.mark.unit
+def test_find_title_output_none_when_absent(tmp_path):
+    (tmp_path / "A1.mkv").write_bytes(b"x")
+    title = SimpleNamespace(suggested_filename="B1.mkv", output_index=None, title_index=1)
+    assert find_title_output(tmp_path, title) is None
+
+
+@pytest.mark.unit
+def test_find_staging_file_finds_unnumbered_name(tmp_path):
+    f = tmp_path / "B1.mkv"
+    f.write_bytes(b"x")
+    job = SimpleNamespace(staging_path=str(tmp_path))
+    title = SimpleNamespace(
+        output_filename=None,
+        suggested_filename="B1.mkv",
+        title_index=0,
+        output_index=None,
+        organized_to=None,
+    )
+    assert find_staging_file(job, title) == f
+
+
+async def _seed_named(names: list[str | None]) -> tuple[int, list[DiscTitle]]:
+    job_id, titles = await _seed(list(range(len(names))))
+    async with _unit_session_factory() as session:
+        for t, name in zip(titles, names, strict=True):
+            row = await session.get(DiscTitle, t.id)
+            row.suggested_filename = name
+            row.output_index = None
+            session.add(row)
+            t.suggested_filename = name
+        await session.commit()
+    return job_id, titles
+
+
+@pytest.mark.unit
+async def test_resolve_unnumbered_name_by_suggested_filename():
+    """#958: "C2.mkv" is the second title, even when it finishes first."""
+    job_id, titles = await _seed_named(["C1.mkv", "C2.mkv"])
+    async with _unit_session_factory() as session:
+        t = await resolve_title_from_filename(Path("C2.mkv"), titles, 1, job_id, session)
+    assert t is not None
+    assert t.title_index == 1
+
+
+@pytest.mark.unit
+async def test_resolve_suggested_name_wins_over_positional_fallback():
+    """A file named for a title outside this rip's subset is foreign, not
+    positionally mapped onto the subset's first title."""
+    job_id, titles = await _seed_named(["C1.mkv", "C2.mkv"])
+    async with _unit_session_factory() as session:
+        t = await resolve_title_from_filename(Path("C1.mkv"), titles[1:], 1, job_id, session)
+    assert t is None
+
+
+@pytest.mark.unit
+def test_duplicate_suggested_names_flags_shared_names_case_insensitively():
+    assert duplicate_suggested_names(["B1.mkv", "b1.MKV", "B2.mkv", "", None]) == {"B1.mkv"}
+
+
+@pytest.mark.unit
+def test_duplicate_suggested_names_empty_for_unique_names():
+    assert duplicate_suggested_names(["B1.mkv", "B2.mkv", "Show_t00.mkv"]) == set()
+
+
+@pytest.mark.unit
+def test_shared_suggested_name_is_owned_by_every_title_sharing_it():
+    """Pins the behaviour duplicate_suggested_names warns about: by name alone,
+    titles sharing a suggestion cannot be told apart."""
+    a = SimpleNamespace(suggested_filename="B1.mkv", output_index=None, title_index=0)
+    b = SimpleNamespace(suggested_filename="B1.mkv", output_index=None, title_index=1)
+    assert title_owns_output(a, "B1.mkv") and title_owns_output(b, "B1.mkv")

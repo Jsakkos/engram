@@ -126,7 +126,9 @@ class TestOrganizerFilesTheChosenFeature:
             }
         )
         monkeypatch.setattr(organizer_module.movie_organizer, "organize", organize)
-        job_manager_module.job_manager._matching.get_discdb_mappings = lambda _job_id: []
+        monkeypatch.setattr(
+            job_manager_module.job_manager._matching, "get_discdb_mappings", lambda _job_id: []
+        )
 
         await job_manager_module.job_manager._finalize_ripped_movie(
             job_id, tmp_path, "THE DARK KNIGHT BONUS DISC", "The Dark Knight"
@@ -165,7 +167,9 @@ class TestOrganizerFilesTheChosenFeature:
             }
         )
         monkeypatch.setattr(organizer_module.movie_organizer, "organize", organize)
-        job_manager_module.job_manager._matching.get_discdb_mappings = lambda _job_id: []
+        monkeypatch.setattr(
+            job_manager_module.job_manager._matching, "get_discdb_mappings", lambda _job_id: []
+        )
 
         await job_manager_module.job_manager._finalize_ripped_movie(
             job_id, tmp_path, "THE DARK KNIGHT BONUS DISC", "The Dark Knight"
@@ -293,7 +297,9 @@ class TestNoFeatureOnDisc:
         )
         organize = Mock(side_effect=AssertionError("a bonus disc must not be filed as the movie"))
         monkeypatch.setattr(organizer_module.movie_organizer, "organize", organize)
-        job_manager_module.job_manager._matching.get_discdb_mappings = lambda _job_id: []
+        monkeypatch.setattr(
+            job_manager_module.job_manager._matching, "get_discdb_mappings", lambda _job_id: []
+        )
         job_id, ids = await _seed(
             tmp_path,
             state=JobState.RIPPING,
