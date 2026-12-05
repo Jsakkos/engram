@@ -4,14 +4,19 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+## [0.46.2] - 2026-12-05
+
+_Highlights: the MakeMKV Flatpak works on Linux, TheDiscDB episode names stay right when ripping from a backup, an audio match that contradicts TheDiscDB goes to review instead of being filed, the dashboard fits phones held upright, and naming formats no longer leave a stray hyphen._
+
 ### Fixed
 
 - A naming format with a ` - ` before an optional placeholder no longer leaves a dangling
   hyphen when that placeholder is empty. `{title} ({year}) - {edition}`, the form Jellyfin
   needs to group movie versions, named a movie with no edition `Movie (2001) -`; it is now
-  `Movie (2001)`. The same applies to episode, show folder and movie folder formats.
+  `Movie (2001)`, and `{title} - {edition} ({year})` no longer gives `Movie -  (2001)`.
+  The same applies to episode, show folder and movie folder formats.
   Hyphens that are part of a title (`Spider-Man`, `X-Men - Days of Future Past`) are
-  unchanged, as are the default formats (#972).
+  unchanged, as are the default formats (#972, #974).
 - A track whose audio match contradicts TheDiscDB's listing for the disc is now held for
   review instead of being filed under the audio match. When a disc is identified by its
   content hash, TheDiscDB says which episode each track holds, but that listing was used only
