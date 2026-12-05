@@ -32,7 +32,24 @@ cd frontend && npm install && cd ..
 
 ### Start the dev servers
 
-Run the backend and frontend in separate terminals:
+From the repository root, start both servers with one command:
+
+```bash
+uvx honcho start
+```
+
+This runs the root `Procfile` under [honcho](https://github.com/nickstenning/honcho). Nothing needs installing: `uvx` ships with uv and fetches honcho on first use. Any other Procfile runner works too.
+
+Open <http://localhost:5173>. The Vite dev server proxies `/api` and `/ws` to the backend at `localhost:8000`.
+
+- Dependencies are installed from the lockfiles before the servers start: the backend runs `uv sync --locked`, and the frontend runs `npm ci` only when `package-lock.json` has changed since the last install (`scripts/ensure_frontend_deps.py`). Neither ever rewrites a lockfile. Both processes start at the same time, so on a first run the `uv sync` and `npm ci` output is interleaved.
+- The backend starts with `DEBUG=true` by default, which enables the `/api/simulate/*` endpoints. Use `DEBUG=false uvx honcho start` to turn them off.
+- If the default ports are taken, set `VITE_BACKEND_PORT` (backend port and the frontend's proxy target) and `VITE_PORT` (dashboard port), e.g. `VITE_PORT=5273 VITE_BACKEND_PORT=8100 uvx honcho start`. A gitignored `.envrc` is a convenient place for these, as long as direnv exports it into the shell you start the runner from; the runners themselves read `.env`, not `.envrc`.
+- Ctrl+C stops both servers. Check that no `uvicorn` or `makemkvcon` processes are left behind.
+
+> **Windows:** the `Procfile` commands run through `sh -c`, which native Windows shells don't provide. Run the Procfile runner from WSL or Git Bash, or use the two-terminal steps below.
+
+#### In separate terminals
 
 ```bash
 # Backend (API on port 8000)
@@ -46,25 +63,7 @@ cd frontend
 npm run dev
 ```
 
-Open <http://localhost:5173>. The Vite dev server proxies `/api` and `/ws` to the backend at `localhost:8000`.
-
 > **Do not start the backend with `--reload`.** It spawns a child process with its own drive sentinel, which produces duplicate disc events.
-
-#### With a Procfile runner
-
-The root `Procfile` starts both servers with one command under a Procfile runner such as [foreman](https://github.com/ddollar/foreman), [overmind](https://github.com/DarthSim/overmind), or [honcho](https://github.com/nickstenning/honcho):
-
-```bash
-foreman start
-```
-
-Dependencies are installed from the lockfiles before the servers start: the backend runs `uv sync --locked`, and the frontend runs `npm ci` only when `package-lock.json` has changed since the last install (`scripts/ensure_frontend_deps.py`). Neither ever rewrites a lockfile. Both processes start at the same time, so on a first run the `uv sync` and `npm ci` output is interleaved.
-
-> **Windows:** the `Procfile` commands run through `sh -c`, which native Windows shells don't provide. Run the Procfile runner from WSL or Git Bash, or use the two-terminal steps above.
-
-- The backend starts with `DEBUG=true` by default, which enables the `/api/simulate/*` endpoints. Set `DEBUG=false` to turn them off.
-- If the default ports are taken, set `VITE_BACKEND_PORT` (backend port and the frontend's proxy target) and `VITE_PORT` (dashboard port). A gitignored `.envrc` is a convenient place for these, as long as direnv exports it into the shell you start the runner from; the runners themselves read `.env`, not `.envrc`.
-- Stopping the runner stops both servers. Check that no `uvicorn` or `makemkvcon` processes are left behind.
 
 ## Code quality
 

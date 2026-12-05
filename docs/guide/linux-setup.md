@@ -54,6 +54,14 @@ cd ..
 
 ### Start Engram
 
+From the repository root, one command starts both servers (with `DEBUG=true`, i.e. simulation endpoints on):
+
+```bash
+uvx honcho start
+```
+
+Or start them in two terminals.
+
 Terminal 1 (backend):
 
 ```bash

@@ -116,7 +116,18 @@ This installs the GPU-optimized build of faster-whisper/onnxruntime instead of t
 
 ## Starting the Dev Servers
 
-You need two terminals -- one for the backend, one for the frontend.
+From the repository root, start both servers with one command:
+
+```bash
+uvx honcho start
+```
+
+This runs the root `Procfile`. The backend starts with `DEBUG=true` ([simulation](simulation.md) endpoints on); use `DEBUG=false uvx honcho start` to turn them off.
+
+!!! note "Windows"
+    The `Procfile` runs its commands through `sh -c`, which native Windows shells don't provide. Use WSL or Git Bash, or start the servers in two terminals as below.
+
+### In separate terminals
 
 **Backend** (serves the API on port 8000):
 

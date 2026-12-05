@@ -224,7 +224,9 @@ npx playwright test -g "generic label"
 
 ### Starting Servers Manually
 
-Playwright auto-starts servers via `playwright.config.ts`, but if you prefer to manage them yourself:
+Playwright auto-starts servers via `playwright.config.ts`, but if you prefer to manage them yourself,
+`uvx honcho start` from the repository root starts both with `DEBUG=true` (Ctrl+C stops both).
+Or in two terminals:
 
 **Terminal 1 — Backend** (must have DEBUG=true for simulation endpoints):
 ```bash
