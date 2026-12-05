@@ -11,6 +11,7 @@ every host path a command reads or writes is granted with ``--filesystem=``.
 """
 
 import asyncio
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -44,6 +45,12 @@ def _flatpak_grants(cmd: list[str]) -> list[str]:
     return [o.removeprefix("--filesystem=") for o in options]
 
 
+# The Flatpak exists only on Linux: granting a path resolves it with the host's
+# os.path, which on Windows prepends a drive letter (``D:\srv``) that the grant
+# guard then refuses for its ':' and '\'.
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Flatpak grants are POSIX paths")
+
+
 @pytest.mark.unit
 class TestMakemkvconArgv:
     def test_system_flatpak_launcher(self):
@@ -55,6 +62,7 @@ class TestMakemkvconArgv:
     def test_app_id_is_the_launchers_name(self):
         assert FLATPAK_APP_ID == Path(SYSTEM_LAUNCHER).name
 
+    @posix_only
     def test_grants_each_path_once_before_the_command(self):
         argv = makemkvcon_argv(SYSTEM_LAUNCHER, ["/srv/staging", "/srv/b", "/srv/staging"])
         assert argv == [
@@ -64,10 +72,12 @@ class TestMakemkvconArgv:
             *FLATPAK_COMMAND,
         ]
 
+    @posix_only
     def test_a_path_with_spaces_is_one_argument(self):
         argv = makemkvcon_argv(SYSTEM_LAUNCHER, ["/srv/My Rips/Show (2020)"])
         assert "--filesystem=/srv/My Rips/Show (2020)" in argv
 
+    @posix_only
     def test_relative_paths_are_granted_absolute(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         assert _flatpak_grants(makemkvcon_argv(SYSTEM_LAUNCHER, ["rips"])) == [
@@ -127,15 +137,18 @@ class TestEveryInvocationGoesThroughFlatpak:
         assert _flatpak_grants(cmd) == []
         assert cmd[len(FLATPAK_MAKEMKVCON) :] == _build_scan_command("mmk", "dev:/dev/sr0")[1:]
 
+    @posix_only
     def test_scan_of_a_backup_grants_it(self):
         cmd = _build_scan_command(SYSTEM_LAUNCHER, "file:/srv/backups/disc-1")
         assert _flatpak_grants(cmd) == ["/srv/backups/disc-1"]
         assert cmd[-1] == "file:/srv/backups/disc-1"
 
+    @posix_only
     def test_rip_all_pass_grants_the_output_folder(self):
         [(_, cmd)] = _build_rip_commands(SYSTEM_LAUNCHER, "dev:/dev/sr0", "/srv/staging/j1", None)
         assert _flatpak_grants(cmd) == ["/srv/staging/j1"]
 
+    @posix_only
     def test_rip_per_title_from_a_backup_grants_source_and_output(self):
         cmds = _build_rip_commands(
             SYSTEM_LAUNCHER, "file:/srv/backups/disc-1", "/srv/staging/j1", [1, 3]
@@ -147,6 +160,7 @@ class TestEveryInvocationGoesThroughFlatpak:
         with pytest.raises(ValueError):
             _build_rip_commands(SYSTEM_LAUNCHER, "dev:/dev/sr0", "/srv/a:ro", None)
 
+    @posix_only
     def test_backup_grants_the_destinations_folder(self):
         cmd = _build_backup_command(SYSTEM_LAUNCHER, "disc:0", "/srv/backups/Show/disc-1.partial")
         assert _flatpak_grants(cmd) == ["/srv/backups/Show"]
@@ -209,6 +223,7 @@ class TestEveryInvocationGoesThroughFlatpak:
             assert SYSTEM_LAUNCHER in validation._get_makemkv_search_paths()
 
     @pytest.mark.asyncio
+    @posix_only
     async def test_scan_disc_runs_flatpak_makemkvcon(self):
         ex = MakeMKVExtractor(makemkv_path=Path(SYSTEM_LAUNCHER), min_title_length=120)
         with patch("app.core.extractor.subprocess.Popen") as popen:
