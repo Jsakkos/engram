@@ -1505,13 +1505,16 @@ class MatchingCoordinator:
         file_path: Path,
         series_name: str | None,
         season: int | None,
+        transcript: str | None = None,
     ) -> dict | None:
         """AI episode-matching fallback for the no-subtitles case.
 
         When ``ai_episode_matching_enabled`` is on (and the provider is usable —
         a key for the hosted ones, nothing for a local server) and the season is
-        known, transcribe the ripped file and match the transcript against the
-        TMDB synopsis — no reference subtitles required. Returns enriched
+        known, match the episode's dialogue against the TMDB synopsis — no
+        reference subtitles required. The dialogue is ``transcript`` when given
+        (text read from the file's own embedded subtitle track), otherwise an
+        ASR transcript of the ripped file. Returns enriched
         ``match_details`` carrying an ``llm_suggestion`` for the Review UI, or
         ``None`` when AI matching is disabled/unconfigured, the show/season is
         unknown, or no suggestion was produced (the caller then keeps the plain
@@ -1538,9 +1541,10 @@ class MatchingCoordinator:
             if not ai_is_configured(config.ai_provider, config.ai_api_key):
                 return None
 
+            source = "on-disc subtitle dialogue" if transcript else "ASR transcript"
             logger.info(
                 f"[MATCH] Title {title_id} (Job {job_id}): no reference subtitles — attempting AI "
-                f"episode-matching fallback (ASR transcript + TMDB synopsis)."
+                f"episode-matching fallback ({source} + TMDB synopsis)."
             )
 
             # Surface activity while the (slow) full-file transcription runs.
@@ -1562,10 +1566,12 @@ class MatchingCoordinator:
                 if self._match_semaphore is not None:
                     await self._match_semaphore.acquire()
                     acquired = True
+                llm_kwargs: dict = {"transcript": transcript} if transcript else {}
                 enriched = await episode_curator.suggest_episode_via_llm(
                     file_path=file_path,
                     series_name=series_name,
                     season=season,
+                    **llm_kwargs,
                 )
             finally:
                 if acquired and self._match_semaphore is not None:
@@ -1584,6 +1590,67 @@ class MatchingCoordinator:
             )
             return enriched
         return None
+
+    async def _llm_fallback_from_on_disc_dialogue(
+        self,
+        job_id: int,
+        title_id: int,
+        file_path: Path,
+        series_name: str | None,
+        season: int | None,
+    ) -> dict | None:
+        """AI fallback fed by the ripped file's embedded subtitle dialogue.
+
+        Returns enriched ``match_details`` carrying the ``llm_suggestion`` plus
+        ``transcript_source``/``transcript_stream``, or ``None`` when the AI
+        fallback is not usable, the file has no subtitle stream that yields
+        enough dialogue, or the AI produced nothing. ``None`` leaves the caller
+        on today's path unchanged. Never raises.
+
+        Extraction (which may OCR a bitmap track for minutes) only runs when the
+        AI fallback could use its result.
+        """
+        if not series_name or not season:
+            return None
+        try:
+            from app.core.ai_client import ai_is_configured
+            from app.services.config_service import get_config
+
+            config = await get_config()
+            if not config or not config.ai_episode_matching_enabled:
+                return None
+            if not ai_is_configured(config.ai_provider, config.ai_api_key):
+                return None
+
+            from app.matcher.embedded_subtitles import extract_on_disc_dialogue
+            from app.matcher.llm_episode_matcher import MIN_TRANSCRIPT_CHARS
+
+            dialogue = await asyncio.to_thread(
+                extract_on_disc_dialogue, file_path, min_chars=MIN_TRANSCRIPT_CHARS
+            )
+        except Exception as e:  # extraction is best-effort; today's path follows
+            logger.warning(
+                f"[MATCH] Title {title_id} (Job {job_id}): on-disc subtitle extraction "
+                f"failed: {type(e).__name__}"
+            )
+            return None
+        if dialogue is None or len(dialogue.text) < MIN_TRANSCRIPT_CHARS:
+            return None
+
+        logger.info(
+            f"[MATCH] Title {title_id} (Job {job_id}): read {len(dialogue.text)} chars of "
+            f"dialogue from embedded subtitle stream {dialogue.stream_index} "
+            f"({dialogue.codec_name}, {dialogue.method})."
+        )
+        enriched = await self._llm_fallback_without_subtitles(
+            job_id, title_id, file_path, series_name, season, transcript=dialogue.text
+        )
+        if not enriched:
+            return None
+        enriched = dict(enriched)
+        enriched["transcript_source"] = "on_disc_subtitles"
+        enriched["transcript_stream"] = dialogue.stream_index
+        return enriched
 
     async def _run_match_single_file(
         self,
@@ -1665,17 +1732,27 @@ class MatchingCoordinator:
             # enabled, transcribe the ripped file (ASR) and match the transcript
             # against the TMDB synopsis — this needs no reference subtitles. Any
             # result is a REVIEW suggestion only (never auto-organized).
-            # The fallback transcribes in English too, so a track with no English
-            # audio skips it and is parked with the language reason (#241).
-            plan = await asyncio.to_thread(_plan_file_audio, file_path)
-            refused = plan.verdict in ("foreign", "no_audio")
-            enriched = (
-                None
-                if refused
-                else await self._llm_fallback_without_subtitles(
-                    job_id, title_id, file_path, detected_title, detected_season
-                )
+            # First choice: dialogue read from the file's own subtitle track. It
+            # needs no audio, so it also reaches tracks the language gate below
+            # refuses. The text is a query for the AI matcher only; it is never
+            # written into the reference corpus.
+            enriched = await self._llm_fallback_from_on_disc_dialogue(
+                job_id, title_id, file_path, detected_title, detected_season
             )
+            if enriched is not None:
+                refused = False
+            else:
+                # The fallback transcribes in English too, so a track with no English
+                # audio skips it and is parked with the language reason (#241).
+                plan = await asyncio.to_thread(_plan_file_audio, file_path)
+                refused = plan.verdict in ("foreign", "no_audio")
+                enriched = (
+                    None
+                    if refused
+                    else await self._llm_fallback_without_subtitles(
+                        job_id, title_id, file_path, detected_title, detected_season
+                    )
+                )
             async with async_session() as session:
                 title = await session.get(DiscTitle, title_id)
                 if title:

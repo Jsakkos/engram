@@ -2604,3 +2604,164 @@ def test_uncalibrated_language_hold_is_not_rematched():
         match_details=json.dumps({"uncalibrated_language": "ja"}),
     )
     assert _is_rematchable_review(t) is False
+
+
+@pytest.mark.unit
+class TestOnDiscDialogueFallback:
+    """No references: the file's own subtitle dialogue feeds the AI fallback (SPEC-052).
+
+    The result stays a REVIEW suggestion at confidence 0.0, and when the file
+    yields no dialogue the language refusal / subtitle_download_failed outcomes
+    are exactly today's.
+    """
+
+    ON_DISC = "maría, el ángel del señor te saluda\n" * 30
+
+    def _patch_ai_config(self, monkeypatch):
+        monkeypatch.setattr(
+            "app.services.config_service.get_config",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    ai_episode_matching_enabled=True,
+                    ai_api_key="k",
+                    ai_provider="anthropic",
+                    ai_local_base_url="",
+                )
+            ),
+        )
+
+    def _patch_extract(self, monkeypatch, dialogue):
+        extract = Mock(return_value=dialogue)
+        monkeypatch.setattr("app.matcher.embedded_subtitles.extract_on_disc_dialogue", extract)
+        return extract
+
+    def _dialogue(self):
+        from app.matcher.embedded_subtitles import EmbeddedDialogue
+
+        return EmbeddedDialogue(
+            text=self.ON_DISC,
+            stream_index=5,
+            codec_name="dvd_subtitle",
+            language="es",
+            method="ocr",
+        )
+
+    def _patch_foreign_audio(self, monkeypatch):
+        from app.matcher.audio_streams import AudioPlan
+
+        monkeypatch.setattr(
+            "app.services.matching_coordinator._plan_file_audio",
+            lambda path: AudioPlan("foreign", None, ["es"]),
+        )
+
+    async def _run_failed(self, tmp_path):
+        coord = _make_coord()
+        async with _unit_session_factory() as session:
+            job, title = await _seed(session)
+            job.subtitle_status = "failed"
+            session.add(job)
+            await session.commit()
+            job_id, title_id = job.id, title.id
+        await coord._run_match_single_file(job_id, title_id, tmp_path / "x.mkv")
+        async with _unit_session_factory() as session:
+            t = await session.get(DiscTitle, title_id)
+            j = await session.get(DiscJob, job_id)
+        return coord, j, t
+
+    async def test_on_disc_dialogue_bypasses_foreign_audio_refusal(self, monkeypatch, tmp_path):
+        self._patch_ai_config(monkeypatch)
+        self._patch_foreign_audio(monkeypatch)
+        extract = self._patch_extract(monkeypatch, self._dialogue())
+        suggest = AsyncMock(return_value={"llm_suggestion": {"episode": 2, "confidence": 0.8}})
+        monkeypatch.setattr(episode_curator, "suggest_episode_via_llm", suggest)
+
+        coord, job, t = await self._run_failed(tmp_path)
+
+        extract.assert_called_once()
+        suggest.assert_awaited_once()
+        assert suggest.await_args.kwargs["transcript"] == self.ON_DISC
+        details = json.loads(t.match_details)
+        assert details["llm_suggestion"]["episode"] == 2
+        assert "error" not in details  # not the language refusal
+        # A suggestion only: never auto-filed.
+        assert t.state == TitleState.REVIEW
+        assert t.match_confidence == 0.0
+        assert t.matched_episode is None
+        assert t.organized_to is None
+        assert job.state == JobState.MATCHING
+        coord._check_job_completion.assert_awaited()
+
+    async def test_on_disc_dialogue_attaches_transcript_source(self, monkeypatch, tmp_path):
+        self._patch_ai_config(monkeypatch)
+        self._patch_extract(monkeypatch, self._dialogue())
+        monkeypatch.setattr(
+            episode_curator,
+            "suggest_episode_via_llm",
+            AsyncMock(return_value={"llm_suggestion": {"episode": 2}}),
+        )
+
+        _, _, t = await self._run_failed(tmp_path)
+
+        details = json.loads(t.match_details)
+        assert details["transcript_source"] == "on_disc_subtitles"
+        assert details["transcript_stream"] == 5
+
+    async def test_no_dialogue_keeps_language_refusal(self, monkeypatch, tmp_path):
+        self._patch_ai_config(monkeypatch)
+        self._patch_foreign_audio(monkeypatch)
+        extract = self._patch_extract(monkeypatch, None)
+        suggest = AsyncMock(return_value={"llm_suggestion": {"episode": 1}})
+        monkeypatch.setattr(episode_curator, "suggest_episode_via_llm", suggest)
+
+        _, _, t = await self._run_failed(tmp_path)
+
+        extract.assert_called_once()
+        suggest.assert_not_awaited()
+        assert t.state == TitleState.REVIEW
+        assert t.match_confidence == 0.0
+        details = json.loads(t.match_details)
+        assert details["error"] == "audio_language_unsupported"
+        assert "transcript_source" not in details
+
+    async def test_no_dialogue_keeps_subtitle_download_failed(self, monkeypatch, tmp_path):
+        self._patch_ai_config(monkeypatch)
+        from app.matcher.audio_streams import AudioPlan
+
+        monkeypatch.setattr(
+            "app.services.matching_coordinator._plan_file_audio",
+            lambda path: AudioPlan("match"),
+        )
+        extract = self._patch_extract(monkeypatch, None)
+        # ASR fallback ran (today's path) but produced nothing.
+        suggest = AsyncMock(return_value=None)
+        monkeypatch.setattr(episode_curator, "suggest_episode_via_llm", suggest)
+
+        _, _, t = await self._run_failed(tmp_path)
+
+        extract.assert_called_once()
+        suggest.assert_awaited_once()
+        assert "transcript" not in suggest.await_args.kwargs  # plain ASR call, as before
+        assert t.state == TitleState.REVIEW
+        assert t.match_confidence == 0.0
+        assert json.loads(t.match_details) == {
+            "error": "subtitle_download_failed",
+            "message": "Subtitle download failed, cannot auto-match. Manual episode "
+            "assignment needed.",
+        }
+
+    async def test_extraction_skipped_when_ai_disabled(self, monkeypatch, tmp_path):
+        """No AI fallback means no use for the dialogue: don't spend minutes OCR'ing."""
+        monkeypatch.setattr(
+            "app.services.config_service.get_config",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    ai_episode_matching_enabled=False, ai_api_key="k", ai_provider="anthropic"
+                )
+            ),
+        )
+        extract = self._patch_extract(monkeypatch, self._dialogue())
+
+        _, _, t = await self._run_failed(tmp_path)
+
+        extract.assert_not_called()
+        assert json.loads(t.match_details)["error"] == "subtitle_download_failed"

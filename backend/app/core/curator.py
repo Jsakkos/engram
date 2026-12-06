@@ -763,7 +763,12 @@ class EpisodeCurator:
         return enriched
 
     async def suggest_episode_via_llm(
-        self, *, file_path: Path, series_name: str, season: int
+        self,
+        *,
+        file_path: Path,
+        series_name: str,
+        season: int,
+        transcript: str | None = None,
     ) -> dict | None:
         """Run only the AI episode matcher for a file — no subtitle-based matching.
 
@@ -771,6 +776,9 @@ class EpisodeCurator:
         asks the LLM to pick the episode from the TMDB season synopsis. Reference
         subtitles are NOT required (only the show + season), which is exactly the
         case the normal pipeline can't handle because it gates on subtitles.
+
+        ``transcript``, when given (e.g. dialogue read from the file's own
+        subtitle track), is used instead of running ASR on the file.
 
         Returns ``match_details`` carrying an ``llm_suggestion`` for the Review UI,
         or ``None`` when the matcher can't initialize or AI matching is
@@ -788,6 +796,7 @@ class EpisodeCurator:
             file_path=file_path,
             series_name=series_name,
             season=season,
+            existing_transcript=transcript,
         )
 
     def _parse_episode_from_filename(self, filename: str) -> str | None:
