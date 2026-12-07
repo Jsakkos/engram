@@ -292,6 +292,32 @@ class TestParseDiscInfo:
         assert t1.chapter_count == 0  # "notanumber" left default
         assert t1.segment_count == 0  # "bad" left default
 
+    def test_resolution_comes_from_the_video_stream(self):
+        """A real scan reports the frame size on the video stream (SINFO 19) and
+        has no TINFO 19, so every title used to arrive without a resolution."""
+        scan = "\n".join(
+            [
+                'TINFO:0,9,0,"0:57:17"',
+                'SINFO:0,0,1,6201,"Video"',
+                'SINFO:0,0,19,0,"3840x2160"',
+                # A Dolby Vision enhancement layer: a second, smaller video stream
+                'SINFO:0,1,1,6201,"Video"',
+                'SINFO:0,1,19,0,"1920x1080"',
+                'SINFO:0,2,1,6202,"Audio"',
+                'TINFO:1,9,0,"0:22:00"',
+                'SINFO:1,0,19,0,"720x480"',  # attr order is not guaranteed
+                'SINFO:1,0,1,6201,"Video"',
+                'TINFO:2,9,0,"0:03:00"',
+                'SINFO:2,0,1,6202,"Audio"',
+            ]
+        )
+        titles, _ = _extractor()._parse_disc_info(scan)
+        assert [t.video_resolution for t in sorted(titles, key=lambda t: t.index)] == [
+            "4K",
+            "480p",
+            "",
+        ]
+
     def test_empty_output(self):
         titles, disc_name = _extractor()._parse_disc_info("")
         assert titles == []

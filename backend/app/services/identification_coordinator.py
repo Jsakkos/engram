@@ -15,7 +15,7 @@ from sqlalchemy import delete
 from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
-from app.core.analyst import DiscAnalyst
+from app.core.analyst import DiscAnalyst, TitleInfo, find_duplicate_titles
 from app.core.disc_source import DiscSource
 from app.core.episode_runtime import find_short_titles
 from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError
@@ -617,17 +617,82 @@ class IdentificationCoordinator:
             + "; ".join(f"title {dt.title_index}: {reasons[dt.title_index]}" for dt in skipped)
         )
 
+    async def _skip_duplicate_titles_before_rip(
+        self, session, job_id: int, titles: list[TitleInfo]
+    ) -> None:
+        """Mark a second listing of another title's video SKIPPED before the rip.
+
+        A Blu-ray often lists an episode as both a playlist and the bare clip it
+        plays (:func:`find_duplicate_titles`). Unlike the short-title skip this
+        does not depend on ``extras_policy`` or on the identity: a duplicate is
+        not an extra, and the evidence is the disc's own structure. The rows land
+        in the same state as the other pre-rip skips, so the card says why and
+        the un-skip works while the disc is still in the drive.
+        """
+        db_titles = (
+            (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id)))
+            .scalars()
+            .all()
+        )
+        # Play All rows (and anything else already decided) are not candidates.
+        decided = {
+            t.title_index for t in db_titles if t.state != TitleState.PENDING or not t.is_selected
+        }
+        # TheDiscDB's assignment is bound to the title it typed, so keep that one.
+        typed = {
+            m.index
+            for m in self._get_discdb_mappings(job_id)
+            if m.title_type in ("Episode", "MainMovie")
+        }
+        duplicates = find_duplicate_titles(titles, exclude=decided, prefer=typed)
+        if not duplicates:
+            return
+
+        source = {t.index: t.source_filename for t in titles}
+        reasons = {
+            index: f"Same video as title {kept} ({source[kept]})"
+            for index, kept in duplicates.items()
+        }
+        skipped = await self._mark_skipped_before_rip(
+            session,
+            job_id,
+            db_titles,
+            reasons,
+            extra={index: {"duplicate_of": kept} for index, kept in duplicates.items()},
+        )
+        logger.info(
+            f"Job {job_id}: auto-skipped {len(skipped)} duplicate title(s) before rip: "
+            + "; ".join(
+                f"title {dt.title_index} ({source[dt.title_index]}) is the same video as "
+                f"title {duplicates[dt.title_index]} ({source[duplicates[dt.title_index]]})"
+                for dt in skipped
+            )
+        )
+
     async def _mark_skipped_before_rip(
-        self, session, job_id: int, db_titles, reasons: dict[int, str]
+        self,
+        session,
+        job_id: int,
+        db_titles,
+        reasons: dict[int, str],
+        extra: dict[int, dict] | None = None,
     ) -> list[DiscTitle]:
-        """Put ``reasons``' titles in the manual "skip the rip" state and broadcast."""
+        """Put ``reasons``' titles in the manual "skip the rip" state and broadcast.
+
+        ``extra`` adds per-title keys to the stored ``match_details``.
+        """
         skipped: list[DiscTitle] = []
         for dt in db_titles:
             if dt.title_index in reasons:
                 dt.state = TitleState.SKIPPED
                 dt.is_selected = False
                 dt.match_details = json.dumps(
-                    {"reason": reasons[dt.title_index], "skipped": True, "auto_skipped": True}
+                    {
+                        "reason": reasons[dt.title_index],
+                        "skipped": True,
+                        "auto_skipped": True,
+                        **((extra or {}).get(dt.title_index) or {}),
+                    }
                 )
                 session.add(dt)
                 skipped.append(dt)
@@ -983,7 +1048,9 @@ class IdentificationCoordinator:
 
                 # Before any branch below can hand the disc to the ripper. Gates
                 # A and B returned above: with no usable identity they rip
-                # permissively by design.
+                # permissively by design. Duplicates first, so the short-title
+                # filter sees them as already decided.
+                await self._skip_duplicate_titles_before_rip(session, job_id, titles)
                 await self._skip_short_titles_before_rip(
                     job,
                     session,
@@ -1337,8 +1404,6 @@ class IdentificationCoordinator:
 
     async def identify_from_staging(self, job_id: int) -> None:
         """Identify and process pre-ripped video files from staging."""
-        from app.core.analyst import TitleInfo
-
         async with async_session() as session:
             job = await session.get(DiscJob, job_id)
             if not job:

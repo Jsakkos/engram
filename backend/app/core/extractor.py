@@ -691,6 +691,7 @@ class BackupResult:
 
 
 # SINFO attr-1 (stream type) codes in MakeMKV robot output.
+_SINFO_VIDEO = "6201"
 _SINFO_AUDIO = "6202"
 _SINFO_SUBTITLES = "6203"
 
@@ -2364,6 +2365,8 @@ class MakeMKVExtractor:
                         streams.setdefault(key, {})["type"] = match.group(4)
                     elif attr_id == 3:  # Stream language code (ISO 639-2)
                         streams.setdefault(key, {})["lang"] = match.group(5)
+                    elif attr_id == 19:  # Video frame size (e.g., "3840x2160")
+                        streams.setdefault(key, {})["size"] = match.group(5)
                 continue
 
             # Capture disc display name from CINFO attr 2
@@ -2411,7 +2414,7 @@ class MakeMKVExtractor:
                             pass
                     elif attr_id == 16:  # Source filename (e.g., "00001.m2ts")
                         title.source_filename = value
-                    elif attr_id == 19:  # Video resolution name (e.g., "1920x1080")
+                    elif attr_id == 19:  # Video frame size on the title itself
                         title.video_resolution = self._parse_resolution(value)
                     elif attr_id == 25:  # Segment count
                         try:
@@ -2431,7 +2434,13 @@ class MakeMKVExtractor:
             if title is None:
                 continue
             lang = normalize_language(stream.get("lang"))
-            if stream.get("type") == _SINFO_AUDIO:
+            if stream.get("type") == _SINFO_VIDEO:
+                # MakeMKV reports the frame size on the video stream, not on the
+                # title. The first video stream is the picture; a later one is a
+                # Dolby Vision enhancement layer at a lower resolution.
+                if not title.video_resolution and stream.get("size"):
+                    title.video_resolution = self._parse_resolution(stream["size"])
+            elif stream.get("type") == _SINFO_AUDIO:
                 title.audio_languages.append(lang)
             elif stream.get("type") == _SINFO_SUBTITLES:
                 title.subtitle_languages.append(lang)

@@ -119,9 +119,36 @@ function SourceChip({ source }: { source: string }) {
   );
 }
 
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** What the server skipped before the rip, by cause: "2 short tracks (extras
+ *  policy: skip) and 3 duplicate tracks (same video as another track)". */
+function autoSkipSummary(tracks: Track[]): string | null {
+  const skipped = tracks.filter(t => t.autoSkipReason);
+  const duplicates = skipped.filter(t => t.duplicateOf !== undefined).length;
+  const short = skipped.length - duplicates;
+  const parts = [
+    short > 0 && `${plural(short, "short track")} (extras policy: skip)`,
+    duplicates > 0 && `${plural(duplicates, "duplicate track")} (same video as another track)`,
+  ].filter(Boolean);
+  return parts.length > 0 ? `Auto-skipped ${parts.join(" and ")}.` : null;
+}
+
+/** The facts that tell one unripped track from another: size on disc, chapter
+ *  count, and the playlist or clip it comes from. */
+function trackFacts(track: Track): string {
+  return [
+    track.fileSizeBytes ? formatBytesBinary(track.fileSizeBytes) : null,
+    track.chapterCount ? plural(track.chapterCount, "chapter") : null,
+    track.sourceFilename ?? null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus, onSkipTrack, onUnskipTrack }: TrackGridProps) {
   const passInfo = parsePassInfo(conflictStatus);
-  const autoSkipped = tracks.filter(t => t.autoSkipReason).length;
+  const autoSkipNote = autoSkipSummary(tracks);
   return (
     <div
       data-testid="sv-track-grid"
@@ -132,7 +159,7 @@ export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus,
 
       {/* A wrong auto-skip is only cheap to undo while the disc is still in the
           drive, so say it happened at card level, not just on each muted track. */}
-      {autoSkipped > 0 && (
+      {autoSkipNote && (
         <div
           data-testid="auto-skip-note"
           style={{
@@ -144,7 +171,7 @@ export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus,
             background: `${sv.bg2}66`,
           }}
         >
-          Auto-skipped {autoSkipped} short track{autoSkipped === 1 ? "" : "s"} (extras policy: skip).
+          {autoSkipNote}
           {onUnskipTrack && " Un-skip any you want ripped."}
         </div>
       )}
@@ -169,6 +196,11 @@ export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus,
             (track.state === "matched" || track.state === "completed") && !!track.finalMatch;
           const chipSource =
             track.isExtra || !isConfidentMatch ? undefined : track.matchSource ?? "engram";
+
+          // Before the rip a track is only "Title 3" and a runtime, so say what
+          // sets it apart; once ripped, its filename and match take over.
+          const facts =
+            track.state === "pending" || track.state === "skipped" ? trackFacts(track) : "";
 
           return (
             <motion.div
@@ -226,6 +258,24 @@ export const TrackGrid = React.memo(function TrackGrid({ tracks, conflictStatus,
                   {track.duration && (
                     <div className="sv-tnum" style={{ fontFamily: sv.mono, fontSize: 10, color: sv.inkDim, marginTop: 3 }}>
                       {track.duration}
+                    </div>
+                  )}
+                  {facts && (
+                    <div
+                      className="sv-tnum"
+                      data-testid={`track-facts-${track.id}`}
+                      title={facts}
+                      style={{
+                        fontFamily: sv.mono,
+                        fontSize: 10,
+                        color: sv.inkDim,
+                        marginTop: 3,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {facts}
                     </div>
                   )}
 

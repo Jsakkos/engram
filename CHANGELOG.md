@@ -4,6 +4,25 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- A Blu-ray title that is a second listing of another title's video is now skipped before
+  ripping. Many discs list each episode twice, as the playlist the menu plays (`00802.mpls`)
+  and as the bare clip that playlist plays (`00047.m2ts`), and both were ripped: on a
+  three-episode UHD disc that is 97 GB ripped a second time. Two titles count as one video only
+  when they play the same clips in the same order with the same runtime and exact size. The
+  listing with chapters is kept, the other shows "Same video as title N" on the card and can
+  be un-skipped. This does not depend on the extras policy, and DVDs are unaffected.
+- Tracks waiting to be ripped now show their size, chapter count and source playlist or clip
+  on the dashboard card, so two tracks of the same length can be told apart before the rip.
+  The review page shows the source too.
+
+### Fixed
+
+- The resolution badge (4K, 1080p, 480p) now appears on tracks. MakeMKV 2.0 reports the frame
+  size on a title's video stream, where Engram did not look for it, so the badge was missing
+  and the movie review list showed every title's resolution as "Unknown".
+
 ## [0.46.2] - 2026-12-05
 
 _Highlights: the MakeMKV Flatpak works on Linux, TheDiscDB episode names stay right when ripping from a backup, an audio match that contradicts TheDiscDB goes to review instead of being filed, the dashboard fits phones held upright, and naming formats no longer leave a stray hyphen._

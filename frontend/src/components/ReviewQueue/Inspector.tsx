@@ -195,6 +195,7 @@ export function Inspector({
                     <div style={{ ...monoFaint, marginTop: 3 }}>
                         {formatDuration(title.duration_seconds)} · {formatSize(title.file_size_bytes)}
                         {title.video_resolution ? ` · ${title.video_resolution}` : ''} · {title.chapter_count} chapters
+                        {title.source_filename ? ` · ${title.source_filename}` : ''}
                         {matchLanguage ? ` · matched in ${matchLanguage}` : ''}
                     </div>
                     <PlayerControls title={title} />

@@ -199,6 +199,8 @@ class TitleResponse(BaseModel):
     match_details: str | None = None
     state: str = "pending"
     video_resolution: str | None = None
+    # MakeMKV's source playlist or clip for the title (e.g. "00802.mpls")
+    source_filename: str | None = None
     edition: str | None = None
     conflict_resolution: str | None = None
     existing_file_path: str | None = None

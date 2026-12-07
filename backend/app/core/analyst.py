@@ -7,6 +7,7 @@ optionally enhanced by TMDB lookup signals.
 import itertools
 import logging
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from app.models.disc_job import ContentType
@@ -248,6 +249,98 @@ def _content_key(t: "TitleInfo") -> tuple:
     if t.size_bytes:
         return ("size", t.duration_seconds, t.size_bytes)
     return ("title", t.index)
+
+
+def _clip_sequence(segment_map: str) -> tuple[int, ...]:
+    """A MakeMKV segment map ("1,2,3" or "1-3,4") as clip numbers in play order.
+
+    Empty when the map is missing or malformed. Unlike ``_parse_segment_map``
+    the order is kept: an obfuscated disc's decoy playlists play the feature's
+    own clips shuffled.
+    """
+    clips: list[int] = []
+    for part in segment_map.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            if "-" in part:
+                lo, hi = part.split("-", 1)
+                clips.extend(range(int(lo), int(hi) + 1))
+            else:
+                clips.append(int(part))
+        except ValueError:
+            return ()
+    return tuple(clips)
+
+
+# Two listings of one video are both MakeMKV whole-second readings of it
+_DUPLICATE_DURATION_TOLERANCE_SECONDS = 2
+
+
+def find_duplicate_titles(
+    titles: list["TitleInfo"],
+    *,
+    exclude: Collection[int] = (),
+    prefer: Collection[int] = (),
+) -> dict[int, int]:
+    """Blu-ray titles that are a second listing of another title's video.
+
+    Returns ``{redundant_index: kept_index}``. A disc often lists an episode
+    twice: as the playlist its menu plays (``00802.mpls``, with chapters) and as
+    the bare clip that playlist plays (``00047.m2ts``, without). MakeMKV reports
+    both, and ripping both costs the episode's size and rip time a second time
+    for a file that can only collide with the first.
+
+    Two titles are the same video only when all three agree: the clips they
+    play, in order (TINFO 26; clip numbers are global on a Blu-ray), the exact
+    byte size, and the runtime. None is enough alone:
+
+    * playlists cut from one shared clip by in/out points list the same clip
+      but differ in runtime;
+    * an obfuscated disc's decoy playlists play the feature's clips shuffled,
+      with the same total runtime and size;
+    * a DVD's segment map lists cells local to each title, so DVD titles (and
+      anything else not sourced from an .mpls/.m2ts) never take part.
+
+    One title of each group is kept: a ``prefer`` title (one TheDiscDB typed)
+    first, then the most chapters, then a playlist over a bare clip, then the
+    lowest index. ``exclude`` titles (already decided, such as a Play All) are
+    neither skipped nor kept on another title's behalf.
+    """
+    same_clips_and_size: dict[tuple, list[TitleInfo]] = {}
+    for t in titles:
+        if t.index in exclude or not t.size_bytes or not t.duration_seconds:
+            continue
+        if not t.source_filename.lower().endswith((".mpls", ".m2ts")):
+            continue
+        clips = _clip_sequence(t.segment_map)
+        if clips:
+            same_clips_and_size.setdefault((clips, t.size_bytes), []).append(t)
+
+    def rank(t: "TitleInfo") -> tuple:
+        is_playlist = t.source_filename.lower().endswith(".mpls")
+        return (t.index not in prefer, -t.chapter_count, not is_playlist, t.index)
+
+    duplicates: dict[int, int] = {}
+    for candidates in same_clips_and_size.values():
+        # Best first, so a title is kept unless a better one shares its runtime
+        kept: list[TitleInfo] = []
+        for t in sorted(candidates, key=rank):
+            twin = next(
+                (
+                    k
+                    for k in kept
+                    if abs(k.duration_seconds - t.duration_seconds)
+                    <= _DUPLICATE_DURATION_TOLERANCE_SECONDS
+                ),
+                None,
+            )
+            if twin is None:
+                kept.append(t)
+            else:
+                duplicates[t.index] = twin.index
+    return duplicates
 
 
 @dataclass

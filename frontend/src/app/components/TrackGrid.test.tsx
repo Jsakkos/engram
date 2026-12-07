@@ -189,3 +189,82 @@ describe("TrackGrid: auto-skipped short tracks", () => {
     expect(screen.getByText("SKIPPED, WILL NOT RIP")).toBeInTheDocument();
   });
 });
+
+describe("TrackGrid: auto-skipped duplicate tracks", () => {
+  const duplicate = (id: string, of: number, source: string) =>
+    makeTrack({
+      id,
+      state: "skipped",
+      autoSkipReason: `Same video as title ${of} (${source})`,
+      duplicateOf: of,
+    });
+
+  it("counts duplicates apart from short tracks", () => {
+    render(
+      <TrackGrid
+        onUnskipTrack={() => {}}
+        tracks={[
+          makeTrack({ id: "1", state: "pending" }),
+          makeTrack({ id: "3", state: "skipped", autoSkipReason: "Short track (4m)" }),
+          duplicate("5", 1, "00802.mpls"),
+          duplicate("6", 4, "00800.mpls"),
+        ]}
+      />,
+    );
+    expect(screen.getByTestId("auto-skip-note")).toHaveTextContent(
+      "Auto-skipped 1 short track (extras policy: skip) and 2 duplicate tracks " +
+        "(same video as another track). Un-skip any you want ripped.",
+    );
+    expect(screen.getByTestId("auto-skip-reason-5")).toHaveTextContent(
+      "Same video as title 1 (00802.mpls)",
+    );
+    expect(screen.getByTestId("unskip-track-5")).toBeInTheDocument();
+  });
+
+  it("does not blame the extras policy when only duplicates were skipped", () => {
+    render(<TrackGrid tracks={[duplicate("5", 1, "00802.mpls")]} />);
+    expect(screen.getByTestId("auto-skip-note")).toHaveTextContent(
+      "Auto-skipped 1 duplicate track (same video as another track).",
+    );
+    expect(screen.getByTestId("auto-skip-note")).not.toHaveTextContent("extras policy");
+  });
+});
+
+describe("TrackGrid: facts on an unripped track", () => {
+  const playlist = {
+    fileSizeBytes: 32_265_867_264,
+    chapterCount: 9,
+    sourceFilename: "00802.mpls",
+  };
+
+  it("shows size, chapters and source while the track is still to be ripped", () => {
+    render(
+      <TrackGrid
+        tracks={[
+          makeTrack({ id: "1", state: "pending", ...playlist }),
+          // The bare clip of the same episode: no chapters to show
+          makeTrack({
+            id: "5",
+            state: "skipped",
+            fileSizeBytes: 32_265_867_264,
+            sourceFilename: "00047.m2ts",
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByTestId("track-facts-1")).toHaveTextContent(
+      "30.0 GB · 9 chapters · 00802.mpls",
+    );
+    expect(screen.getByTestId("track-facts-5")).toHaveTextContent("30.0 GB · 00047.m2ts");
+  });
+
+  it("leaves a ripped track to its filename and match", () => {
+    render(<TrackGrid tracks={[makeTrack({ id: "1", state: "matched", ...playlist })]} />);
+    expect(screen.queryByTestId("track-facts-1")).not.toBeInTheDocument();
+  });
+
+  it("renders no empty line when the scan gave nothing", () => {
+    render(<TrackGrid tracks={[makeTrack({ id: "1", state: "pending" })]} />);
+    expect(screen.queryByTestId("track-facts-1")).not.toBeInTheDocument();
+  });
+});

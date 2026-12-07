@@ -331,6 +331,48 @@ describe('transformJobToDiscData: auto-skipped short tracks', () => {
     ]);
     expect(disc.tracks?.[0].autoSkipReason).toBeUndefined();
   });
+
+  it('does not mark a short track as a duplicate', () => {
+    const disc = transformJobToDiscData(makeJob({ state: 'ripping' }), [
+      makeTitle('skipped', 1, { match_details: AUTO }),
+    ]);
+    expect(disc.tracks?.[0].duplicateOf).toBeUndefined();
+  });
+});
+
+describe('transformJobToDiscData: auto-skipped duplicate tracks', () => {
+  const DUPLICATE = JSON.stringify({
+    reason: 'Same video as title 1 (00802.mpls)',
+    skipped: true,
+    auto_skipped: true,
+    duplicate_of: 1,
+  });
+
+  it('carries the reason and the title it repeats', () => {
+    const disc = transformJobToDiscData(makeJob({ state: 'ripping' }), [
+      makeTitle('skipped', 5, { match_details: DUPLICATE, source_filename: '00047.m2ts' }),
+    ]);
+    expect(disc.tracks?.[0].autoSkipReason).toBe('Same video as title 1 (00802.mpls)');
+    expect(disc.tracks?.[0].duplicateOf).toBe(1);
+    expect(disc.tracks?.[0].sourceFilename).toBe('00047.m2ts');
+  });
+
+  it('keeps title 0 as the duplicated title', () => {
+    const ofZero = JSON.stringify({ skipped: true, auto_skipped: true, duplicate_of: 0 });
+    const disc = transformJobToDiscData(makeJob({ state: 'ripping' }), [
+      makeTitle('skipped', 5, { match_details: ofZero }),
+    ]);
+    expect(disc.tracks?.[0].duplicateOf).toBe(0);
+    expect(disc.tracks?.[0].autoSkipReason).toBe('Same video as title 0');
+  });
+
+  it('clears once un-skipped', () => {
+    const disc = transformJobToDiscData(makeJob({ state: 'ripping' }), [
+      makeTitle('pending', 5, { match_details: DUPLICATE }),
+    ]);
+    expect(disc.tracks?.[0].autoSkipReason).toBeUndefined();
+    expect(disc.tracks?.[0].duplicateOf).toBeUndefined();
+  });
 });
 
 describe('withoutIdentityReview — heuristic-only mode', () => {

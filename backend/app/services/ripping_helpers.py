@@ -285,5 +285,9 @@ def build_title_list(titles, *, include_video_resolution: bool = False) -> list[
         }
         if include_video_resolution and hasattr(t, "video_resolution") and t.video_resolution:
             entry["video_resolution"] = t.video_resolution
+        # The playlist or clip the title comes from (e.g. "00802.mpls"): what a
+        # "Same video as title N" skip reason refers to.
+        if getattr(t, "source_filename", None):
+            entry["source_filename"] = t.source_filename
         result.append(entry)
     return result

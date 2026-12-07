@@ -295,7 +295,8 @@ are not affected. Skipped tracks stay on the dashboard card with the reason, and
 Anything that slips through is still caught after ripping, when its length is checked
 against the episode runtimes and it is discarded as an extra.
 
-With `"keep"` or `"ask"`, every track is ripped so extras can be filed or reviewed.
+With `"keep"` or `"ask"`, every track is ripped so extras can be filed or reviewed
+(apart from [duplicate titles](#duplicate-titles)).
 
 #### Movie discs
 
@@ -318,6 +319,20 @@ Under `"skip"`, a title is skipped before ripping when:
 
 As with TV, skipped titles stay on the dashboard card with the reason and can be
 **UN-SKIP**ped until the rip reaches them.
+
+#### Duplicate titles
+
+Whatever the policy, a Blu-ray title that is a second listing of another title's
+video is skipped **before ripping**. Many discs list an episode twice: as the
+playlist the menu plays (`00802.mpls`, with chapters) and as the bare clip that
+playlist plays (`00047.m2ts`, without). MakeMKV reports both, and ripping both
+copies the episode twice.
+
+Two titles count as one video only when they play the same clips in the same
+order and have the same runtime and the same exact size. The listing with chapters
+is kept, or the one TheDiscDB names when it knows the disc. The other stays on the
+dashboard card as "Same video as title N" and can be **UN-SKIP**ped like any
+skipped track. DVD titles are never compared this way.
 
 ### Import Watch Folder
 

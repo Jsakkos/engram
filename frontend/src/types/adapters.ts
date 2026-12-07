@@ -302,10 +302,11 @@ function transformDiscTitleToTrack(title: DiscTitle, _job: Job): Track {
     expectedSizeBytes: title.expected_size_bytes || undefined,
     actualSizeBytes: title.actual_size_bytes || undefined,
     chapterCount: title.chapter_count || undefined,
+    sourceFilename: title.source_filename || undefined,
 
     // Error info (from WebSocket error_message or match_details.reason for FAILED titles)
     errorMessage: title.error_message || extractErrorReason(title) || undefined,
-    autoSkipReason: extractAutoSkipReason(title, trackState),
+    ...extractAutoSkip(title, trackState),
   };
 }
 
@@ -327,7 +328,8 @@ interface MatchDetails {
   episode?: string;
   reason?: string;
   method?: string;       // e.g. "full_transcription" for the whole-file fallback
-  auto_skipped?: boolean; // skipped pre-rip as too short to be an episode
+  auto_skipped?: boolean; // skipped pre-rip: too short to be an episode, or a duplicate
+  duplicate_of?: number;  // with auto_skipped: the title index this one repeats
 }
 
 function extractErrorReason(title: DiscTitle): string | null {
@@ -335,13 +337,24 @@ function extractErrorReason(title: DiscTitle): string | null {
   return parseMatchDetails(title).reason || null;
 }
 
-/** The backend's reason for skipping a too-short track before the rip. Gated on
- *  the SKIPPED state: an un-skip broadcast carries no match_details, so the
- *  merged title keeps the stale flag after the track returns to PENDING. */
-function extractAutoSkipReason(title: DiscTitle, trackState: TrackState): string | undefined {
-  if (trackState !== 'skipped') return undefined;
+/** The backend's reason for skipping a track before the rip (too short, or a
+ *  second listing of another track's video). Gated on the SKIPPED state: an
+ *  un-skip broadcast carries no match_details, so the merged title keeps the
+ *  stale flag after the track returns to PENDING. */
+function extractAutoSkip(
+  title: DiscTitle,
+  trackState: TrackState,
+): Pick<Track, 'autoSkipReason' | 'duplicateOf'> {
+  if (trackState !== 'skipped') return {};
   const details = parseMatchDetails(title);
-  return details.auto_skipped ? details.reason || 'Too short to be an episode' : undefined;
+  if (!details.auto_skipped) return {};
+  if (typeof details.duplicate_of === 'number') {
+    return {
+      autoSkipReason: details.reason || `Same video as title ${details.duplicate_of}`,
+      duplicateOf: details.duplicate_of,
+    };
+  }
+  return { autoSkipReason: details.reason || 'Too short to be an episode' };
 }
 
 function extractMatchCandidates(title: DiscTitle): MatchCandidate[] | undefined {

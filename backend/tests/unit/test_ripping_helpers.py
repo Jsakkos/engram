@@ -241,6 +241,21 @@ def test_build_title_list_keeps_an_auto_skipped_rows_state_and_reason():
     assert entry["match_details"] == short.match_details
 
 
+@pytest.mark.unit
+def test_build_title_list_names_the_source_playlist_or_clip():
+    """A "Same video as title 1 (00802.mpls)" skip reason names a source file,
+    so the dashboard needs each row's own to make sense of it."""
+    playlist = DiscTitle(
+        id=1, job_id=1, title_index=1, duration_seconds=3437, source_filename="00802.mpls"
+    )
+    dvd_title = DiscTitle(id=2, job_id=1, title_index=2, duration_seconds=1320)
+
+    by_index = {e["title_index"]: e for e in build_title_list([playlist, dvd_title])}
+
+    assert by_index[1]["source_filename"] == "00802.mpls"
+    assert "source_filename" not in by_index[2]
+
+
 # --- MakeMKV output names without a "_tNN" suffix (#958) -----------------
 #
 # MakeMKV's output name comes from a user-editable template (default

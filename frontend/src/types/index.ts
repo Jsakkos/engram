@@ -108,6 +108,8 @@ export interface DiscTitle {
     match_stage?: string;
     match_progress?: number;
     video_resolution?: string;
+    /** MakeMKV's source playlist or clip for the title, e.g. "00802.mpls". */
+    source_filename?: string | null;
     edition?: string;
     match_details?: string | { runner_ups?: Array<{ episode: string; confidence: number }> } | null;
     state: TitleState;
@@ -222,6 +224,7 @@ export interface TitlesDiscovered {
         file_size_bytes: number;
         chapter_count: number;
         video_resolution?: string;
+        source_filename?: string;
     }>;
     content_type: ContentType;
     detected_title?: string;
