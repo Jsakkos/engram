@@ -2765,3 +2765,58 @@ class TestOnDiscDialogueFallback:
 
         extract.assert_not_called()
         assert json.loads(t.match_details)["error"] == "subtitle_download_failed"
+
+    async def test_extraction_holds_match_semaphore_then_releases_before_ai(
+        self, monkeypatch, tmp_path
+    ):
+        """OCR is match work: bounded by max_concurrent_matches, released before the AI call."""
+        self._patch_ai_config(monkeypatch)
+        coord = _make_coord()
+        events: list[str] = []
+        coord._match_semaphore = MagicMock(
+            acquire=AsyncMock(side_effect=lambda: events.append("acquire")),
+            release=MagicMock(side_effect=lambda: events.append("release")),
+        )
+        dialogue = self._dialogue()
+
+        def extract(*a, **k):
+            events.append("extract")
+            return dialogue
+
+        monkeypatch.setattr("app.matcher.embedded_subtitles.extract_on_disc_dialogue", extract)
+
+        async def ai(*a, **k):
+            events.append("ai")
+            return {"llm_suggestion": {"episode": 2}}
+
+        coord._llm_fallback_without_subtitles = AsyncMock(side_effect=ai)
+
+        enriched = await coord._llm_fallback_from_on_disc_dialogue(
+            1, 2, tmp_path / "x.mkv", "Some Show", 1
+        )
+
+        assert events == ["acquire", "extract", "release", "ai"]
+        coord._llm_fallback_without_subtitles.assert_awaited_once()
+        assert coord._llm_fallback_without_subtitles.await_args.kwargs["transcript"] == (
+            self.ON_DISC
+        )
+        assert enriched["transcript_source"] == "on_disc_subtitles"
+
+    async def test_extraction_failure_still_releases_match_semaphore(self, monkeypatch, tmp_path):
+        self._patch_ai_config(monkeypatch)
+        coord = _make_coord()
+        coord._match_semaphore = MagicMock(acquire=AsyncMock(), release=MagicMock())
+
+        def extract(*a, **k):
+            raise RuntimeError("ocr blew up")
+
+        monkeypatch.setattr("app.matcher.embedded_subtitles.extract_on_disc_dialogue", extract)
+        coord._llm_fallback_without_subtitles = AsyncMock()
+
+        assert (
+            await coord._llm_fallback_from_on_disc_dialogue(1, 2, tmp_path / "x.mkv", "Show", 1)
+            is None
+        )
+        coord._match_semaphore.acquire.assert_awaited_once()
+        coord._match_semaphore.release.assert_called_once()
+        coord._llm_fallback_without_subtitles.assert_not_awaited()

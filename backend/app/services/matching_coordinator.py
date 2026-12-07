@@ -1625,9 +1625,20 @@ class MatchingCoordinator:
             from app.matcher.embedded_subtitles import extract_on_disc_dialogue
             from app.matcher.llm_episode_matcher import MIN_TRANSCRIPT_CHARS
 
-            dialogue = await asyncio.to_thread(
-                extract_on_disc_dialogue, file_path, min_chars=MIN_TRANSCRIPT_CHARS
-            )
+            # Extraction runs ffmpeg/tesseract and can write hundreds of PNGs:
+            # bound it by max_concurrent_matches like any other match work. The
+            # semaphore is released before the AI call below, which takes it again.
+            acquired = False
+            try:
+                if self._match_semaphore is not None:
+                    await self._match_semaphore.acquire()
+                    acquired = True
+                dialogue = await asyncio.to_thread(
+                    extract_on_disc_dialogue, file_path, min_chars=MIN_TRANSCRIPT_CHARS
+                )
+            finally:
+                if acquired and self._match_semaphore is not None:
+                    self._match_semaphore.release()
         except Exception as e:  # extraction is best-effort; today's path follows
             logger.warning(
                 f"[MATCH] Title {title_id} (Job {job_id}): on-disc subtitle extraction "

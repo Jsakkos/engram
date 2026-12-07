@@ -1,12 +1,12 @@
 """Hermetic tests for on-disc subtitle dialogue extraction (SPEC-052).
 
-ffprobe/ffmpeg are faked through ``subprocess.run``; the OCR test puts a fake
-``tesseract`` script on PATH. No real media, no network.
+ffprobe, ffmpeg and tesseract are all faked through ``subprocess.run``; OCR
+tests also fake ``shutil.which`` so tesseract "is installed". No fake binary is
+put on PATH (an extensionless shell script cannot run on Windows CI). No real
+media, no network.
 """
 
 import json
-import os
-import stat
 import subprocess
 from pathlib import Path
 
@@ -34,7 +34,11 @@ def _probe_json(*streams: dict) -> str:
 
 
 class FakeTools:
-    """Dispatches ffprobe/ffmpeg commands; anything else runs for real."""
+    """Dispatches ffprobe/ffmpeg/tesseract commands; anything else runs for real.
+
+    ``tesseract --list-langs`` reports ``eng`` and ``spa``; an OCR call 'reads'
+    a distinct line of dialogue from every frame (``LINE`` + frame basename).
+    """
 
     def __init__(self, *, probe: str, srt: str = "", frames: int = 0, rc: int = 0):
         self.probe = probe
@@ -42,14 +46,22 @@ class FakeTools:
         self.frames = frames
         self.rc = rc
         self.calls: list[list[str]] = []
+        self.timeouts: list[float | None] = []
         self.render_dirs: list[Path] = []
 
     def __call__(self, cmd, *args, **kwargs):
         cmd = [str(c) for c in cmd]
         tool = Path(cmd[0]).name
-        if tool not in ("ffprobe", "ffmpeg"):
+        if tool not in ("ffprobe", "ffmpeg", "tesseract"):
             return _REAL_RUN(cmd, *args, **kwargs)
         self.calls.append(cmd)
+        self.timeouts.append(kwargs.get("timeout"))
+        if tool == "tesseract":
+            if "--list-langs" in cmd:
+                out = 'List of available languages in "/fake/" (2):\neng\nspa\n'
+                return subprocess.CompletedProcess(cmd, 0, out, "")
+            frame = Path(cmd[1]).stem
+            return subprocess.CompletedProcess(cmd, 0, f"{LINE.capitalize()} {frame}\n", "")
         if self.rc:
             return subprocess.CompletedProcess(cmd, self.rc, "", "boom")
         if tool == "ffprobe":
@@ -71,29 +83,21 @@ class FakeTools:
     def ffmpeg_calls(self) -> list[list[str]]:
         return [c for c in self.calls if Path(c[0]).name == "ffmpeg"]
 
+    def ocr_calls(self) -> list[list[str]]:
+        """tesseract invocations that OCR a frame (not ``--list-langs``)."""
+        return [c for c in self.calls if Path(c[0]).name == "tesseract" and "--list-langs" not in c]
+
 
 @pytest.fixture
-def fake_tesseract(tmp_path, monkeypatch):
-    """A ``tesseract`` on PATH that 'reads' a distinct line from every frame."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "tesseract.log"
-    script = bin_dir / "tesseract"
-    script.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = "--list-langs" ]; then\n'
-        "  echo 'List of available languages in \"/fake/\" (2):'\n"
-        "  echo eng\n"
-        "  echo spa\n"
-        "  exit 0\n"
-        "fi\n"
-        f'echo "$1 $*" >> "{log}"\n'
-        'b=$(basename "$1" .png)\n'
-        f'echo "{LINE.capitalize()} $b"\n'
+def fake_tesseract(monkeypatch):
+    """tesseract 'is installed': ``shutil.which`` finds it, and FakeTools answers it.
+
+    Each test installs its own FakeTools (with its own probe), which handles the
+    tesseract calls and records them; assert on ``FakeTools.ocr_calls()``.
+    """
+    monkeypatch.setattr(
+        es.shutil, "which", lambda name: "tesseract" if name == "tesseract" else None
     )
-    script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-    return log
 
 
 def _install(monkeypatch, fake: FakeTools) -> FakeTools:
@@ -151,9 +155,9 @@ class TestExtractOnDiscDialogue:
         assert result is not None
         assert result.method == "ocr"
         assert result.stream_index == 4
-        ocr_calls = fake_tesseract.read_text().splitlines()
+        ocr_calls = fake.ocr_calls()
         assert 0 < len(ocr_calls) <= es.MAX_OCR_FRAMES
-        assert all("-l spa --psm 6" in c for c in ocr_calls)
+        assert all(c[-4:] == ["-l", "spa", "--psm", "6"] for c in ocr_calls)
         render = next(c for c in fake.ffmpeg_calls() if "-filter_complex" in c)
         assert render[render.index("-frames:v") + 1] == str(es.MAX_OCR_FRAMES)
         assert render[render.index("-fps_mode") + 1] == "vfr"
@@ -232,6 +236,7 @@ class TestExtractOnDiscDialogue:
         monkeypatch.setattr(es.shutil, "which", lambda name: None)
         assert extract_on_disc_dialogue(tmp_path / "ep.mkv") is None
         assert fake.ffmpeg_calls() == []  # nothing rendered without an OCR engine
+        assert [c for c in fake.calls if Path(c[0]).name == "tesseract"] == []
 
     def test_tagged_language_without_ocr_data_is_skipped(
         self, monkeypatch, tmp_path, fake_tesseract
@@ -300,3 +305,69 @@ class TestExtractOnDiscDialogue:
         assert [p for p in home.rglob("*") if p.is_file()] == []
         assert list(scratch.iterdir()) == []
         assert list(work.iterdir()) == []
+
+
+@pytest.mark.unit
+class TestOcrDeadline:
+    """The OCR-stage deadline bounds every call, not only the gaps between them."""
+
+    def test_deadline_expired_on_entry_runs_no_ocr_work(
+        self, monkeypatch, tmp_path, fake_tesseract
+    ):
+        monkeypatch.setattr(es, "OCR_SOFT_DEADLINE_SECONDS", 0)
+        fake = _install(
+            monkeypatch,
+            FakeTools(
+                probe=_probe_json(
+                    {"index": 4, "codec_name": "dvd_subtitle", "tags": {"language": "spa"}}
+                ),
+                frames=40,
+            ),
+        )
+        assert extract_on_disc_dialogue(tmp_path / "ep.mkv") is None
+        assert fake.ffmpeg_calls() == []
+        assert fake.ocr_calls() == []
+
+    def test_expired_deadline_inside_stream_makes_no_subprocess_call(self, monkeypatch, tmp_path):
+        fake = _install(monkeypatch, FakeTools(probe=_probe_json(), frames=40))
+        stream = es._SubStream(4, "dvd_subtitle", "es")
+        lines = es._ocr_bitmap_stream(
+            tmp_path / "ep.mkv",
+            stream,
+            ffmpeg_path="ffmpeg",
+            ffprobe_path="ffprobe",
+            tesseract="tesseract",
+            lang="spa",
+            window_seconds=300,
+            deadline=es.time.monotonic() - 1,
+            name="ep.mkv",
+        )
+        assert lines == []
+        assert fake.calls == []
+
+    def test_call_timeouts_are_bounded_by_remaining_budget(self, monkeypatch, tmp_path):
+        now = 1000.0
+        monkeypatch.setattr(es.time, "monotonic", lambda: now)
+        fake = _install(monkeypatch, FakeTools(probe=_probe_json(), frames=5))
+        stream = es._SubStream(4, "dvd_subtitle", "es")
+        lines = es._ocr_bitmap_stream(
+            tmp_path / "ep.mkv",
+            stream,
+            ffmpeg_path="ffmpeg",
+            ffprobe_path="ffprobe",
+            tesseract="tesseract",
+            lang="spa",
+            window_seconds=300,
+            deadline=now + 7.5,
+            name="ep.mkv",
+        )
+        assert len(lines) == 5
+        # copy, canvas probe, render, then one OCR call per frame.
+        assert len(fake.calls) == 3 + 5
+        assert fake.timeouts == [7.5] * len(fake.calls)
+
+    def test_no_deadline_keeps_fixed_timeouts(self, monkeypatch, tmp_path):
+        fake = _install(monkeypatch, FakeTools(probe=_probe_json()))
+        assert es._run_quiet(["ffmpeg", "-version"], "probe", "ep.mkv")
+        assert es._ocr_frame("tesseract", tmp_path / "fr_0001.png", "spa")
+        assert fake.timeouts == [es.CALL_TIMEOUT_SECONDS, es.CALL_TIMEOUT_SECONDS]

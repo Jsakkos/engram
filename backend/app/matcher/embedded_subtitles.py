@@ -15,7 +15,8 @@ Text streams (SubRip, ASS, mov_text, WebVTT) are converted by ffmpeg. Bitmap
 streams (DVD VobSub, Blu-ray PGS) are rendered to PNG frames and OCR'd with
 ``tesseract`` when it is installed; without it that stage is skipped with a
 warning. All work is bounded: a time window, a frame cap, per-call timeouts and
-a soft deadline for the OCR loop. ``extract_on_disc_dialogue`` never raises.
+a deadline for the whole OCR stage, which also caps every OCR-stage call's
+timeout. ``extract_on_disc_dialogue`` never raises.
 """
 
 from __future__ import annotations
@@ -40,8 +41,9 @@ BITMAP_CODECS = ("dvd_subtitle", "dvdsub", "hdmv_pgs_subtitle", "pgssub")
 PROBE_TIMEOUT_SECONDS = 30
 CALL_TIMEOUT_SECONDS = 120
 MAX_OCR_FRAMES = 400
-# Soft deadline for the whole bitmap stage (all streams). Checked between
-# frames, so a single call can overrun it by at most its own timeout.
+# Deadline for the whole bitmap stage (all streams). Checked before every
+# OCR-stage call, and each call's timeout is capped at the time left, so the
+# stage cannot overrun it.
 OCR_SOFT_DEADLINE_SECONDS = 300
 # Canvas rate for rendering bitmap cues: 10 fps resolves a cue to 0.1 s.
 _RENDER_FPS = 10
@@ -295,14 +297,20 @@ def _ocr_bitmap_stream(
             "matroska",
             str(sub_file),
         ]
-        if not _run_quiet(copy_cmd, f"copy of subtitle stream {stream.index}", name):
+        if _deadline_passed(deadline, f"copy of subtitle stream {stream.index}", name):
+            return []
+        if not _run_quiet(
+            copy_cmd, f"copy of subtitle stream {stream.index}", name, deadline=deadline
+        ):
             return []
         if not sub_file.exists():
             return []
         # The canvas must match the subpicture frame, or cues placed at the
         # bottom of a larger frame (an upscaled 1080-line VobSub) fall outside
         # it. The copied stream is tiny, so this probe is cheap.
-        width, height = _canvas_size(sub_file, ffprobe_path, stream.codec_name)
+        if _deadline_passed(deadline, f"canvas probe of subtitle stream {stream.index}", name):
+            return []
+        width, height = _canvas_size(sub_file, ffprobe_path, stream.codec_name, deadline=deadline)
 
         # 2. Render each distinct cue onto a black canvas, keep the lower part
         #    of the frame, upscale and invert (dark text on white reads best).
@@ -327,7 +335,11 @@ def _ocr_bitmap_stream(
             str(MAX_OCR_FRAMES),
             str(tmp_dir / "fr_%04d.png"),
         ]
-        if not _run_quiet(render_cmd, f"render of subtitle stream {stream.index}", name):
+        if _deadline_passed(deadline, f"render of subtitle stream {stream.index}", name):
+            return []
+        if not _run_quiet(
+            render_cmd, f"render of subtitle stream {stream.index}", name, deadline=deadline
+        ):
             return []
 
         # 3. OCR every frame (mpdecimate alternates cue and blank frames, so
@@ -335,20 +347,25 @@ def _ocr_bitmap_stream(
         frames = sorted(tmp_dir.glob("fr_*.png"))[:MAX_OCR_FRAMES]
         lines: list[str] = []
         for frame in frames:
-            if time.monotonic() >= deadline:
+            if _remaining(CALL_TIMEOUT_SECONDS, deadline) <= 0:
                 logger.warning(
                     f"[EMBEDDED-SUBS] OCR deadline reached on stream {stream.index} of {name} "
                     f"after {len(lines)} cues"
                 )
                 break
-            text = _ocr_frame(tesseract, frame, lang)
+            text = _ocr_frame(tesseract, frame, lang, deadline=deadline)
             if text:
                 lines.append(text)
         return _dedupe_consecutive(lines)
 
 
-def _canvas_size(sub_file: Path, ffprobe_path: str, codec_name: str) -> tuple[int, int]:
+def _canvas_size(
+    sub_file: Path, ffprobe_path: str, codec_name: str, *, deadline: float | None = None
+) -> tuple[int, int]:
     default = _PGS_CANVAS if "pgs" in codec_name else _DVD_CANVAS
+    timeout = _remaining(PROBE_TIMEOUT_SECONDS, deadline)
+    if timeout <= 0:
+        return default
     cmd = [
         ffprobe_path,
         "-v",
@@ -362,7 +379,7 @@ def _canvas_size(sub_file: Path, ffprobe_path: str, codec_name: str) -> tuple[in
         str(sub_file),
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         streams = json.loads(result.stdout or "").get("streams") or []
         width, height = streams[0].get("width"), streams[0].get("height")
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError, IndexError):
@@ -377,7 +394,10 @@ def _canvas_size(sub_file: Path, ffprobe_path: str, codec_name: str) -> tuple[in
     return default
 
 
-def _ocr_frame(tesseract: str, frame: Path, lang: str) -> str:
+def _ocr_frame(tesseract: str, frame: Path, lang: str, *, deadline: float | None = None) -> str:
+    timeout = _remaining(CALL_TIMEOUT_SECONDS, deadline)
+    if timeout <= 0:
+        return ""
     cmd = [tesseract, str(frame), "stdout", "-l", lang, "--psm", "6"]
     try:
         result = subprocess.run(
@@ -386,7 +406,7 @@ def _ocr_frame(tesseract: str, frame: Path, lang: str) -> str:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=CALL_TIMEOUT_SECONDS,
+            timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -396,9 +416,31 @@ def _ocr_frame(tesseract: str, frame: Path, lang: str) -> str:
     return clean_text(" ".join((result.stdout or "").split()))
 
 
-def _run_quiet(cmd: list[str], what: str, name: str) -> bool:
+def _remaining(timeout: float, deadline: float | None) -> float:
+    """``timeout`` capped at the time left before ``deadline`` (never negative).
+
+    ``deadline=None`` means no deadline: the fixed ``timeout`` applies.
+    """
+    if deadline is None:
+        return timeout
+    return max(0.0, min(timeout, deadline - time.monotonic()))
+
+
+def _deadline_passed(deadline: float | None, what: str, name: str) -> bool:
+    """True (with a warning) when no time is left before ``deadline`` for ``what``."""
+    if _remaining(CALL_TIMEOUT_SECONDS, deadline) > 0:
+        return False
+    logger.warning(f"[EMBEDDED-SUBS] OCR deadline reached before {what} of {name}; skipping")
+    return True
+
+
+def _run_quiet(cmd: list[str], what: str, name: str, *, deadline: float | None = None) -> bool:
+    timeout = _remaining(CALL_TIMEOUT_SECONDS, deadline)
+    if timeout <= 0:
+        logger.warning(f"[EMBEDDED-SUBS] OCR deadline reached before {what} of {name}; skipping")
+        return False
     try:
-        result = subprocess.run(cmd, capture_output=True, timeout=CALL_TIMEOUT_SECONDS)
+        result = subprocess.run(cmd, capture_output=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as e:
         logger.warning(f"[EMBEDDED-SUBS] ffmpeg {what} of {name} failed: {type(e).__name__}")
         return False
