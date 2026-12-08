@@ -1789,8 +1789,13 @@ class IdentificationCoordinator:
             # (2005)") counts as a new name and is resolved afresh.
             if job.tmdb_id is not None and not _same_name(name, job.detected_title, job.tmdb_name):
                 logger.info(
-                    f"Job {job_id}: name '{name}' replaces '{job.detected_title}', "
-                    f"dropping TMDB identity {job.tmdb_id} ('{job.tmdb_name}') to re-resolve"
+                    "Job %s: name '%s' replaces '%s', dropping TMDB identity %s ('%s') "
+                    "to re-resolve",
+                    sanitize_log_value(job_id),
+                    sanitize_log_value(name),
+                    sanitize_log_value(job.detected_title),
+                    sanitize_log_value(job.tmdb_id),
+                    sanitize_log_value(job.tmdb_name),
                 )
                 _clear_tmdb_identity(job)
 
