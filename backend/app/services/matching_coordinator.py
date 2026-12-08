@@ -618,19 +618,18 @@ def _chromaprint_skip_reason(
     *,
     pseudonym: str | None,
     contributions_enabled: bool,
-    conjoined_hint: int | None,
-    match_details: dict | None,
 ) -> str | None:
     """Why the whole-file chromaprint is not taken now, or None to take it (#976).
 
-    The fingerprint feeds only the contribution network (the enqueue after a match
-    and the re-contribution after a review correction, which has the same gates), so
-    taking one nobody will publish ties up a match slot for nothing.
+    The fingerprint's only readers are the contribution enqueue after a match and
+    the re-contribution after a review correction, so taking one that can never be
+    uploaded ties up a match slot for nothing. A track refused for contribution as
+    matched (conjoined, half-hour numbered) is still fingerprinted: a reviewer may
+    correct it to one episode, and the re-contribution needs the fingerprint.
     """
-    if not pseudonym or not contributions_enabled:
+    # A set pseudonym is what both readers check (startup replaces an invalid one).
+    if not contributions_enabled or not pseudonym:
         return "fingerprint contributions are off"
-    if not _may_contribute_fingerprint(title.matched_episode, conjoined_hint, match_details):
-        return "this track may not be contributed"
     if _chromaprint_is_current(title, file_path):
         return "this file is already fingerprinted"
     return None
@@ -2432,8 +2431,6 @@ class MatchingCoordinator:
                             file_path,
                             pseudonym=cfg.contribution_pseudonym,
                             contributions_enabled=cfg.enable_fingerprint_contributions,
-                            conjoined_hint=conjoined_hint,
-                            match_details=result.match_details,
                         )
                         fpcalc_path = (
                             None if skip_reason else await _resolve_fpcalc_path(cfg.fpcalc_path)

@@ -10,8 +10,9 @@ All notable changes to Engram will be documented in this file.
   (DTS-HD and similar). Each time a track was re-matched, which happens several times when
   two tracks land on the same episode, Engram fingerprinted the whole file again through a
   full ffmpeg decode of about a minute, holding one of the match slots while it ran. A track
-  is now fingerprinted once per ripped file, and only when fingerprint contributions are on
-  and the track may be contributed (#976).
+  is now fingerprinted once per ripped file, and only when fingerprint contributions are on.
+  Tracks matched while contributions were off are not fingerprinted later when you turn
+  them on (#976).
 - A TV Blu-ray that lists an episode twice (the playlist and the bare clip it plays, as on
   Game of Thrones season 1) now rips that episode once. Both copies used to rip, match the
   same episode and turn into a conflict. The copy with the same clips, or the same length

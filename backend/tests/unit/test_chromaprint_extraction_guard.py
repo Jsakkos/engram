@@ -31,8 +31,6 @@ def _reason(title, file_path, **overrides):
     kwargs = {
         "pseudonym": PSEUDONYM,
         "contributions_enabled": True,
-        "conjoined_hint": None,
-        "match_details": {"score": 0.9},
     }
     kwargs.update(overrides)
     return _chromaprint_skip_reason(title, file_path, **kwargs)
@@ -84,8 +82,8 @@ class TestChromaprintSkipReason:
     def test_contributions_disabled_skips(self, ripped):
         assert _reason(_title(), ripped, contributions_enabled=False) is not None
 
-    def test_conjoined_track_skips(self, ripped):
-        assert _reason(_title(), ripped, conjoined_hint=2) is not None
-
-    def test_combined_code_skips(self, ripped):
-        assert _reason(_title(matched_episode="S01E01-E02"), ripped) is not None
+    def test_track_refused_for_contribution_is_still_fingerprinted(self, ripped):
+        # A conjoined or half-hour-numbered match is not contributed as matched,
+        # but a reviewer may correct it to one episode, and the re-contribution
+        # (contribution_correction) needs this fingerprint.
+        assert _reason(_title(matched_episode="S01E01-E02"), ripped) is None
