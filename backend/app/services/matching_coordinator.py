@@ -13,7 +13,7 @@ import time
 import weakref
 from collections import defaultdict
 from collections.abc import Coroutine
-from datetime import UTC
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -590,6 +590,50 @@ def _may_fingerprint(plan: AudioPlan) -> bool:
     the dub's fingerprint under an episode every lookup sends English for (#241).
     """
     return follows_auto_pick(plan)
+
+
+def _chromaprint_is_current(title: "DiscTitle", file_path: Path) -> bool:
+    """Whether the stored fingerprint was taken from this file as it now stands.
+
+    The conflict ladder re-matches a track several times, and every pass that lands
+    MATCHED reached the extraction again: a DTS-HD track costs a full ffmpeg decode
+    each time (#976). A file written after the extraction (a re-rip under the same
+    name) is fingerprinted afresh.
+    """
+    extracted_at = getattr(title, "chromaprint_extracted_at", None)
+    if not (getattr(title, "chromaprint_blob", None) and extracted_at):
+        return False
+    if extracted_at.tzinfo is None:  # SQLite hands datetimes back naive
+        extracted_at = extracted_at.replace(tzinfo=UTC)
+    try:
+        modified = datetime.fromtimestamp(file_path.stat().st_mtime, tz=UTC)
+    except OSError:
+        return False
+    return modified <= extracted_at
+
+
+def _chromaprint_skip_reason(
+    title: "DiscTitle",
+    file_path: Path,
+    *,
+    pseudonym: str | None,
+    contributions_enabled: bool,
+    conjoined_hint: int | None,
+    match_details: dict | None,
+) -> str | None:
+    """Why the whole-file chromaprint is not taken now, or None to take it (#976).
+
+    The fingerprint feeds only the contribution network (the enqueue after a match
+    and the re-contribution after a review correction, which has the same gates), so
+    taking one nobody will publish ties up a match slot for nothing.
+    """
+    if not pseudonym or not contributions_enabled:
+        return "fingerprint contributions are off"
+    if not _may_contribute_fingerprint(title.matched_episode, conjoined_hint, match_details):
+        return "this track may not be contributed"
+    if _chromaprint_is_current(title, file_path):
+        return "this file is already fingerprinted"
+    return None
 
 
 def _apply_language_review(title: "DiscTitle") -> bool:
@@ -2379,15 +2423,31 @@ class MatchingCoordinator:
 
                     # Phase 1: extract chromaprint fingerprint (best-effort; failure does not block match)
                     try:
-                        from datetime import datetime
-
                         from app.matcher.chromaprint_extractor import ChromaprintExtractor
                         from app.services.config_service import get_config
 
                         cfg = await get_config()
-                        fpcalc_path = await _resolve_fpcalc_path(cfg.fpcalc_path)
-                        fingerprint_plan = await asyncio.to_thread(_plan_file_audio, file_path)
-                        if fpcalc_path and not _may_fingerprint(fingerprint_plan):
+                        skip_reason = _chromaprint_skip_reason(
+                            title,
+                            file_path,
+                            pseudonym=cfg.contribution_pseudonym,
+                            contributions_enabled=cfg.enable_fingerprint_contributions,
+                            conjoined_hint=conjoined_hint,
+                            match_details=result.match_details,
+                        )
+                        fpcalc_path = (
+                            None if skip_reason else await _resolve_fpcalc_path(cfg.fpcalc_path)
+                        )
+                        fingerprint_plan = (
+                            await asyncio.to_thread(_plan_file_audio, file_path)
+                            if fpcalc_path
+                            else None
+                        )
+                        if skip_reason:
+                            logger.debug(
+                                f"Skipping chromaprint for title {title.id}: {skip_reason}"
+                            )
+                        elif fpcalc_path and not _may_fingerprint(fingerprint_plan):
                             logger.info(
                                 f"Skipping chromaprint for title {title.id}: the disc's "
                                 "default audio is not the stream matching used"

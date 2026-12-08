@@ -4,6 +4,15 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Matching no longer stalls for minutes per track on discs whose audio fpcalc cannot decode
+  (DTS-HD and similar). Each time a track was re-matched, which happens several times when
+  two tracks land on the same episode, Engram fingerprinted the whole file again through a
+  full ffmpeg decode of about a minute, holding one of the match slots while it ran. A track
+  is now fingerprinted once per ripped file, and only when fingerprint contributions are on
+  and the track may be contributed (#976).
+
 ## [0.46.2] - 2026-12-05
 
 _Highlights: the MakeMKV Flatpak works on Linux, TheDiscDB episode names stay right when ripping from a backup, an audio match that contradicts TheDiscDB goes to review instead of being filed, the dashboard fits phones held upright, and naming formats no longer leave a stray hyphen._
