@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ReviewQueue from './ReviewQueue';
@@ -339,7 +339,9 @@ describe('ReviewQueue disc info (#977)', () => {
         renderPage();
         const strip = await screen.findByTestId('season-picker-disc-info');
         // Same panel as the picker, so the user reads it while choosing.
-        expect(strip.parentElement?.parentElement).toContainElement(screen.getByLabelText('Season'));
+        const panel = screen.getByTestId('season-picker-panel');
+        expect(within(panel).getByTestId('season-picker-disc-info')).toBe(strip);
+        expect(within(panel).getByLabelText('Season')).toBeInTheDocument();
         expect(strip).toHaveTextContent('#1');
         expect(strip).toHaveTextContent('FRASIER_D3');
         expect(strip).toHaveTextContent('…/Frasier/Disc 3');

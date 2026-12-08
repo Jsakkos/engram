@@ -1303,7 +1303,7 @@ function ReviewQueue() {
                                 Season &#8212; not detected for this job; pick one to load its episode list
                             </SvLabel>
                         </div>
-                        <SvPanel pad={14}>
+                        <SvPanel pad={14} testid="season-picker-panel">
                             {/* The disc's identity sits beside the choice it
                                 informs: picking a season blind is #977. */}
                             <div style={{ marginBottom: 12 }}>
