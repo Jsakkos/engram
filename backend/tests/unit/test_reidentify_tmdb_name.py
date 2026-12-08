@@ -134,3 +134,19 @@ class TestExplicitTmdbIdUpdatesTmdbName:
         await _coord().re_identify(job_id, "Some Show", "tv", season=2, tmdb_id=555)
 
         assert (await _get(job_id)).tmdb_name == "Some Show"
+
+    async def test_movie_pick_looks_up_the_movie_name(self, tmp_path, display_names):
+        """A movie correction asks the movie endpoint for the id's title."""
+        job_id = await _seed(
+            tmp_path,
+            content_type=ContentType.MOVIE,
+            detected_title="Wrong Movie",
+            tmdb_id=777,
+            tmdb_name="Wrong Movie",
+        )
+
+        await _coord().re_identify(job_id, "MythBusters", "movie", tmdb_id=_MYTHBUSTERS_ID)
+
+        job = await _get(job_id)
+        assert job.tmdb_name == "MythBusters"
+        assert display_names == [(_MYTHBUSTERS_ID, ContentType.MOVIE)]

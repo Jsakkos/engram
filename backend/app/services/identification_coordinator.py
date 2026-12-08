@@ -398,6 +398,29 @@ def _same_name(name: str, *known: str | None) -> bool:
     return any(k is not None and k.strip().casefold() == wanted for k in known)
 
 
+def _clear_tmdb_identity(job: DiscJob) -> None:
+    """Drop a job's TMDB identity and every decision made for that show.
+
+    Covers the id, name, year, same-name candidates (the twin quick-picks go
+    too), the episode numbering decision and the match language. The subtitle
+    download decides numbering and language again for whatever identity
+    replaces it; left in place, a failed re-resolve would keep the old show's.
+    """
+    from app.core.episode_namespace import NAMESPACE_TMDB
+
+    job.tmdb_id = None
+    job.tmdb_name = None
+    job.tmdb_year = None
+    job.candidates_json = None
+    job.episode_namespace = NAMESPACE_TMDB
+    job.episode_crosswalk_json = None
+    job.tvdb_divergence_json = None
+    job.episode_namespace_note = None
+    job.content_language = None
+    job.match_language = None
+    job.match_language_note = None
+
+
 def _resolve_tmdb_display_name(tmdb_id: int, content_type: ContentType) -> str | None:
     """Best-effort display name for a tmdb_id (the disc network returns only an id).
 
@@ -1762,18 +1785,14 @@ class IdentificationCoordinator:
             # just replaced. Left in place, the id blocked the re-resolution below
             # (it only runs for a null id) and the stale name renamed the show on
             # a retry (#970). The season prompt re-sends the show's own name,
-            # which keeps the resolved identity.
+            # which keeps the resolved identity. A typed variant ("Doctor Who
+            # (2005)") counts as a new name and is resolved afresh.
             if job.tmdb_id is not None and not _same_name(name, job.detected_title, job.tmdb_name):
-                from app.core.episode_namespace import NAMESPACE_TMDB
-
-                job.tmdb_id = None
-                job.tmdb_name = None
-                job.tmdb_year = None
-                job.candidates_json = None
-                job.episode_namespace = NAMESPACE_TMDB
-                job.episode_crosswalk_json = None
-                job.tvdb_divergence_json = None
-                job.episode_namespace_note = None
+                logger.info(
+                    f"Job {job_id}: name '{name}' replaces '{job.detected_title}', "
+                    f"dropping TMDB identity {job.tmdb_id} ('{job.tmdb_name}') to re-resolve"
+                )
+                _clear_tmdb_identity(job)
 
             job.detected_title = name
             job.content_type = ContentType(content_type_str)

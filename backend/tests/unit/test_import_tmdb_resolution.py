@@ -472,7 +472,8 @@ async def test_retry_keeps_carried_tmdb_identity_and_year(tmp_path, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_retry_keeps_a_manually_corrected_title(tmp_path, monkeypatch):
+@pytest.mark.parametrize("source", ["manual_correction", "manual"])
+async def test_retry_keeps_a_manually_corrected_title(tmp_path, monkeypatch, source):
     """#970: a retry renamed a user-corrected show to the stale TMDB name it carried.
 
     The failed job was re-identified as MythBusters (by explicit TMDB id), but an
@@ -497,7 +498,7 @@ async def test_retry_keeps_a_manually_corrected_title(tmp_path, monkeypatch):
             tmdb_id=1428,
             tmdb_name="Manchester City - Season 2004/05",
             tmdb_year=2003,
-            classification_source="manual_correction",
+            classification_source=source,
         )
         session.add(job)
         await session.commit()
@@ -509,7 +510,7 @@ async def test_retry_keeps_a_manually_corrected_title(tmp_path, monkeypatch):
     async with _unit_session_factory() as session:
         job = await session.get(DiscJob, job_id)
         assert job.detected_title == "MythBusters"
-        assert job.classification_source == "manual_correction"
+        assert job.classification_source == source
         assert job.tmdb_id == 1428
         assert job.state == JobState.MATCHING
     coordinator._start_subtitle_download.assert_called_once_with(job_id, "MythBusters", 3, 1428)
@@ -533,6 +534,9 @@ async def test_set_name_with_a_new_name_drops_the_stale_tmdb_identity(monkeypatc
             tmdb_id=202020,
             tmdb_name="Manchester City - Season 2004/05",
             tmdb_year=2004,
+            content_language="es",
+            match_language="es",
+            match_language_note="old show",
         )
         session.add(job)
         await session.commit()
@@ -545,6 +549,13 @@ async def test_set_name_with_a_new_name_drops_the_stale_tmdb_identity(monkeypatc
         job = await session.get(DiscJob, job_id)
         assert (job.tmdb_id, job.tmdb_name, job.tmdb_year) == (1400, "Seinfeld", 1989)
         assert job.detected_title == "Seinfeld"
+        # The language decision was the old show's; the subtitle download makes a
+        # new one, and a failed re-resolve must not keep the old (#981 review).
+        assert (job.content_language, job.match_language, job.match_language_note) == (
+            None,
+            None,
+            None,
+        )
 
 
 @pytest.mark.asyncio
