@@ -12,6 +12,12 @@ All notable changes to Engram will be documented in this file.
   full ffmpeg decode of about a minute, holding one of the match slots while it ran. A track
   is now fingerprinted once per ripped file, and only when fingerprint contributions are on
   and the track may be contributed (#976).
+- A TV Blu-ray that lists an episode twice (the playlist and the bare clip it plays, as on
+  Game of Thrones season 1) now rips that episode once. Both copies used to rip, match the
+  same episode and turn into a conflict. The copy with the same clips, or the same length
+  and exact size, is skipped before the rip, keeping the one with chapters; the card says
+  which title it repeats, and it can be un-skipped while the disc is in the drive. Versions
+  with clips of their own, such as commentary cuts, still rip (#975).
 
 ## [0.46.2] - 2026-12-05
 

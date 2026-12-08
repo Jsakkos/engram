@@ -617,6 +617,52 @@ class IdentificationCoordinator:
             + "; ".join(f"title {dt.title_index}: {reasons[dt.title_index]}" for dt in skipped)
         )
 
+    async def _skip_duplicate_titles_before_rip(
+        self, session, job_id: int, titles, play_all_indices
+    ) -> None:
+        """Rip a TV disc's repeated video once (#975). Caller commits.
+
+        Some Blu-rays list an episode twice: the .mpls playlist and the bare .m2ts
+        it plays. Both used to rip, match the same episode, and send the pair
+        through the conflict re-match ladder. The copy left out lands in the
+        manual "skip the rip" state with the reason, so the card and the review
+        page say why and the existing un-skip still works while the disc is in.
+        """
+        from app.core.analyst import find_duplicate_titles
+
+        prefer = {m.index for m in self._get_discdb_mappings(job_id) if m.title_type == "Episode"}
+        duplicates = find_duplicate_titles(
+            titles, exclude=set(play_all_indices or []), prefer=prefer
+        )
+        if not duplicates:
+            return
+        await session.flush()
+        by_index = {d.index: d for d in duplicates}
+        rows = (
+            (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id)))
+            .scalars()
+            .all()
+        )
+        for dt in rows:
+            dupe = by_index.get(dt.title_index)
+            if dupe is None:
+                continue
+            dt.state = TitleState.SKIPPED
+            dt.is_selected = False
+            dt.match_details = json.dumps(
+                {
+                    "reason": dupe.reason,
+                    "skipped": True,
+                    "auto_skipped": True,
+                    "duplicate_of": dupe.kept_index,
+                }
+            )
+            session.add(dt)
+        logger.info(
+            f"Job {job_id}: skipped {len(duplicates)} duplicate title(s) before rip: "
+            + "; ".join(f"title {d.index} repeats title {d.kept_index}" for d in duplicates)
+        )
+
     async def _mark_skipped_before_rip(
         self, session, job_id: int, db_titles, reasons: dict[int, str]
     ) -> list[DiscTitle]:
@@ -855,6 +901,11 @@ class IdentificationCoordinator:
 
                     if deselected:
                         logger.info(f"Job {job_id}: Deselected {deselected} 'Play All' title(s)")
+
+                if analysis.content_type == ContentType.TV:
+                    await self._skip_duplicate_titles_before_rip(
+                        session, job_id, titles, analysis.play_all_title_indices
+                    )
 
                 # For movies with DiscDB mappings, tag extras
                 discdb_maps = self._get_discdb_mappings(job_id)
