@@ -472,6 +472,111 @@ async def test_retry_keeps_carried_tmdb_identity_and_year(tmp_path, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_retry_keeps_a_manually_corrected_title(tmp_path, monkeypatch):
+    """#970: a retry renamed a user-corrected show to the stale TMDB name it carried.
+
+    The failed job was re-identified as MythBusters (by explicit TMDB id), but an
+    older build left ``tmdb_name`` on the rejected auto-pick. The retry's
+    "name the show as TMDB does" step then replaced the user's title with it.
+    A manual correction is the user's answer: the retry keeps both the title and
+    the provenance that says so.
+    """
+    staging = _make_staging(tmp_path, count=2)
+    coordinator, _bw, _mw = _build_coordinator(
+        _fake_analysis(detected_name="MYTHBUSTERS D5"), monkeypatch, signal=None
+    )
+    async with _unit_session_factory() as session:
+        job = DiscJob(
+            drive_id="staging",
+            volume_label="MYTHBUSTERS_D5",
+            staging_path=str(staging),
+            state=JobState.IDENTIFYING,
+            content_type=ContentType.TV,
+            detected_title="MythBusters",
+            detected_season=3,
+            tmdb_id=1428,
+            tmdb_name="Manchester City - Season 2004/05",
+            tmdb_year=2003,
+            classification_source="manual_correction",
+        )
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+        job_id = job.id
+
+    await coordinator.identify_from_staging(job_id)
+
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        assert job.detected_title == "MythBusters"
+        assert job.classification_source == "manual_correction"
+        assert job.tmdb_id == 1428
+        assert job.state == JobState.MATCHING
+    coordinator._start_subtitle_download.assert_called_once_with(job_id, "MythBusters", 3, 1428)
+
+
+@pytest.mark.asyncio
+async def test_set_name_with_a_new_name_drops_the_stale_tmdb_identity(monkeypatch):
+    """#970 sibling: naming a disc something else must not keep the old show's id
+    and name. The stale id blocked re-resolution (it only runs for a null id), so
+    the job matched, named and filed under the show the user just rejected."""
+    coordinator, _bw, _mw = _build_coordinator(
+        _fake_analysis(), monkeypatch, signal=_confident_signal()
+    )
+    async with _unit_session_factory() as session:
+        job = DiscJob(
+            drive_id="E:",
+            volume_label="SEASON_3",
+            state=JobState.REVIEW_NEEDED,
+            content_type=ContentType.TV,
+            detected_title="Manchester City - Season 2004/05",
+            tmdb_id=202020,
+            tmdb_name="Manchester City - Season 2004/05",
+            tmdb_year=2004,
+        )
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+        job_id = job.id
+
+    await coordinator.set_name_and_resume(job_id, "Seinfeld", "tv", season=3)
+
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        assert (job.tmdb_id, job.tmdb_name, job.tmdb_year) == (1400, "Seinfeld", 1989)
+        assert job.detected_title == "Seinfeld"
+
+
+@pytest.mark.asyncio
+async def test_set_name_with_the_same_name_keeps_the_tmdb_identity(monkeypatch):
+    """The season prompt resumes through set_name with the show's own name: that
+    answer confirms the identity, so the resolved id stays (no fresh lookup)."""
+    coordinator, _bw, _mw = _build_coordinator(_fake_analysis(), monkeypatch, signal=None)
+    async with _unit_session_factory() as session:
+        job = DiscJob(
+            drive_id="E:",
+            volume_label="SEINFELD_S3",
+            state=JobState.REVIEW_NEEDED,
+            content_type=ContentType.TV,
+            detected_title="Seinfeld Season 3",
+            tmdb_id=1400,
+            tmdb_name="Seinfeld",
+            tmdb_year=1989,
+        )
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+        job_id = job.id
+
+    await coordinator.set_name_and_resume(job_id, "Seinfeld", "tv", season=3)
+
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        assert (job.tmdb_id, job.tmdb_name, job.tmdb_year) == (1400, "Seinfeld", 1989)
+    idc_mod.classify_from_tmdb.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_identity_without_a_content_type_is_not_carried(tmp_path, monkeypatch):
     """With no type to pin the classification, a carried id could land on a job of
     the other type, so identification re-derives it as for any import (#962 review)."""

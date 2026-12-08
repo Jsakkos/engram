@@ -4,6 +4,15 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A show corrected with Re-identify keeps its corrected name when the job is retried from
+  staging. Picking a show in the Re-identify window updated the job's TMDB id but not the
+  TMDB name stored with it, so a retry renamed the show back to the wrong first guess
+  (MythBusters became "Manchester City - Season 2004/05") while keeping the right poster.
+  The name now follows the picked id, a retry keeps a title the user corrected, and naming
+  a disc as a different show no longer keeps the old show's TMDB match (#970).
+
 ## [0.46.2] - 2026-12-05
 
 _Highlights: the MakeMKV Flatpak works on Linux, TheDiscDB episode names stay right when ripping from a backup, an audio match that contradicts TheDiscDB goes to review instead of being filed, the dashboard fits phones held upright, and naming formats no longer leave a stray hyphen._

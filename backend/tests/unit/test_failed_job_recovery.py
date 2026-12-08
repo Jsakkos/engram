@@ -297,6 +297,32 @@ class TestRetryFromStaging:
         assert kwargs["tmdb_name"] == "The Transporter"
         assert kwargs["tmdb_year"] == 2002
 
+    async def test_retry_carries_a_manual_correction(self, client, tmp_path):
+        """#970: the retry renamed a user-corrected show back to the stale TMDB name.
+
+        The provenance travels with the identity so the retry knows the title
+        is the user's answer and keeps it.
+        """
+        _mkv(tmp_path / "title_t00.mkv")
+        job_id = await _persist(
+            _job(
+                staging_path=str(tmp_path),
+                content_type=ContentType.TV,
+                detected_title="MythBusters",
+                tmdb_id=1428,
+                tmdb_name="MythBusters",
+                classification_source="manual_correction",
+            )
+        )
+        with patch(
+            "app.services.job_manager.job_manager.create_job_from_staging",
+            new_callable=AsyncMock,
+            return_value=StagingJobResult(job_id=4244),
+        ) as create:
+            resp = await client.post(f"/api/jobs/{job_id}/retry-from-staging")
+        assert resp.status_code == 200
+        assert create.await_args.kwargs["classification_source"] == "manual_correction"
+
     async def test_import_job_retry_stays_an_import(self, client, tmp_path):
         f = _mkv(tmp_path / "a.mkv")
         manifest = {"root": str(tmp_path), "files": [str(f)], "picked_is_show": False}

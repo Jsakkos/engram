@@ -951,6 +951,7 @@ class JobManager:
         tmdb_id: int | None = None,
         tmdb_name: str | None = None,
         tmdb_year: int | None = None,
+        classification_source: str | None = None,
     ) -> StagingJobResult:
         """Create a job from pre-ripped MKV files in a staging directory.
 
@@ -969,7 +970,9 @@ class JobManager:
 
         ``tmdb_id``/``tmdb_name``/``tmdb_year`` pre-fill an identity that is
         already settled (a retry of a failed job), which identification keeps
-        instead of re-deriving it from the label (#957).
+        instead of re-deriving it from the label (#957). ``classification_source``
+        carries how that identity was reached; a manual correction keeps the
+        user's title through identification (#970).
         """
         staging_dir = Path(staging_path)
 
@@ -1051,6 +1054,8 @@ class JobManager:
                     job.tmdb_id = tmdb_id
                     job.tmdb_name = tmdb_name
                     job.tmdb_year = tmdb_year
+                if classification_source:
+                    job.classification_source = classification_source
                 if import_manifest is not None:
                     job.import_manifest_json = json.dumps(import_manifest)
 

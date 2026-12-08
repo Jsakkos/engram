@@ -90,6 +90,26 @@ class TestCreateJobFromStagingIdentity:
             if result.job_id is not None:
                 await _drain(result.job_id)
 
+    async def test_retry_persists_a_manual_correction(self, stub_pipeline):
+        """#970: the user's correction rides with the identity onto the retry job."""
+        path = r"X:\staging\job_20261208_101010_5"
+        result = await job_manager.create_job_from_staging(
+            staging_path=path,
+            volume_label="MYTHBUSTERS_D5",
+            content_type="tv",
+            detected_title="MythBusters",
+            tmdb_id=1428,
+            tmdb_name="MythBusters",
+            classification_source="manual_correction",
+        )
+        try:
+            async with jm_mod.async_session() as session:
+                job = await session.get(DiscJob, result.job_id)
+                assert job.classification_source == "manual_correction"
+        finally:
+            if result.job_id is not None:
+                await _drain(result.job_id)
+
 
 class TestCreateJobFromStagingOwnership:
     async def test_failed_job_does_not_block_reimport(self, stub_pipeline):
