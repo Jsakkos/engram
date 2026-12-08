@@ -4,6 +4,16 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The review page now says which disc a job came from. Once a show was detected, the page
+  showed only its name, so several discs of one series waiting in review looked identical
+  and there was no way to tell which season to pick for which. A row of details now sits
+  under the header, and inside the season picker when the season is unknown: the job number,
+  the disc's volume label, the drive (or, for an import, the folder it came from), the disc
+  number, the title count, TheDiscDB's disc code and when the job started. Details a job
+  does not have are left out (#977).
+
 ## [0.46.2] - 2026-12-05
 
 _Highlights: the MakeMKV Flatpak works on Linux, TheDiscDB episode names stay right when ripping from a backup, an audio match that contradicts TheDiscDB goes to review instead of being filed, the dashboard fits phones held upright, and naming formats no longer leave a stray hyphen._

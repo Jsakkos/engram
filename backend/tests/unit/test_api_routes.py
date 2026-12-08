@@ -197,6 +197,31 @@ class TestJobEndpoints:
         assert listed[unconfirmed.id]["tmdb_id"] is None
         assert listed[confirmed.id]["tmdb_id"] == 18409
 
+    async def test_disc_provenance_fields_exposed_in_job_response(self, client):
+        """#977: six review jobs from one series were indistinguishable, so the
+        review page shows which disc each came from. disc_number, discdb_disc_slug
+        and staging_path must survive the JobResponse serializer on both the
+        list and by-id endpoints, present-as-null when unset."""
+        known = await _seed_job(
+            volume_label="SHOW_S2D3",
+            disc_number=3,
+            discdb_disc_slug="S02D03",
+            staging_path="/imports/Show/Season 2/Disc 3",
+        )
+        bare = await _seed_job(volume_label="BARE", staging_path=None)
+
+        by_id = (await client.get(f"/api/jobs/{known.id}")).json()
+        assert by_id["disc_number"] == 3
+        assert by_id["discdb_disc_slug"] == "S02D03"
+        assert by_id["staging_path"] == "/imports/Show/Season 2/Disc 3"
+
+        listed = {j["id"]: j for j in (await client.get("/api/jobs")).json()}
+        assert listed[known.id]["disc_number"] == 3
+        assert listed[bare.id]["discdb_disc_slug"] is None
+        assert listed[bare.id]["staging_path"] is None
+        # The column defaults to 1, so it is always present for a real row.
+        assert listed[bare.id]["disc_number"] == 1
+
     async def test_tmdb_identity_fields_exposed_in_job_detail(self, client):
         """build_job_detail() assembles the detail dict manually, so tmdb_year must be
         declared in JobDetailResponse AND added to the dict — Pydantic silently drops a
