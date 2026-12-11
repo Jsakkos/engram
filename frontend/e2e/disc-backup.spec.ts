@@ -94,7 +94,10 @@ test.describe('Disc backup before rip', () => {
 
     test('an existing disc backup is importable', async ({ page, request }) => {
         const root = seedDiscBackup();
-        await request.put('/api/config', { data: { import_watch_path: root } });
+        // The modal opens in the folder holding this path.
+        await request.put('/api/config', {
+            data: { import_watch_path: join(root, 'previous-import') },
+        });
 
         await page.goto('/');
         await expect(page.locator('text=/LIVE/i')).toBeVisible({ timeout: 15000 });

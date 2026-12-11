@@ -32,13 +32,93 @@ beforeEach(() => {
 
 describe("ImportModal", () => {
   it("lists entries from the starting directory", async () => {
-    render(<ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />);
     await waitFor(() => expect(screen.getByText("King of Queens")).toBeInTheDocument());
+  });
+
+  it("opens in the folder holding the last import, with that import marked", async () => {
+    render(
+      <ImportModal
+        onClose={() => {}}
+        lastPick="/media/King of Queens"
+        defaultDestinationMode="library"
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("King of Queens")).toBeInTheDocument());
+    expect(client.browseDir).toHaveBeenCalledWith("/media/King of Queens", true);
+    await waitFor(() => expect(screen.getByTestId("import-path-input")).toHaveValue("/media"));
+    await waitFor(() =>
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "center" }),
+    );
+    expect(client.previewImport).not.toHaveBeenCalled();
+  });
+
+  it("opens without a mark or an error when the last import is no longer there", async () => {
+    render(
+      <ImportModal onClose={() => {}} lastPick="/media/Moved Away" defaultDestinationMode="library" />,
+    );
+
+    await waitFor(() => expect(screen.getByText("King of Queens")).toBeInTheDocument());
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(screen.queryByText(/not reachable/)).not.toBeInTheDocument();
+  });
+
+  it("opens at the roots when nothing was imported before", async () => {
+    render(<ImportModal onClose={() => {}} lastPick="" defaultDestinationMode="library" />);
+
+    await waitFor(() => expect(client.browseDir).toHaveBeenCalledWith(""));
+    expect(client.browseDir).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the roots with a notice when the last import's folder is unreachable", async () => {
+    vi.mocked(client.browseDir)
+      .mockRejectedValueOnce(new Error("Not a directory: /Volumes/Gone"))
+      .mockResolvedValueOnce({ cwd: null, parent: null, roots: ["/", "/home/me"], entries: [] });
+
+    render(
+      <ImportModal
+        onClose={() => {}}
+        lastPick="/Volumes/Gone/DISC_1"
+        defaultDestinationMode="library"
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("/home/me")).toBeInTheDocument());
+    expect(screen.getByText(/not reachable: \/Volumes\/Gone\/DISC_1/)).toBeInTheDocument();
+    expect(screen.queryByText("Not a directory: /Volumes/Gone")).not.toBeInTheDocument();
+    expect(client.browseDir).toHaveBeenLastCalledWith("");
+
+    fireEvent.click(screen.getByText("/home/me"));
+    await waitFor(() => expect(screen.getByText("King of Queens")).toBeInTheDocument());
+    expect(screen.queryByText(/not reachable/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the unreachable notice and the roots when a later browse fails", async () => {
+    vi.mocked(client.browseDir)
+      .mockRejectedValueOnce(new Error("Not a directory: /Volumes/Gone"))
+      .mockResolvedValueOnce({ cwd: null, parent: null, roots: ["/", "/home/me"], entries: [] })
+      .mockRejectedValueOnce(new Error("Cannot read directory"));
+
+    render(
+      <ImportModal
+        onClose={() => {}}
+        lastPick="/Volumes/Gone/DISC_1"
+        defaultDestinationMode="library"
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("/home/me")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByText("/home/me"));
+
+    await waitFor(() => expect(screen.getByText("Cannot read directory")).toBeInTheDocument());
+    expect(screen.getByText("/home/me")).toBeInTheDocument();
+    expect(screen.getByText(/not reachable/)).toBeInTheDocument();
   });
 
   it("previews a folder and starts the import", async () => {
     const onClose = vi.fn();
-    render(<ImportModal onClose={onClose} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={onClose} lastPick="/media" defaultDestinationMode="library" />);
     await waitFor(() => screen.getByText("King of Queens"));
     fireEvent.click(screen.getByText("King of Queens"));
     await waitFor(() => expect(client.previewImport).toHaveBeenCalledWith("/media/King of Queens"));
@@ -49,7 +129,7 @@ describe("ImportModal", () => {
   });
 
   it("navigates to and previews a typed path", async () => {
-    render(<ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />);
     await waitFor(() => screen.getByText("King of Queens"));
 
     fireEvent.change(screen.getByTestId("import-path-input"), {
@@ -66,7 +146,7 @@ describe("ImportModal", () => {
   });
 
   it("shows an error and skips the preview when the typed path is bad", async () => {
-    render(<ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />);
     await waitFor(() => screen.getByText("King of Queens"));
 
     vi.mocked(client.browseDir).mockRejectedValueOnce(new Error("Not a directory: /nope"));
@@ -89,7 +169,7 @@ describe("ImportModal", () => {
         mkv_count: 0,
       })),
     });
-    render(<ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />);
 
     await waitFor(() => expect(screen.getByText("Show 399")).toBeInTheDocument());
     expect(screen.getByText("..")).toBeInTheDocument();
@@ -105,7 +185,7 @@ describe("ImportModal", () => {
         }),
     );
 
-    render(<ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />);
 
     // The initial browse is still in flight; the user types a path.
     const input = screen.getByTestId("import-path-input");
@@ -135,7 +215,7 @@ describe("ImportModal", () => {
         entries: [],
       });
 
-    render(<ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />);
     const input = screen.getByTestId("import-path-input") as HTMLInputElement;
     await waitFor(() => screen.getByText("King of Queens"));
 
@@ -148,9 +228,9 @@ describe("ImportModal", () => {
   });
 
   it("syncs the field to the directory that a folder click navigates into", async () => {
-    render(<ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />);
     await waitFor(() => screen.getByText("King of Queens"));
-    expect((screen.getByTestId("import-path-input") as HTMLInputElement).value).toBe("/media");
+    await waitFor(() => expect(screen.getByTestId("import-path-input")).toHaveValue("/media"));
   });
 
   it("scrolls the folder you came from into view when navigating up", async () => {
@@ -173,7 +253,7 @@ describe("ImportModal", () => {
     render(
       <ImportModal
         onClose={() => {}}
-        defaultPath="/media/King of Queens"
+        lastPick="/media/King of Queens"
         defaultDestinationMode="library"
       />,
     );
@@ -202,7 +282,7 @@ describe("ImportModal", () => {
   async function startAndExpectConflict(result: client.ImportStartResult) {
     vi.mocked(client.startImport).mockResolvedValueOnce(result);
     const onClose = vi.fn();
-    render(<ImportModal onClose={onClose} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={onClose} lastPick="/media" defaultDestinationMode="library" />);
     await waitFor(() => screen.getByText("King of Queens"));
     fireEvent.click(screen.getByText("King of Queens"));
     fireEvent.click(await screen.findByTestId("import-start-btn"));
@@ -336,7 +416,7 @@ describe("ImportModal: disc backups", () => {
 
   it("tags disc backups and ISOs distinctly from folders of media", async () => {
     const { container } = render(
-      <ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />,
+      <ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />,
     );
     await waitFor(() => expect(screen.getByText("INCEPTION_2010")).toBeInTheDocument());
 
@@ -361,7 +441,7 @@ describe("ImportModal: disc backups", () => {
       total_bytes: 40e9,
       truncated: false,
     });
-    render(<ImportModal onClose={() => {}} defaultPath="/media" defaultDestinationMode="library" />);
+    render(<ImportModal onClose={() => {}} lastPick="/media" defaultDestinationMode="library" />);
     await waitFor(() => screen.getByText("INCEPTION_2010"));
     fireEvent.click(screen.getByText("INCEPTION_2010"));
 
