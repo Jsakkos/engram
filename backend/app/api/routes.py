@@ -3303,7 +3303,7 @@ def _probe(check, p: Path) -> bool:
 
 
 @router.get("/import/browse", dependencies=[Depends(require_localhost_or_lan)])
-async def import_browse(path: str = "") -> dict:
+async def import_browse(path: str = "", containing: bool = False) -> dict:
     """Read-only directory listing for the manual-import picker.
 
     Guarded by require_localhost_or_lan: reachable from the host machine always,
@@ -3319,6 +3319,8 @@ async def import_browse(path: str = "") -> dict:
     A directory holding BDMV/VIDEO_TS and a .iso file are reported as their own
     types: they are scanned and extracted through the normal pipeline rather
     than filed like ready-made videos.
+
+    ``containing=true`` lists the folder holding ``path``, which need not exist.
     """
     from app.core import import_scanner
 
@@ -3334,11 +3336,16 @@ async def import_browse(path: str = "") -> dict:
         return {"cwd": None, "parent": None, "roots": roots, "entries": []}
 
     try:
-        p = Path(path).expanduser().resolve()
+        target = Path(path).expanduser()
+        if containing:
+            # Lexical parent: for a symlink, the folder it is listed in.
+            target = Path(os.path.abspath(target)).parent
+        p = target.resolve()
     except OSError as exc:
         raise HTTPException(status_code=400, detail="Invalid path") from exc
     if not _probe(Path.exists, p) or not _probe(Path.is_dir, p):
-        raise HTTPException(status_code=400, detail=f"Not a directory: {path}")
+        shown = str(p) if containing else path
+        raise HTTPException(status_code=400, detail=f"Not a directory: {shown}")
 
     entries: list[dict] = []
     try:

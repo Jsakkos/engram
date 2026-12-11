@@ -18,6 +18,11 @@ import { join } from 'node:path';
 /** Seeded trees are torn down in afterAll so runs don't litter the OS temp dir. */
 const seededRoots: string[] = [];
 
+/** The modal opens in the folder holding import_watch_path, so name a child of `root`. */
+function lastImportIn(root: string): string {
+    return join(root, 'previous-import');
+}
+
 function seedShowTree(): string {
     const root = mkdtempSync(join(tmpdir(), 'engram-import-'));
     seededRoots.push(root);
@@ -65,8 +70,7 @@ test.describe('Manual media import', () => {
     test('browse, preview, and start an import', async ({ page, request }) => {
         const root = seedShowTree();
 
-        // Point the import default at the seeded root so the modal opens there.
-        await request.put('/api/config', { data: { import_watch_path: root } });
+        await request.put('/api/config', { data: { import_watch_path: lastImportIn(root) } });
 
         await page.goto('/');
         await expect(page.locator('text=/LIVE/i')).toBeVisible({ timeout: 10000 });
@@ -109,7 +113,7 @@ test.describe('Manual media import', () => {
 
     test('a blocked unit keeps the modal open and can be re-imported', async ({ page, request }) => {
         const root = seedShowTree();
-        await request.put('/api/config', { data: { import_watch_path: root } });
+        await request.put('/api/config', { data: { import_watch_path: lastImportIn(root) } });
 
         // The pipeline cannot be driven to COMPLETED reliably with fake MKVs, so the
         // conflict response is served directly. What is under test here is the UI
@@ -162,7 +166,7 @@ test.describe('Manual media import', () => {
 
     test('folder browser stays within the viewport and scrolls', async ({ page, request }) => {
         const root = seedManyDirs();
-        await request.put('/api/config', { data: { import_watch_path: root } });
+        await request.put('/api/config', { data: { import_watch_path: lastImportIn(root) } });
 
         await page.goto('/');
         await expect(page.locator('text=/LIVE/i')).toBeVisible({ timeout: 10000 });
