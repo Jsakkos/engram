@@ -4,6 +4,14 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A disc that waited in review for longer than the ripping timeout (20 minutes by default)
+  no longer fails as "Ripping stalled — no progress after 1200s" seconds after you confirm
+  it. Re-identifying moved it into ripping without restarting the watchdog's clock, so the
+  watchdog counted the time spent in review as a stalled rip. A job now gets a fresh clock
+  whenever it is found in a different phase from the one its clock was started in.
+
 ## [0.46.2] - 2026-12-05
 
 _Highlights: the MakeMKV Flatpak works on Linux, TheDiscDB episode names stay right when ripping from a backup, an audio match that contradicts TheDiscDB goes to review instead of being filed, the dashboard fits phones held upright, and naming formats no longer leave a stray hyphen._
