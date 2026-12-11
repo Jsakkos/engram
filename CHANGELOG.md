@@ -6,10 +6,7 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
-- The Import dialog reopens in the folder your last import was picked from, with that import
-  marked, instead of inside the imported folder. After a single-file import (an `.iso` or one
-  video) it no longer opens with "Not a directory", and an unreachable folder (such as an
-  unmounted drive) falls back to the list of locations with a notice.
+- The Import dialog reopens in the folder your last import was picked from, with that import marked, instead of inside the imported folder. After a single-file import (an `.iso` or one video) it no longer opens with "Not a directory", and an unreachable folder (such as an unmounted drive) falls back to the list of locations with a notice.
 
 ## [0.46.2] - 2026-12-05
 
