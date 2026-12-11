@@ -54,13 +54,15 @@ _PGS_CANVAS = (1920, 1080)
 
 # 639-1 code -> tesseract traineddata name, for the languages Engram most often
 # meets on disc. A stream tagged with any other language is not OCR'd; an
-# untagged one is read as Spanish (the case this feature was built for).
+# untagged one is read with the file's audio language when that is known, and
+# as Spanish (the case this feature was built for) when it is not.
 _TESSERACT_LANGS = {
     "es": "spa",
     "en": "eng",
     "de": "deu",
     "fr": "fra",
     "it": "ita",
+    "ja": "jpn",
     "pt": "por",
     "nl": "nld",
 }
@@ -125,12 +127,21 @@ def extract_on_disc_dialogue(
             _warn_no_tesseract(name)
             return None
         installed = _tesseract_languages(tesseract)
+        # An untagged subtitle track is common on European DVDs whose audio
+        # track is tagged. Reading German subtitles with Spanish data yields
+        # confident garbage, so use the file's own audio language when it is
+        # one we can read.
+        file_language = (
+            None
+            if all(s.language for s in bitmap)
+            else _probe_audio_language(Path(video_path), ffprobe_path, name)
+        )
         deadline = time.monotonic() + OCR_SOFT_DEADLINE_SECONDS
         for stream in bitmap:
             if time.monotonic() >= deadline:
                 logger.warning(f"[EMBEDDED-SUBS] OCR deadline reached for {name}")
                 break
-            lang = _ocr_language(stream.language, installed)
+            lang = _ocr_language(stream.language, installed, fallback=file_language)
             if lang is None:
                 logger.warning(
                     f"[EMBEDDED-SUBS] no tesseract language data for stream {stream.index} "
@@ -198,6 +209,45 @@ def _probe_subtitle_streams(path: Path, ffprobe_path: str, name: str) -> list[_S
         language = tags.get("language") if isinstance(tags.get("language"), str) else None
         streams.append(_SubStream(index, codec.lower(), normalize_language(language)))
     return streams
+
+
+def _probe_audio_language(path: Path, ffprobe_path: str, name: str) -> str | None:
+    """The file's first audio-track language as a 639-1 code, or ``None``.
+
+    The fallback for an untagged subtitle track: a European DVD usually tags
+    its audio track even when the subtitles come through untagged. Any failure
+    is silent — the caller then keeps the default language.
+    """
+    cmd = [
+        ffprobe_path,
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream_tags=language",
+        "-of",
+        "json",
+        str(path),
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        raw = json.loads(result.stdout or "")
+    except (json.JSONDecodeError, TypeError):
+        return None
+    streams = raw.get("streams") if isinstance(raw, dict) else None
+    if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+        return None
+    tags = streams[0].get("tags")
+    if not isinstance(tags, dict):
+        return None
+    language = tags.get("language")
+    return normalize_language(language) if isinstance(language, str) else None
 
 
 def _cue_lines(srt_content: str) -> list[str]:
@@ -472,17 +522,24 @@ def _tesseract_languages(tesseract: str) -> set[str] | None:
     }
 
 
-def _ocr_language(language: str | None, installed: set[str] | None) -> str | None:
+def _ocr_language(
+    language: str | None, installed: set[str] | None, *, fallback: str | None = None
+) -> str | None:
     """The tesseract language for a stream, or None when no usable data is installed.
 
     A stream tagged with a language is read only with that language's data:
     OCR'ing (say) Japanese with Spanish data yields confident-looking garbage
     that would reach the AI matcher as dialogue. An untagged stream is read
-    with the default (Spanish, the case this fallback was built for).
+    with ``fallback`` (the file's audio language) when that is mapped, and with
+    the default (Spanish, the case this fallback was built for) otherwise.
     """
     if language:
         wanted = _TESSERACT_LANGS.get(language)
+    elif fallback:
+        wanted = _TESSERACT_LANGS.get(fallback)
     else:
+        wanted = None
+    if wanted is None and not language:
         wanted = _DEFAULT_OCR_LANG
     if wanted is None:
         return None

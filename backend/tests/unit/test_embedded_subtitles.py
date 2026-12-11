@@ -40,11 +40,22 @@ class FakeTools:
     a distinct line of dialogue from every frame (``LINE`` + frame basename).
     """
 
-    def __init__(self, *, probe: str, srt: str = "", frames: int = 0, rc: int = 0):
+    def __init__(
+        self,
+        *,
+        probe: str,
+        srt: str = "",
+        frames: int = 0,
+        rc: int = 0,
+        langs: str = "eng\nspa",
+        audio_probe: str = '{"streams": []}',
+    ):
         self.probe = probe
         self.srt = srt
         self.frames = frames
         self.rc = rc
+        self.langs = langs
+        self.audio_probe = audio_probe
         self.calls: list[list[str]] = []
         self.timeouts: list[float | None] = []
         self.render_dirs: list[Path] = []
@@ -58,7 +69,7 @@ class FakeTools:
         self.timeouts.append(kwargs.get("timeout"))
         if tool == "tesseract":
             if "--list-langs" in cmd:
-                out = 'List of available languages in "/fake/" (2):\neng\nspa\n'
+                out = f'List of available languages in "/fake/" ({len(self.langs.split())}):\n{self.langs}\n'
                 return subprocess.CompletedProcess(cmd, 0, out, "")
             frame = Path(cmd[1]).stem
             return subprocess.CompletedProcess(cmd, 0, f"{LINE.capitalize()} {frame}\n", "")
@@ -68,6 +79,8 @@ class FakeTools:
             if "stream=width,height" in cmd:
                 out = json.dumps({"streams": [{"width": 720, "height": 576}]})
                 return subprocess.CompletedProcess(cmd, 0, out, "")
+            if "a:0" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, self.audio_probe, "")
             return subprocess.CompletedProcess(cmd, 0, self.probe, "")
         if "-filter_complex" in cmd:
             out_dir = Path(cmd[-1]).parent
@@ -371,3 +384,87 @@ class TestOcrDeadline:
         assert es._run_quiet(["ffmpeg", "-version"], "probe", "ep.mkv")
         assert es._ocr_frame("tesseract", tmp_path / "fr_0001.png", "spa")
         assert fake.timeouts == [es.CALL_TIMEOUT_SECONDS, es.CALL_TIMEOUT_SECONDS]
+
+
+@pytest.mark.unit
+class TestOcrLanguageSelection:
+    """Which traineddata an untagged bitmap track is read with (SPEC-052)."""
+
+    def test_every_disc_language_we_ship_has_a_traineddata(self):
+        assert es._TESSERACT_LANGS["es"] == "spa"
+        assert es._TESSERACT_LANGS["de"] == "deu"
+        assert es._TESSERACT_LANGS["fr"] == "fra"
+        assert es._TESSERACT_LANGS["it"] == "ita"
+        assert es._TESSERACT_LANGS["ja"] == "jpn"
+
+    def test_untagged_track_reads_with_the_files_audio_language(
+        self, monkeypatch, tmp_path, fake_tesseract
+    ):
+        fake = _install(
+            monkeypatch,
+            FakeTools(
+                probe=_probe_json({"index": 4, "codec_name": "dvd_subtitle"}),
+                frames=20,
+                langs="eng\nspa\ndeu",
+                audio_probe=_probe_json({"index": 1, "tags": {"language": "ger"}}),
+            ),
+        )
+
+        extract_on_disc_dialogue(tmp_path / "ep.mkv")
+
+        ocr_calls = fake.ocr_calls()
+        assert ocr_calls, "an untagged German disc must still be OCR'd"
+        assert all(c[c.index("-l") + 1] == "deu" for c in ocr_calls)
+
+    def test_untagged_track_with_an_unreadable_audio_language_uses_the_default(
+        self, monkeypatch, tmp_path, fake_tesseract
+    ):
+        fake = _install(
+            monkeypatch,
+            FakeTools(
+                probe=_probe_json({"index": 4, "codec_name": "dvd_subtitle"}),
+                frames=20,
+                langs="eng\nspa",
+                audio_probe=_probe_json({"index": 1, "tags": {"language": "kor"}}),
+            ),
+        )
+
+        extract_on_disc_dialogue(tmp_path / "ep.mkv")
+
+        ocr_calls = fake.ocr_calls()
+        assert all(c[c.index("-l") + 1] == "spa" for c in ocr_calls)
+
+    def test_a_tagged_stream_beats_the_audio_language(self, monkeypatch, tmp_path, fake_tesseract):
+        fake = _install(
+            monkeypatch,
+            FakeTools(
+                probe=_probe_json(
+                    {"index": 4, "codec_name": "dvd_subtitle", "tags": {"language": "spa"}}
+                ),
+                frames=20,
+                langs="eng\nspa\ndeu",
+                audio_probe=_probe_json({"index": 1, "tags": {"language": "deu"}}),
+            ),
+        )
+
+        extract_on_disc_dialogue(tmp_path / "ep.mkv")
+
+        ocr_calls = fake.ocr_calls()
+        assert all(c[c.index("-l") + 1] == "spa" for c in ocr_calls)
+
+    def test_audio_probe_failure_is_silent(self, monkeypatch, tmp_path, fake_tesseract):
+        fake = _install(
+            monkeypatch,
+            FakeTools(
+                probe=_probe_json({"index": 4, "codec_name": "dvd_subtitle"}),
+                frames=20,
+                audio_probe="{not json",
+            ),
+        )
+
+        # An unreadable audio probe must not cost the extraction: it degrades to
+        # the default language and still returns dialogue.
+        result = extract_on_disc_dialogue(tmp_path / "ep.mkv")
+        assert result is not None and result.method == "ocr"
+        assert all(c[c.index("-l") + 1] == "spa" for c in fake.ocr_calls())
+        assert es._probe_audio_language(Path("x.mkv"), "ffprobe", "ep.mkv") is None

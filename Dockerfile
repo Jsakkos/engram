@@ -61,6 +61,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         zlib1g-dev \
         tesseract-ocr \
         tesseract-ocr-spa \
+        tesseract-ocr-deu \
+        tesseract-ocr-fra \
+        tesseract-ocr-ita \
+        tesseract-ocr-jpn \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
