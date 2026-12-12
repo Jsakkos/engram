@@ -61,6 +61,10 @@ NO_TITLE_REVIEW_REASON = "Could not determine title. Please enter the title to c
 # match_details reason on a title the TV pass settled as a Play All concatenation.
 PLAY_ALL_REASON = "Play All concatenation title"
 
+# classification_source values that mean the user asserted the identity: "manual"
+# from an armed drive, "manual_correction" from re-identify.
+_MANUAL_CLASSIFICATION_SOURCES = frozenset({"manual", "manual_correction"})
+
 # Permissive title-selection floor for identity-unknown discs (walk-away B2):
 # anything >= 15 minutes could plausibly be an episode or a feature.
 PERMISSIVE_MIN_DURATION_SECONDS = 900
@@ -386,6 +390,35 @@ def _resolve_year(content_type, tmdb_id: int | None, signal=None) -> int | None:
     if content_type == ContentType.MOVIE:
         return _resolve_movie_year(tmdb_id, signal)
     return _resolve_show_year(tmdb_id, signal)
+
+
+def _same_name(name: str, *known: str | None) -> bool:
+    """True when ``name`` matches any of ``known``, ignoring case and outer spaces."""
+    wanted = name.strip().casefold()
+    return any(k is not None and k.strip().casefold() == wanted for k in known)
+
+
+def _clear_tmdb_identity(job: DiscJob) -> None:
+    """Drop a job's TMDB identity and every decision made for that show.
+
+    Covers the id, name, year, same-name candidates (the twin quick-picks go
+    too), the episode numbering decision and the match language. The subtitle
+    download decides numbering and language again for whatever identity
+    replaces it; left in place, a failed re-resolve would keep the old show's.
+    """
+    from app.core.episode_namespace import NAMESPACE_TMDB
+
+    job.tmdb_id = None
+    job.tmdb_name = None
+    job.tmdb_year = None
+    job.candidates_json = None
+    job.episode_namespace = NAMESPACE_TMDB
+    job.episode_crosswalk_json = None
+    job.tvdb_divergence_json = None
+    job.episode_namespace_note = None
+    job.content_language = None
+    job.match_language = None
+    job.match_language_note = None
 
 
 def _resolve_tmdb_display_name(tmdb_id: int, content_type: ContentType) -> str | None:
@@ -1359,6 +1392,14 @@ class IdentificationCoordinator:
                     if job.tmdb_id and job.content_type in (ContentType.TV, ContentType.MOVIE)
                     else None
                 )
+                # A retry of a job the user corrected keeps saying so: the title is
+                # their answer, which neither the label classification below nor
+                # the "name the show as TMDB does" step may replace (#970).
+                manual_source = (
+                    job.classification_source
+                    if job.classification_source in _MANUAL_CLASSIFICATION_SOURCES
+                    else None
+                )
 
                 staging_dir = Path(job.staging_path)
                 if job.import_manifest_json:
@@ -1411,7 +1452,9 @@ class IdentificationCoordinator:
                 job.total_titles = len(titles)
                 job.updated_at = datetime.now(UTC)
                 job.classification_confidence = analysis.confidence
-                job.classification_source = analysis.classification_source or "staging_import"
+                job.classification_source = (
+                    manual_source or analysis.classification_source or "staging_import"
+                )
                 job.tmdb_degraded_reason = getattr(analysis, "tmdb_degraded_reason", None)
                 job.tmdb_id = analysis.tmdb_id
                 job.tmdb_name = analysis.tmdb_name
@@ -1542,8 +1585,14 @@ class IdentificationCoordinator:
                 # (ambiguous twins returned above), name it as TMDB does: matching already
                 # keys on tmdb_id, and every organize call site reads detected_title, so
                 # leaving the hint here filed "Psych Season 3" under TV/Psych Season 3/
-                # (#667). Mirrors re_identify.
-                if job.content_type == ContentType.TV and job.tmdb_id and job.tmdb_name:
+                # (#667). Mirrors re_identify. A user-corrected title is not a hint:
+                # it stays, even if a carried tmdb_name disagrees (#970).
+                if (
+                    manual_source is None
+                    and job.content_type == ContentType.TV
+                    and job.tmdb_id
+                    and job.tmdb_name
+                ):
                     if job.detected_title != job.tmdb_name:
                         logger.info(
                             f"Job {job_id}: naming show '{job.tmdb_name}' from TMDB "
@@ -1731,6 +1780,25 @@ class IdentificationCoordinator:
             # never a second rip.
             has_ripped = not mid_rip and await _disc_already_ripped(session, job)
 
+            # A name that is neither the job's title nor its TMDB name is a
+            # different show: the old id and name belong to the identity the user
+            # just replaced. Left in place, the id blocked the re-resolution below
+            # (it only runs for a null id) and the stale name renamed the show on
+            # a retry (#970). The season prompt re-sends the show's own name,
+            # which keeps the resolved identity. A typed variant ("Doctor Who
+            # (2005)") counts as a new name and is resolved afresh.
+            if job.tmdb_id is not None and not _same_name(name, job.detected_title, job.tmdb_name):
+                logger.info(
+                    "Job %s: name '%s' replaces '%s', dropping TMDB identity %s ('%s') "
+                    "to re-resolve",
+                    sanitize_log_value(job_id),
+                    sanitize_log_value(name),
+                    sanitize_log_value(job.detected_title),
+                    sanitize_log_value(job.tmdb_id),
+                    sanitize_log_value(job.tmdb_name),
+                )
+                _clear_tmdb_identity(job)
+
             job.detected_title = name
             job.content_type = ContentType(content_type_str)
             _apply_season_answer(job, season, all_seasons)
@@ -1890,6 +1958,18 @@ class IdentificationCoordinator:
             _signal = None
             if tmdb_id is not None:
                 job.tmdb_id = tmdb_id
+                # tmdb_name must name the id it sits beside. Setting only the id
+                # left the rejected auto-pick's name on the job, and a retry from
+                # staging then renamed the show back to it (#970). The title the
+                # user typed stays in detected_title; tmdb_name is TMDB's own
+                # name for the id, or nothing, never the stale one.
+                _name = await asyncio.to_thread(
+                    _resolve_tmdb_display_name, tmdb_id, job.content_type
+                )
+                if _name:
+                    job.tmdb_name = _name
+                elif tmdb_id != _old_tmdb_id:
+                    job.tmdb_name = None
             else:
                 # Try TMDB search with the corrected title
                 try:

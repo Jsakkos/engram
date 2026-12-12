@@ -1359,6 +1359,9 @@ async def retry_job_from_staging(
         tmdb_id=job.tmdb_id,
         tmdb_name=job.tmdb_name,
         tmdb_year=job.tmdb_year,
+        # Says whether the title is the user's own correction, which the retry
+        # must keep rather than rename from the carried tmdb_name (#970).
+        classification_source=job.classification_source,
         destination_mode=job.destination_mode or "library",
         # A retried disc rip must not carry the drive letter (the retry never
         # touches the drive), and must not be "import" either: cleanup treats an
