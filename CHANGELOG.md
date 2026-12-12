@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-12
+
+_Highlights: the review page shows which disc a job came from, a Blu-ray that lists an episode twice rips it once and matches in a fraction of the time, a show corrected with Re-identify survives a retry from staging, and a disc that waited in review no longer fails as a stalled rip._
+
 ### Added
 
 - The review page now says which disc a job came from. Once a show was detected, the page
@@ -32,7 +36,7 @@ All notable changes to Engram will be documented in this file.
 - Skipping a track that has not been ripped yet now sticks. On a busy machine the dashboard
   could put a skipped track back to SKIP when a refresh that started before the skip
   finished after it. And a skip landing just as the rip reached that track could be
-  overwritten, so the track ripped anyway.
+  overwritten, so the track ripped anyway (#982).
 - A show corrected with Re-identify keeps its corrected name when the job is retried from
   staging. Picking a show in the Re-identify window updated the job's TMDB id but not the
   TMDB name stored with it, so a retry renamed the show back to the wrong first guess
@@ -43,7 +47,7 @@ All notable changes to Engram will be documented in this file.
   no longer fails as "Ripping stalled — no progress after 1200s" seconds after you confirm
   it. Re-identifying moved it into ripping without restarting the watchdog's clock, so the
   watchdog counted the time spent in review as a stalled rip. A job now gets a fresh clock
-  whenever it is found in a different phase from the one its clock was started in.
+  whenever it is found in a different phase from the one its clock was started in (#984).
 
 ## [0.46.2] - 2026-12-05
 
