@@ -52,7 +52,7 @@ vi.mock("../../../hooks/useWebSocket", () => ({
 }));
 
 // Imported after the mocks so the hook picks up the mocked useWebSocket.
-import { useJobManagement, applyBackupProgress } from "../useJobManagement";
+import { useJobManagement, applyBackupProgress, mergeRestTitles } from "../useJobManagement";
 
 /**
  * Tests for the job management logic extracted from useJobManagement.
@@ -795,5 +795,27 @@ describe("applyBackupProgress", () => {
     expect(result[0].progress_percent).toBe(25);
     expect(result[0].current_speed).toBe("8.0x");
     expect(result[0].eta_seconds).toBe(600);
+  });
+});
+
+describe("mergeRestTitles", () => {
+  const title = (id: number, state: DiscTitle["state"]) =>
+    ({ id, job_id: 1, title_index: id, state }) as unknown as DiscTitle;
+
+  it("keeps a skip the WebSocket pushed over a snapshot taken before it", () => {
+    // The refetch was requested while the track was still pending and resolved
+    // after the skipped push: the card must not fall back to SKIP.
+    const merged = mergeRestTitles([title(7, "skipped")], [title(7, "pending")]);
+    expect(merged[0].state).toBe("skipped");
+  });
+
+  it("keeps a queued (ripped) title over a snapshot still saying ripping", () => {
+    const merged = mergeRestTitles([title(3, "queued")], [title(3, "ripping")]);
+    expect(merged[0].state).toBe("queued");
+  });
+
+  it("takes the snapshot when it is further along", () => {
+    const merged = mergeRestTitles([title(3, "ripping")], [title(3, "matching")]);
+    expect(merged[0].state).toBe("matching");
   });
 });

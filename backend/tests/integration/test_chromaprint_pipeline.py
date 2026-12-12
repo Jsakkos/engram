@@ -149,6 +149,23 @@ async def test_chromaprint_extracted_after_match(async_session_ctx, tmp_path, mo
         await session.refresh(title)
         job_id, title_id = job.id, title.id
 
+    # Extraction only runs when the fingerprint can be contributed (#976), which
+    # needs a pseudonym and the opt-out left on.
+    from sqlmodel import select
+
+    from app.models.app_config import AppConfig
+    from app.services.contribution_pseudonym import generate_pseudonym, validate_pseudonym
+
+    async with async_session() as session:
+        row = (await session.execute(select(AppConfig))).first()
+        if row:
+            cfg = row[0]
+            if not validate_pseudonym(cfg.contribution_pseudonym):
+                cfg.contribution_pseudonym = generate_pseudonym()
+            cfg.enable_fingerprint_contributions = True
+            session.add(cfg)
+            await session.commit()
+
     # Fake chromaprint result
     fake_fp = ChromaprintResult(hashes=[1, 2, 3], duration_seconds=10.0, fpcalc_version="test")
 

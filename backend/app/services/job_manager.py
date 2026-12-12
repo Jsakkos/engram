@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from app.core.discord_notifier import NotificationEvent
     from app.services.contribution_correction import NewTarget
 
+from sqlalchemy import update
 from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
@@ -2370,11 +2371,26 @@ class JobManager:
             if title.state != TitleState.PENDING:
                 return False
 
-            title.state = TitleState.SKIPPED
-            title.is_selected = False
-            title.match_details = json.dumps({"reason": "Skipped by user", "skipped": True})
-            session.add(title)
+            # Compare-and-set: the rip loop may claim this title (PENDING ->
+            # RIPPING) between the read above and this write. A plain ORM write
+            # would then overwrite RIPPING with SKIPPED while the title rips, or
+            # be overwritten by it, so a skip the API acknowledged would be lost.
+            claimed = await session.execute(
+                update(DiscTitle)
+                .where(DiscTitle.id == title_id, DiscTitle.state == TitleState.PENDING)
+                .values(
+                    state=TitleState.SKIPPED,
+                    is_selected=False,
+                    match_details=json.dumps({"reason": "Skipped by user", "skipped": True}),
+                )
+            )
+            if claimed.rowcount != 1:
+                await session.rollback()
+                return False
             await session.commit()
+            # expire_on_commit is off: reload so the completion check below sees
+            # the skip rather than the identity map's pre-update row.
+            await session.refresh(title)
             title_index = title.title_index
 
             # Live skip for an in-progress per-title rip loop.

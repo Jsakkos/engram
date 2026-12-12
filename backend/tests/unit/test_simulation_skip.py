@@ -72,3 +72,70 @@ async def test_simulated_rip_skips_a_track_skipped_mid_rip():
         t = await s.get(DiscTitle, last_id)
         assert t.state == TitleState.SKIPPED
         assert t.output_filename is None
+
+
+async def test_skip_landing_as_the_rip_reaches_the_track_wins(monkeypatch):
+    """A skip that commits between the loop's read and its RIPPING write is kept.
+
+    The E2E track-skipping spec lost this race under CI load: the skip POST
+    returned OK, then the loop's stale write flipped the track to RIPPING.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    async with async_session() as s:
+        job = DiscJob(
+            drive_id="E:",
+            volume_label="TEST",
+            state=JobState.RIPPING,
+            content_type=ContentType.TV,
+            staging_path="/tmp/none",
+            total_titles=2,
+        )
+        s.add(job)
+        await s.commit()
+        await s.refresh(job)
+        titles = []
+        for idx in (1, 2):
+            t = DiscTitle(
+                job_id=job.id,
+                title_index=idx,
+                duration_seconds=1300,
+                file_size_bytes=1024,
+                state=TitleState.PENDING,
+                is_selected=True,
+            )
+            s.add(t)
+            await s.commit()
+            await s.refresh(t)
+            titles.append(t)
+            s.expunge(t)
+        job_id = job.id
+        target_id = titles[-1].id
+
+    real_get = AsyncSession.get
+    raced = False
+
+    async def get_then_skip(self, entity, ident, *args, **kwargs):
+        nonlocal raced
+        row = await real_get(self, entity, ident, *args, **kwargs)
+        # The loop just read the target as PENDING: the user's skip lands now.
+        if entity is DiscTitle and ident == target_id and not raced and row is not None:
+            if row.state == TitleState.PENDING:
+                raced = True
+                monkeypatch.setattr(AsyncSession, "get", real_get)
+                assert await job_manager.skip_rip_title(job_id, target_id) is True
+        return row
+
+    monkeypatch.setattr(AsyncSession, "get", get_then_skip)
+
+    sim = job_manager._simulation
+    await asyncio.wait_for(
+        sim._simulate_ripping(job_id, titles, speed_multiplier=10, content_type=ContentType.TV),
+        timeout=60,
+    )
+
+    assert raced
+    async with async_session() as s:
+        t = await s.get(DiscTitle, target_id)
+        assert t.state == TitleState.SKIPPED
+        assert t.output_filename is None

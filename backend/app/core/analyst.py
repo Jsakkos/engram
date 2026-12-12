@@ -250,6 +250,71 @@ def _content_key(t: "TitleInfo") -> tuple:
     return ("title", t.index)
 
 
+@dataclass(frozen=True)
+class DuplicateTitle:
+    """A title holding the same video as another one, which is ripped instead."""
+
+    index: int
+    kept_index: int
+    reason: str
+
+
+def find_duplicate_titles(
+    titles: "list[TitleInfo]",
+    *,
+    exclude: set[int] | None = None,
+    prefer: set[int] | None = None,
+) -> list[DuplicateTitle]:
+    """Titles that repeat another title's video, so the disc rips it once (#975).
+
+    Same content means :func:`_content_key`: the same clip set (an .mpls and the
+    bare .m2ts it plays), else the same runtime and exact byte size. A cut with
+    clips of its own (a commentary version) is a different key and stays.
+
+    One copy of each group is kept: a ``prefer``red index (TheDiscDB names it),
+    then the most chapters (the playlist, which carries the episode's chapter
+    marks), then a playlist over a bare clip, then the lowest index.
+    """
+    exclude = exclude or set()
+    prefer = prefer or set()
+    groups: dict[tuple, list[TitleInfo]] = {}
+    for t in titles:
+        if t.index in exclude:
+            continue
+        key = _content_key(t)
+        if key[0] != "title":
+            groups.setdefault(key, []).append(t)
+
+    duplicates: list[DuplicateTitle] = []
+    for key, group in groups.items():
+        if len(group) < 2:
+            continue
+        kept = max(
+            group,
+            key=lambda t: (
+                t.index in prefer,
+                t.chapter_count,
+                t.source_filename.lower().endswith(".mpls"),
+                -t.index,
+            ),
+        )
+        evidence = "the same clips" if key[0] == "clips" else "the same length and size"
+        for t in sorted(group, key=lambda t: t.index):
+            if t is kept:
+                continue
+            duplicates.append(
+                DuplicateTitle(
+                    index=t.index,
+                    kept_index=kept.index,
+                    reason=(
+                        f"Duplicate of title {kept.index} ({evidence}); "
+                        f"title {kept.index} is ripped instead"
+                    ),
+                )
+            )
+    return sorted(duplicates, key=lambda d: d.index)
+
+
 @dataclass
 class TitleInfo:
     """Information about a single title on a disc."""

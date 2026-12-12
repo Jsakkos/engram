@@ -16,16 +16,39 @@ const UNKNOWN_JOB_REFETCH_DEBOUNCE_MS = 400;
 
 // Title state ordering used when merging REST snapshots with WebSocket-derived
 // state. WebSocket state (e.g. "ripping") is more current than a stale REST
-// snapshot still reporting "pending".
+// snapshot still reporting "pending". Every state a title can leave "pending"
+// for needs a rank above it: an unranked "skipped" tied with "pending", so a
+// refetch that started before a skip put the card back to SKIP.
 const STATE_PRIORITY: Record<string, number> = {
     pending: 0,
     ripping: 1,
+    skipped: 1,
+    queued: 2,
     matching: 2,
     matched: 3,
     review: 3,
     completed: 4,
     failed: 4,
 };
+
+/**
+ * Merge a REST titles snapshot over the titles already held, keeping a title's
+ * WebSocket-derived state when it is further along than the snapshot's. The
+ * snapshot may have been requested before the update that state came from.
+ */
+export function mergeRestTitles(existing: DiscTitle[], restTitles: DiscTitle[]): DiscTitle[] {
+    return restTitles.map(restTitle => {
+        const wsTitle = existing.find(t => t.id === restTitle.id);
+        if (!wsTitle) return restTitle;
+        const restPriority = STATE_PRIORITY[restTitle.state] ?? 0;
+        const wsPriority = STATE_PRIORITY[wsTitle.state] ?? 0;
+        // Keep whichever has the more advanced state
+        if (wsPriority > restPriority) {
+            return { ...restTitle, ...wsTitle };
+        }
+        return restTitle;
+    });
+}
 
 // Title states that indicate a title has finished processing.
 const TERMINAL_TITLE_STATES = ['matched', 'completed', 'review', 'failed'];
@@ -121,19 +144,7 @@ export function useJobManagement(devMode: boolean = false) {
             if (!existing) {
                 return { ...prev, [jobId]: titlesData };
             }
-            // Merge: for each title, keep the more-recent state.
-            const merged = titlesData.map(restTitle => {
-                const wsTitle = existing.find(t => t.id === restTitle.id);
-                if (!wsTitle) return restTitle;
-                const restPriority = STATE_PRIORITY[restTitle.state] ?? 0;
-                const wsPriority = STATE_PRIORITY[wsTitle.state] ?? 0;
-                // Keep whichever has the more advanced state
-                if (wsPriority > restPriority) {
-                    return { ...restTitle, ...wsTitle };
-                }
-                return restTitle;
-            });
-            return { ...prev, [jobId]: merged };
+            return { ...prev, [jobId]: mergeRestTitles(existing, titlesData) };
         });
     }, []);
 
