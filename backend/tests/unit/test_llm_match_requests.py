@@ -136,6 +136,53 @@ async def test_on_demand_matching_uses_the_confirmed_show_identity(
 
 
 @pytest.mark.asyncio
+async def test_llm_match_uses_on_disc_text_when_asr_short(review_title, monkeypatch):
+    """ASR stays first; a short transcript falls back to the embedded subtitle track."""
+    from app.core.curator import curator
+    from app.matcher import embedded_subtitles, llm_episode_matcher, tmdb_client
+    from app.services import config_service, ripping_helpers
+
+    job, title = review_title
+    job.detected_title = "Mary of Nazareth"
+    job.tmdb_id = 4242
+    monkeypatch.setattr(
+        config_service,
+        "get_config",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                ai_episode_matching_enabled=True,
+                ai_provider="lmstudio",
+                ai_api_key="",
+                ai_model="test-model",
+                ai_local_base_url="http://localhost:1234/v1",
+                tmdb_api_key="test",
+            )
+        ),
+    )
+    monkeypatch.setattr(curator, "_ensure_initialized", Mock(return_value=True))
+    transcribe = Mock(return_value="música")  # foreign audio: ASR yields almost nothing
+    monkeypatch.setattr(curator, "_matcher", SimpleNamespace(transcribe_full=transcribe))
+    monkeypatch.setattr(tmdb_client, "fetch_show_id", Mock(return_value=4242))
+    monkeypatch.setattr(ripping_helpers, "find_staging_file", lambda *args: Path("test.mkv"))
+    on_disc = "maría y josé viajan a belén\n" * 30
+    extract = Mock(
+        return_value=embedded_subtitles.EmbeddedDialogue(
+            text=on_disc, stream_index=3, codec_name="dvd_subtitle", language="es", method="ocr"
+        )
+    )
+    monkeypatch.setattr(embedded_subtitles, "extract_on_disc_dialogue", extract)
+    match = AsyncMock(return_value=SimpleNamespace(**SUGGESTION))
+    monkeypatch.setattr(llm_episode_matcher, "match_episode_via_llm", match)
+
+    outcome = await routes._run_llm_match_for_title(title=title, job=job)
+
+    assert outcome.suggestion == SUGGESTION
+    transcribe.assert_called_once()  # ASR was still the first choice
+    extract.assert_called_once()
+    assert match.await_args.kwargs["transcript"] == on_disc
+
+
+@pytest.mark.asyncio
 async def test_normal_request_returns_saved_suggestion(client, review_title, monkeypatch):
     job, title = review_title
     run = AsyncMock()

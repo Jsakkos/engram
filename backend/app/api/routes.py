@@ -5139,7 +5139,7 @@ async def _run_llm_match_for_title(*, title: "DiscTitle", job: "DiscJob") -> LLM
         return LLMMatchOutcome.failed("no_season")
 
     from app.core.curator import curator as episode_curator
-    from app.matcher.llm_episode_matcher import match_episode_via_llm
+    from app.matcher.llm_episode_matcher import MIN_TRANSCRIPT_CHARS, match_episode_via_llm
     from app.matcher.tmdb_client import fetch_show_id
     from app.services.ripping_helpers import find_staging_file
 
@@ -5170,6 +5170,24 @@ async def _run_llm_match_for_title(*, title: "DiscTitle", job: "DiscJob") -> LLM
     # namespace offers (and answers in) TVDB numbering for a TVDB job.
     with namespace_context(job.episode_namespace), match_language_context(job.match_language):
         transcript = await asyncio.to_thread(episode_curator._matcher.transcribe_full, file_path)
+        transcript_source = "asr"
+        if not transcript or len(transcript) < MIN_TRANSCRIPT_CHARS:
+            # ASR stays the first choice; a track it cannot transcribe (foreign or
+            # missing audio) may still carry its dialogue in a subtitle stream.
+            # The text is used as the query only, never stored as a reference.
+            from app.matcher.embedded_subtitles import extract_on_disc_dialogue
+
+            dialogue = await asyncio.to_thread(
+                extract_on_disc_dialogue, file_path, min_chars=MIN_TRANSCRIPT_CHARS
+            )
+            if dialogue is not None:
+                transcript = dialogue.text
+                transcript_source = f"on-disc subtitle stream {dialogue.stream_index}"
+        logger.info(
+            "LLM match: title %s transcript source: %s",
+            sanitize_log_value(title.id),
+            transcript_source,
+        )
         if not transcript:
             return LLMMatchOutcome.failed("transcription_failed")
 
