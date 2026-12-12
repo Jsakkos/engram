@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ReviewQueue from './ReviewQueue';
@@ -320,6 +320,40 @@ describe('ReviewQueue season-less recovery (#935)', () => {
         fireEvent.click(button);
         expect(await screen.findByText(/pick this disc's season above/i)).toBeInTheDocument();
         expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/llm-match'))).toBe(false);
+    });
+});
+
+describe('ReviewQueue disc info (#977)', () => {
+    beforeEach(() => vi.unstubAllGlobals());
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('shows which disc this is beside the season picker when the season is unknown', async () => {
+        mockBackend({
+            tmdb_id: 1408,
+            detected_season: null,
+            drive_id: 'import',
+            volume_label: 'FRASIER_D3',
+            staging_path: 'D:\\Rips\\Frasier\\Disc 3',
+            total_titles: 6,
+        });
+        renderPage();
+        const strip = await screen.findByTestId('season-picker-disc-info');
+        // Same panel as the picker, so the user reads it while choosing.
+        const panel = screen.getByTestId('season-picker-panel');
+        expect(within(panel).getByTestId('season-picker-disc-info')).toBe(strip);
+        expect(within(panel).getByLabelText('Season')).toBeInTheDocument();
+        expect(strip).toHaveTextContent('#1');
+        expect(strip).toHaveTextContent('FRASIER_D3');
+        expect(strip).toHaveTextContent('…/Frasier/Disc 3');
+        // The picker carries the strip; a second copy above it would repeat it.
+        expect(screen.queryByTestId('disc-info-strip')).not.toBeInTheDocument();
+    });
+
+    it('shows the strip under the header when the season is known', async () => {
+        mockBackend({ tmdb_id: 1408, detected_season: 2, volume_label: 'FRASIER_D3' });
+        renderPage();
+        expect(await screen.findByTestId('disc-info-strip')).toHaveTextContent('FRASIER_D3');
+        expect(screen.queryByTestId('season-picker-disc-info')).not.toBeInTheDocument();
     });
 });
 

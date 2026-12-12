@@ -4,6 +4,16 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The review page now says which disc a job came from. Once a show was detected, the page
+  showed only its name, so several discs of one series waiting in review looked identical
+  and there was no way to tell which season to pick for which. A row of details now sits
+  under the header, and inside the season picker when the season is unknown: the job number,
+  the disc's volume label, the drive (or, for an import, the folder it came from), the disc
+  number, the title count, TheDiscDB's disc code and when the job started. Details a job
+  does not have are left out (#977).
+
 ### Fixed
 
 - A show corrected with Re-identify keeps its corrected name when the job is retried from

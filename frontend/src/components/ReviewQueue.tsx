@@ -13,6 +13,7 @@ import { useSeasonRoster } from '../hooks/useSeasonRoster';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { assignmentsByCode, buildCandidates, collidingCodes, computeCoverage, normalizeEpisodeCode, selectionCollides, suggestGapCode } from './ReviewQueue/coverage';
 import { SeasonRosterStrip } from './ReviewQueue/SeasonRosterStrip';
+import { DiscInfoStrip } from './ReviewQueue/DiscInfoStrip';
 import { OrderingSelector } from './ReviewQueue/OrderingSelector';
 import { TvdbSuggestionNotice } from './ReviewQueue/TvdbSuggestionNotice';
 import { TvdbAttribution } from './ReviewQueue/TvdbAttribution';
@@ -1035,6 +1036,9 @@ function ReviewQueue() {
                     className="w-full mx-auto px-6 py-8 relative z-0"
                     style={{ maxWidth: sv.reviewMovieMaxWidth }}
                 >
+                    <div style={{ marginBottom: 16 }}>
+                        <DiscInfoStrip job={job} />
+                    </div>
                     {error && <SvNotice tone="error">› ERROR: {error}</SvNotice>}
                     <SvNotice tone="warn">
                         {(() => {
@@ -1240,6 +1244,14 @@ function ReviewQueue() {
                 SvAtmosphere's flex column (mx-auto alone shrink-wraps).
                 Shares sv.layoutMaxWidth (1600) with the header above. */}
             <div className="w-full max-w-[1600px] mx-auto px-6 py-8 relative z-0 pb-24">
+                {/* Which disc this is (#977): once a title is detected the header
+                    no longer shows the volume label, so sibling discs look alike.
+                    When the season picker is up it carries the strip instead. */}
+                {(identityGated || job.detected_season != null) && (
+                    <div style={{ marginBottom: 16 }}>
+                        <DiscInfoStrip job={job} />
+                    </div>
+                )}
                 {error && <SvNotice tone="error">› ERROR: {error}</SvNotice>}
                 {/* Subtitle failure and any other job error are independent now that
                     subtitle detail lives on its own field — both can surface. */}
@@ -1291,7 +1303,12 @@ function ReviewQueue() {
                                 Season &#8212; not detected for this job; pick one to load its episode list
                             </SvLabel>
                         </div>
-                        <SvPanel pad={14}>
+                        <SvPanel pad={14} testid="season-picker-panel">
+                            {/* The disc's identity sits beside the choice it
+                                informs: picking a season blind is #977. */}
+                            <div style={{ marginBottom: 12 }}>
+                                <DiscInfoStrip job={job} testid="season-picker-disc-info" />
+                            </div>
                             <select
                                 value={seasonOverride ?? ''}
                                 onChange={(e) =>
