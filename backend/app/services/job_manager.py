@@ -279,6 +279,12 @@ class JobManager:
         self._timed_cleanup_task: asyncio.Task | None = None
         # Stale-job watchdog: monotonic timestamp of the last progress signal per job.
         self._last_activity: dict[int, float] = {}
+        # The phase each job's clock was started in, by a state-machine transition
+        # or by the watchdog itself, with the reading it was started at. Code that
+        # writes ``job.state`` directly (a re-identify resuming into RIPPING, for
+        # one) skips the on_transition reset; a job found in another phase than
+        # its clock's gets a fresh one.
+        self._activity_state: dict[int, tuple[JobState, float]] = {}
         self._watchdog_task: asyncio.Task | None = None
         # Stall-signal push (#718): last looks_stuck value sent per job.
         self._stall_task: asyncio.Task | None = None
@@ -1777,8 +1783,24 @@ class JobManager:
         """on_transition observer: reset the clock on phase change, drop it on terminal."""
         if state in (JobState.COMPLETED, JobState.FAILED):
             self._last_activity.pop(job_id, None)
+            self._activity_state.pop(job_id, None)
         else:
-            self._last_activity[job_id] = time.monotonic()
+            started = time.monotonic()
+            self._last_activity[job_id] = started
+            self._activity_state[job_id] = (state, started)
+
+    def _clock_is_from_another_phase(self, job_id: int, state: JobState) -> bool:
+        """Whether the job's clock was started in a phase it has since left.
+
+        True only while the clock still holds the reading that phase started it
+        at. Once anything else moves it (progress in the new phase), the clock is
+        trusted as before.
+        """
+        record = self._activity_state.get(job_id)
+        if record is None:
+            return False
+        started_in, started_at = record
+        return started_in != state and self._last_activity.get(job_id) == started_at
 
     def stall_state(
         self, job_id: int, state: JobState, now: float | None = None
@@ -1791,7 +1813,8 @@ class JobManager:
         if state not in _STALL_WATCHED_STATES:
             return None, False
         last = self._last_activity.get(job_id)
-        if last is None:
+        if last is None or self._clock_is_from_another_phase(job_id, state):
+            # No reading for this phase yet: the watchdog restarts the clock.
             return None, False
         stalled = max(0, int((now if now is not None else time.monotonic()) - last))
         return stalled, stalled >= STUCK_AFTER_SECONDS
@@ -2486,10 +2509,14 @@ class JobManager:
             self._last_activity[job.id] = now
             return
         last = self._last_activity.get(job.id)
-        if last is None:
-            # First sighting — seed the clock so we time from now, not from an
-            # unknown past (avoids an instant false trip).
+        if last is None or self._clock_is_from_another_phase(job.id, job.state):
+            # First sighting of the job in this phase. Seed the clock so we time
+            # from now, not from an unknown past (avoids an instant false trip).
+            # A job can reach a phase without the on_transition reset: re-identify
+            # resumes a reviewed disc into RIPPING by writing job.state, and the
+            # clock left from IDENTIFYING hours earlier failed the rip at once.
             self._last_activity[job.id] = now
+            self._activity_state[job.id] = (job.state, now)
             return
         idle = now - last
         if idle >= timeout:
