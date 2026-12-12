@@ -59,6 +59,16 @@ export interface Job {
     destination_mode?: string;
     created_at?: string;
     /**
+     * Which disc this job came from (#977), shown by the review page's
+     * DiscInfoStrip so several review jobs from one series can be told apart.
+     * `staging_path` is the rip's staging folder for a disc, and the picked
+     * folder (or disc image) for an import (`drive_id === "import"`).
+     */
+    disc_number?: number | null;
+    discdb_disc_slug?: string | null;
+    staging_path?: string | null;
+    source_spec?: string | null;
+    /**
      * Resolved TMDB identity. `tmdb_id` is null while identity is unconfirmed
      * (e.g. a same-name collision the analyst withheld an id for). The dashboard
      * uses it to suppress the dead-end episode-review button, and the re-identify
