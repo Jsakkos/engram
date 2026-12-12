@@ -691,6 +691,58 @@ async def test_watchdog_advances_genuinely_stale_ripping_job(tmp_path):
     assert (await _title(stuck)).state == TitleState.FAILED
 
 
+@pytest.mark.asyncio
+async def test_watchdog_restarts_the_clock_for_a_rip_resumed_after_review(tmp_path, monkeypatch):
+    """A rip that starts after hours in review is not stalled on its first check.
+
+    The disc went IDENTIFYING -> REVIEW_NEEDED through the state machine, which
+    started the clock. Hours later a re-identify resumed it into RIPPING by
+    writing ``job.state``, so no transition reset the clock, and the next
+    watchdog check failed a rip 20 seconds old for "no progress after 1200s".
+    """
+    job_id = await _make_job(tmp_path, content_type=ContentType.MOVIE, state=JobState.RIPPING)
+    ripping = await _add_title(job_id, 0, TitleState.RIPPING)
+
+    cfg = AppConfig()
+    cfg.timeout_ripping_seconds = 1200
+    now = time.monotonic()
+    # The review step started the clock 3.5 hours before the rip began.
+    with monkeypatch.context() as m:
+        m.setattr(time, "monotonic", lambda: now - 12_600)
+        job_manager._note_activity_on_transition(
+            job_id, JobState.REVIEW_NEEDED, JobState.IDENTIFYING
+        )
+    assert job_manager.stall_state(job_id, JobState.RIPPING, now) == (None, False)
+
+    job = await _job(job_id)
+    await job_manager._watchdog_check_job(job, cfg, now)
+
+    assert (await _title(ripping)).state == TitleState.RIPPING
+    assert (await _job(job_id)).state == JobState.RIPPING
+    assert job_manager._last_activity[job_id] == now
+
+    # Timed from the rip's start, a rip that then truly stalls is still caught.
+    await job_manager._watchdog_check_job(job, cfg, now + 1201)
+    assert (await _title(ripping)).state == TitleState.FAILED
+
+
+@pytest.mark.asyncio
+async def test_watchdog_trusts_a_clock_moved_since_the_phase_change(tmp_path):
+    """Progress noted after the phase change is the job's real clock, stale or not."""
+    job_id = await _make_job(tmp_path, content_type=ContentType.TV, state=JobState.RIPPING)
+    stuck = await _add_title(job_id, 0, TitleState.RIPPING)
+
+    cfg = AppConfig()
+    cfg.timeout_ripping_seconds = 1
+    job_manager._note_activity_on_transition(job_id, JobState.REVIEW_NEEDED, JobState.IDENTIFYING)
+    job_manager._last_activity[job_id] = time.monotonic() - 9999
+
+    job = await _job(job_id)
+    await job_manager._watchdog_check_job(job, cfg, time.monotonic())
+
+    assert (await _title(stuck)).state == TitleState.FAILED
+
+
 # --- watchdog × identity gate (walk-away B4) --------------------------------
 
 
