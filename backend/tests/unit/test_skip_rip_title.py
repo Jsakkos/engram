@@ -121,3 +121,37 @@ async def test_skip_rip_rejects_queued_title():
         t = await s.get(DiscTitle, title_id)
         assert t.state == TitleState.QUEUED
         assert t.is_selected is True
+
+
+async def test_skip_loses_to_a_rip_that_claims_the_title_first(monkeypatch):
+    """The rip loop claims the title between the skip's read and its write.
+
+    The skip must report failure and leave the title RIPPING, not overwrite it
+    with SKIPPED while the track is being ripped.
+    """
+    from sqlalchemy import update
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    job_id, title_id = await _make_job(title_state=TitleState.PENDING)
+    real_get = AsyncSession.get
+
+    async def get_then_rip(self, entity, ident, *args, **kwargs):
+        row = await real_get(self, entity, ident, *args, **kwargs)
+        if entity is DiscTitle and ident == title_id:
+            monkeypatch.setattr(AsyncSession, "get", real_get)
+            async with async_session() as other:
+                await other.execute(
+                    update(DiscTitle)
+                    .where(DiscTitle.id == title_id)
+                    .values(state=TitleState.RIPPING)
+                )
+                await other.commit()
+        return row
+
+    monkeypatch.setattr(AsyncSession, "get", get_then_rip)
+
+    assert await job_manager.skip_rip_title(job_id, title_id) is False
+    async with async_session() as s:
+        t = await s.get(DiscTitle, title_id)
+        assert t.state == TitleState.RIPPING
+        assert t.is_selected is True

@@ -12,6 +12,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.websocket import manager as ws_manager
@@ -678,8 +679,31 @@ class SimulationService:
                     ejected_mid_rip = True
                     break
                 if title_db:
-                    title_db.state = TitleState.RIPPING
+                    # Claim the title only if it is still PENDING: a skip that
+                    # commits between the read above and this write must win, as
+                    # the API already told the user it did. The plain ORM write
+                    # overwrote it, ripping a track shown as skipped.
+                    claimed = await session.execute(
+                        update(DiscTitle)
+                        .where(
+                            DiscTitle.id == title.id,
+                            DiscTitle.state == TitleState.PENDING,
+                        )
+                        .values(state=TitleState.RIPPING)
+                    )
                     await session.commit()
+                    await session.refresh(title_db)
+                    if claimed.rowcount != 1 and title_db.state == TitleState.SKIPPED:
+                        logger.info(
+                            f"Job {job_id}: simulated rip skipping title "
+                            f"{title.title_index}, skipped as it started"
+                        )
+                        continue
+                    if claimed.rowcount != 1:
+                        # Not PENDING and not skipped (e.g. a re-rip of a FAILED
+                        # title): keep the old unconditional claim.
+                        title_db.state = TitleState.RIPPING
+                        await session.commit()
                     await ws_manager.broadcast_title_update(
                         job_id,
                         title_db.id,

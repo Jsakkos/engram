@@ -19,6 +19,10 @@ All notable changes to Engram will be documented in this file.
   and exact size, is skipped before the rip, keeping the one with chapters; the card says
   which title it repeats, and it can be un-skipped while the disc is in the drive. Versions
   with clips of their own, such as commentary cuts, still rip (#975).
+- Skipping a track that has not been ripped yet now sticks. On a busy machine the dashboard
+  could put a skipped track back to SKIP when a refresh that started before the skip
+  finished after it. And a skip landing just as the rip reached that track could be
+  overwritten, so the track ripped anyway.
 - A show corrected with Re-identify keeps its corrected name when the job is retried from
   staging. Picking a show in the Re-identify window updated the job's TMDB id but not the
   TMDB name stored with it, so a retry renamed the show back to the wrong first guess
