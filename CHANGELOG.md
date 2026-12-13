@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Matching starts as soon as a title has finished ripping, without the 15-second wait for the file to stop growing. A Blu-ray's duplicate listings that are skipped before the rip still count toward the disc's episode length, so short extras are skipped as before.
+
 ## [0.47.0] - 2026-12-12
 
 _Highlights: the review page shows which disc a job came from, a Blu-ray that lists an episode twice rips it once and matches in a fraction of the time, a show corrected with Re-identify survives a retry from staging, and a disc that waited in review no longer fails as a stalled rip._
