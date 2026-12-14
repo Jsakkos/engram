@@ -345,6 +345,121 @@ class ConnectionManager:
             }
         )
 
+    async def broadcast_move_progress(
+        self,
+        job_id: int,
+        *,
+        title_index: int | None,
+        source_name: str,
+        current_bytes: int,
+        total_bytes: int,
+        speed: str | None = None,
+        eta: int | None = None,
+        done: bool = False,
+    ) -> None:
+        """Broadcast byte progress of a verified cross-device organize move.
+
+        A distinct message type rather than job_update progress: the organize
+        phase already drives the job's progress_percent as a count of titles,
+        and a 40 GB move onto a NAS share is one title for its whole ~25 min.
+
+        Flat, like every other message this class emits: the frontend reads
+        fields straight off the message and does no unwrapping, so a nested
+        "data" envelope silently produced an undefined job id and a progress
+        bar that never moved (see broadcast_backup_progress).
+
+        Every key is always present. ``speed`` and ``eta`` are timed by the
+        backend between samples, so unlike backup_progress they are real; they
+        are None only on a title's first sample, where there is no interval yet,
+        and the client coalesces a None against what it is already showing.
+        ``done`` is True exactly once per title, after the destination's byte
+        length has been checked against the source's, and always carries
+        ``current_bytes == total_bytes``. Sent from the organizer's worker thread
+        via ``run_coroutine_threadsafe``, throttled to one per 2 s per title.
+        """
+        await self.broadcast(
+            {
+                "type": "move_progress",
+                "job_id": job_id,
+                "title_index": title_index,
+                "source_name": source_name,
+                "current_bytes": current_bytes,
+                "total_bytes": total_bytes,
+                "speed": speed,
+                "eta": eta,
+                "done": done,
+            }
+        )
+
+    async def broadcast_operation_progress(
+        self,
+        job_id: int,
+        *,
+        operation_id: str,
+        status: str,
+        stage: str,
+        message: str = "",
+        error: str | None = None,
+    ) -> None:
+        """Broadcast a stage transition of a non-blocking review Process (SPEC-052).
+
+        Flat and with every key always present, like ``move_progress``: the
+        review page reads the fields straight off the message. ``status`` is
+        ``running|succeeded|failed``; ``stage`` is
+        ``queued|submitting|processing|organizing|finalizing|done``. ``error``
+        is None unless the operation failed. Byte progress of the move itself
+        still arrives as ``move_progress``; this only says which stage is live.
+        """
+        await self.broadcast(
+            {
+                "type": "operation_progress",
+                "job_id": job_id,
+                "operation_id": operation_id,
+                "status": status,
+                "stage": stage,
+                "message": message,
+                "error": error,
+            }
+        )
+
+    async def broadcast_encode_progress(
+        self,
+        *,
+        file: str,
+        destination_folder: str,
+        percent: float | None,
+        eta: int | None,
+        speed: str | None = None,
+        codec: str | None = None,
+        done: bool = False,
+    ) -> None:
+        """Broadcast progress of one post-organize AV1/x265 encode.
+
+        A distinct message type, parallel to backup_progress: an encode is not
+        tied to a job phase (the job is already COMPLETED or organizing when
+        the hook runs) and is keyed by file, not job id.
+
+        Flat, and every field is always present: a null ``percent``/``eta``
+        means "not known for this sample" (ffmpeg reports no speed on its first
+        block), so the client keeps what it is showing. ``done`` marks the
+        file's last message - finished, failed or timed out - and always comes
+        with ``percent`` 100 so a client that only checks the percent drops
+        the row too. Sent from encode_hook's worker thread via
+        ``run_coroutine_threadsafe``, throttled there to one per 2 s per file.
+        """
+        await self.broadcast(
+            {
+                "type": "encode_progress",
+                "file": file,
+                "destination_folder": destination_folder,
+                "percent": percent,
+                "eta": eta,
+                "speed": speed,
+                "codec": codec,
+                "done": done,
+            }
+        )
+
 
 # Singleton instance
 manager = ConnectionManager()

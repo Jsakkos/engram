@@ -71,7 +71,11 @@ def is_local_only_corpus_dir(name: str) -> bool:
 
 def content_language(details: dict | None) -> str | None:
     """A show's original language from its TMDB details; None when unknown."""
-    raw = (details or {}).get("original_language")
+    return tmdb_language((details or {}).get("original_language"))
+
+
+def tmdb_language(raw: str | None) -> str | None:
+    """A TMDB ``original_language`` code, normalized; None when unknown."""
     if not raw:
         return None
     code = str(raw).strip().lower()

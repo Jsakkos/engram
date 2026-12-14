@@ -755,3 +755,40 @@ class TestSimulatedBackup:
         job = (await client.get(f"/api/jobs/{job_id}")).json()
         assert job["state"] == "ripping"
         assert job["backup_status"] is None
+
+
+class TestSimulatedTmdbId:
+    """``tmdb_id`` is an opt-in seam: a simulated review job can carry a resolved
+
+    identity regardless of whether a TMDB key is stored, and omitting it keeps
+    the job unidentified as before.
+    """
+
+    @staticmethod
+    def _review_disc(**extra) -> dict:
+        return {
+            "volume_label": "ARRESTED_DEVELOPMENT_S1D1",
+            "content_type": "tv",
+            "detected_title": "Arrested Development",
+            "detected_season": 1,
+            "simulate_ripping": False,
+            "force_review_needed": True,
+            "review_reason": "Low-confidence episode matches need a review",
+            **extra,
+        }
+
+    @pytest.mark.asyncio
+    async def test_supplied_tmdb_id_lands_on_the_job(self, client):
+        resp = await client.post("/api/simulate/insert-disc", json=self._review_disc(tmdb_id=4589))
+        assert resp.status_code == 200
+        job = (await client.get(f"/api/jobs/{resp.json()['job_id']}")).json()
+        assert job["state"] == "review_needed"
+        assert job["tmdb_id"] == 4589
+
+    @pytest.mark.asyncio
+    async def test_omitted_tmdb_id_stays_null(self, client):
+        resp = await client.post("/api/simulate/insert-disc", json=self._review_disc())
+        assert resp.status_code == 200
+        job = (await client.get(f"/api/jobs/{resp.json()['job_id']}")).json()
+        assert job["state"] == "review_needed"
+        assert job["tmdb_id"] is None

@@ -90,6 +90,25 @@ class AppConfig(SQLModel, table=True):
         default=False, sa_column_kwargs={"server_default": text("0")}
     )
 
+    # Remote ASR: any service speaking the OpenAI-compatible /audio/transcriptions
+    # contract. The base URL is required when the provider is remote; there is no
+    # built-in endpoint. A blank language lets the server auto-detect. A blank key falls
+    # back to the ASR_REMOTE_API_KEY env var, then to no auth. Redacted on GET.
+    # server_default so upgraded databases get the same values as new ones.
+    asr_remote_base_url: str = ""
+    asr_remote_model: str = Field(
+        default="whisper-1", sa_column_kwargs={"server_default": text("'whisper-1'")}
+    )
+    asr_remote_language: str = ""
+    asr_remote_api_key: str = ""
+    # Dotted path to the transcript in the JSON response, e.g. "data.transcript"
+    asr_remote_text_path: str = Field(
+        default="text", sa_column_kwargs={"server_default": text("'text'")}
+    )
+    asr_remote_timeout_read: int = Field(
+        default=120, sa_column_kwargs={"server_default": text("120")}
+    )
+
     # FFmpeg path (empty string = use PATH)
     ffmpeg_path: str = ""
 
@@ -158,10 +177,39 @@ class AppConfig(SQLModel, table=True):
     # confirming each disc by hand beats discovering a mis-file after the move.
     always_review: bool = Field(default=False, sa_column_kwargs={"server_default": text("0")})
 
+    # SPEC-056: Engram curates by itself. Discards copyright loops and trailers,
+    # picks the cut closest to the TMDB runtime among distinct alternate cuts.
+    # server_default 0: an opt-in feature must read a NULL as disabled.
+    auto_curate: bool = Field(default=False, sa_column_kwargs={"server_default": text("0")})
+    # SPEC-057: with always_review on, a held movie review the principal leaves
+    # untouched this many minutes is resolved by auto_curate with the machine's
+    # selected feature. Only movie reviews with a selected, ripped feature qualify.
+    auto_curate_review_timeout_minutes: int = Field(
+        default=180, sa_column_kwargs={"server_default": text("180")}
+    )
+
     # Write a full decrypted disc copy under backup_path after identification and
     # extract from that copy instead of the drive. server_default 0, like
     # discord_notify_ripped: an opt-in feature must read a NULL as disabled.
     backup_before_rip: bool = Field(default=False, sa_column_kwargs={"server_default": text("0")})
+
+    # Read the disc's own playlist structure (BDMV/*.mpls) at scan time — evidence for the
+    # analyst and for title-loss detection. Capture only; never gates a rip (SPEC-058).
+    # DB-level switch, no UI toggle: server_default 1 so existing installs capture too.
+    structure_capture_enabled: bool = Field(
+        default=True, sa_column_kwargs={"server_default": text("1")}
+    )
+
+    # Household audio languages in preference order, comma-separated codes
+    # ("spa,eng,deu"); 639-2 or 639-1, compared through normalize_language. A disc
+    # carrying one content in several languages ranks its copies by the film's
+    # original language, then this list: the best copy wins without review, a tie
+    # at the top is held. "" with no original language known holds every such disc
+    # (SPEC-058 §8a variant policy).
+    # DB/API-level setting, no UI field, like structure_capture_enabled.
+    preferred_audio_languages: str = Field(
+        default="", sa_column_kwargs={"server_default": text("''")}
+    )
 
     # Naming conventions (Python format strings)
     naming_season_format: str = "Season {season:02d}"
@@ -194,13 +242,15 @@ class AppConfig(SQLModel, table=True):
 
     # AI-powered disc identification
     ai_identification_enabled: bool = False  # Enable AI-powered title resolution
-    # "anthropic" | "openai" | "openrouter" | "gemini" | "ollama" | "lmstudio"
+    # "anthropic" | "openai" | "openrouter" | "gemini" | "ollama" | "lmstudio" | "custom"
     ai_provider: str = "anthropic"
     ai_api_key: str = ""  # API key for the selected provider
     # Optional model override; "" means "use ai_client.DEFAULT_MODELS[provider]".
     # Exists because a key is not guaranteed access to the default model — a
     # Gemini key whose project cannot see gemini-2.5-flash-lite gets a 404, and
     # without this field there is no way to point Engram at a model it can use.
+    # Required (not optional) for the local and custom providers, which have no
+    # default.
     ai_model: str = ""
     # Base URL for a local AI server (ollama / lmstudio only). "" means "use the
     # slug's conventional default port", which is what makes the common case
@@ -208,6 +258,12 @@ class AppConfig(SQLModel, table=True):
     # config_service, because clearing it back to the default is a legitimate
     # action and that set exists to prevent blanking.
     ai_local_base_url: str = ""
+    # Base URL for the custom provider: any OpenAI-compatible endpoint the user
+    # supplies. Kept separate from ai_local_base_url because the two have
+    # different defaults and different lifetimes — switching between a local
+    # server and a custom gateway must not carry one address over to the other.
+    # Required when ai_provider == "custom"; blank is a configuration error.
+    ai_custom_base_url: str = ""
     ai_episode_matching_enabled: bool = (
         False  # Enable LLM-based episode identification fallback (uses ai_provider/ai_api_key)
     )

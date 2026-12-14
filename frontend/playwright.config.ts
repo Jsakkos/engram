@@ -20,6 +20,7 @@ const CROSS_BROWSER_SPECS = [
     /basic-ui-verification\.spec\.ts/,
     /visual-verification\.spec\.ts/,
     /review-flow\.spec\.ts/,
+    /mobile-layout\.spec\.ts/,
 ];
 
 export default defineConfig({

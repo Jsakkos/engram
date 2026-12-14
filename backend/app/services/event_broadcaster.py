@@ -105,6 +105,50 @@ class EventBroadcaster:
             eta=eta_seconds,
         )
 
+    # --- Organize Events ---
+
+    async def broadcast_move_progress(
+        self,
+        job_id: int,
+        title_index: int | None,
+        source_name: str,
+        current_bytes: int,
+        total_bytes: int,
+        speed: str | None = None,
+        eta_seconds: int | None = None,
+        done: bool = False,
+    ) -> None:
+        """Broadcast byte progress of a verified organize move (see ConnectionManager)."""
+        await self._ws.broadcast_move_progress(
+            job_id,
+            title_index=title_index,
+            source_name=source_name,
+            current_bytes=current_bytes,
+            total_bytes=total_bytes,
+            speed=speed,
+            eta=eta_seconds,
+            done=done,
+        )
+
+    async def broadcast_operation_progress(
+        self,
+        job_id: int,
+        operation_id: str,
+        status: str,
+        stage: str,
+        message: str = "",
+        error: str | None = None,
+    ) -> None:
+        """Broadcast a review Process stage transition (see ConnectionManager)."""
+        await self._ws.broadcast_operation_progress(
+            job_id,
+            operation_id=operation_id,
+            status=status,
+            stage=stage,
+            message=message,
+            error=error,
+        )
+
     # --- Title Discovery Events ---
 
     async def broadcast_titles_discovered(

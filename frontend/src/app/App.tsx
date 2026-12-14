@@ -26,6 +26,7 @@ import UpdateModal from "../components/UpdateModal";
 import { FingerprintDisclosureModal } from "../components/FingerprintDisclosureModal";
 import HistoryPage from "../components/HistoryPage";
 import ContributePage from "../components/ContributePage";
+import EncodeLibraryPage from "../components/EncodeLibraryPage";
 import { FEATURES } from "../config/constants";
 import { ROUTES, reviewPath } from "../config/routes";
 import { buildNavItems } from "./navigation";
@@ -35,6 +36,7 @@ import { disarmDrive as disarmDriveRequest } from "../api/client";
 import { toast } from "sonner";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { ParkedDiscBanner } from "./components/ParkedDiscBanner";
+import { EncodeProgressPanel } from "./components/EncodeProgressPanel";
 import { AsrStatusBadge } from "./components/AsrStatusBadge";
 import {
   Splash,
@@ -160,7 +162,7 @@ function MainDashboard() {
   }, [showImport]);
 
   // Job management with WebSocket
-  const { jobs, titlesMap, isConnected, updateStatus, parkedDiscs, armedDrives, cancelJob, advanceJob, skipTrack, unskipTrack, retryJobFromStaging, ejectJob, clearFinished, setJobName, reIdentifyJob, disclosure, clearDisclosure } = useJobManagement(DEV_MODE);
+  const { jobs, titlesMap, isConnected, updateStatus, parkedDiscs, armedDrives, encodes, moveProgress, completedMoves, encodeFailures, retryEncode, dismissEncodeFailure, loadEncodeOverride, cancelJob, advanceJob, skipTrack, unskipTrack, retryJobFromStaging, ejectJob, clearFinished, setJobName, reIdentifyJob, disclosure, clearDisclosure } = useJobManagement(DEV_MODE);
 
   // Footer facts (#720): the detected optical drives and the effective ASR device.
   // Both are hardware/runtime facts that change rarely, so refresh on (re)connect
@@ -692,6 +694,19 @@ function MainDashboard() {
           }}
         >
         <div style={{ minWidth: 0 }}>
+        {/* Post-organize AV1/x265 encodes (GET /api/encoding + the
+            encode_progress broadcast): a full card at the top of the job
+            column, so it is seen without scrolling. Always rendered, idle
+            included; failed encodes list here with Retry. */}
+        <div style={{ marginBottom: 14 }}>
+          <EncodeProgressPanel
+            encodes={encodes}
+            failures={encodeFailures}
+            onRetry={retryEncode}
+            onDismiss={dismissEncodeFailure}
+            loadOverride={loadEncodeOverride}
+          />
+        </div>
         {filteredDiscs.length === 0 ? (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -802,6 +817,8 @@ function MainDashboard() {
                 <DiscCard
                   key={disc.id}
                   disc={disc}
+                  moveProgress={moveProgress?.get(Number(disc.id)) ?? null}
+                  moveCompleted={completedMoves?.get(Number(disc.id)) ?? null}
                   onCancel={disc.state !== 'completed' && disc.state !== 'error' ? () => cancelJob(disc.id) : undefined}
                   onSkipTrack={(titleId) => { void skipTrack(disc.id, titleId); }}
                   onUnskipTrack={(titleId) => { void unskipTrack(disc.id, titleId); }}
@@ -1080,6 +1097,7 @@ function App() {
       <Route path={ROUTES.HOME} element={<MainDashboard />} />
       <Route path={ROUTES.HISTORY} element={<HistoryPage />} />
       <Route path={ROUTES.HISTORY_DETAIL} element={<HistoryPage />} />
+      <Route path={ROUTES.ENCODE_LIBRARY} element={<EncodeLibraryPage />} />
       {FEATURES.DISCDB_CONTRIBUTE && <Route path={ROUTES.CONTRIBUTE} element={<ContributePage />} />}
       <Route path="/library" element={<Navigate to={ROUTES.HISTORY} replace />} />
       <Route path={ROUTES.REVIEW} element={<Navigate to={ROUTES.HOME} replace />} />

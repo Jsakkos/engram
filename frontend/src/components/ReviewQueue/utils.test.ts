@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { DiscTitle } from '../../types';
-import { buildInitialSelections, mergeEditedValues, isHeldMovieExtra, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, orderingSelectorHeading } from './utils';
+import { buildInitialSelections, mergeEditedValues, isHeldMovieExtra, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, orderingSelectorHeading, savedDiscardReason } from './utils';
 import type { OrderingOption } from './types';
 
 describe('mergeEditedValues', () => {
@@ -151,5 +151,17 @@ describe('buildInitialSelections', () => {
         const { episodes, actions } = buildInitialSelections([t(3, null)]);
         expect(episodes[3]).toBeUndefined();
         expect(actions[3]).toBeUndefined();
+    });
+});
+
+describe('savedDiscardReason (SPEC-056)', () => {
+    type T = Parameters<typeof savedDiscardReason>[0];
+    it('reads a trailer reason on a discarded title', () => {
+        const t = { matched_episode: 'skip', match_details: JSON.stringify({ discard_reason: 'trailer' }) } as unknown as T;
+        expect(savedDiscardReason(t)).toBe('trailer');
+    });
+    it('ignores an unknown reason', () => {
+        const t = { matched_episode: 'skip', match_details: JSON.stringify({ discard_reason: 'boring' }) } as unknown as T;
+        expect(savedDiscardReason(t)).toBeUndefined();
     });
 });

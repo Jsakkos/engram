@@ -8,7 +8,9 @@ import {
     formatDuration,
     formatSize,
     parseMatchDetails,
+    savedDiscardReason,
     titleDisplayName,
+    type DiscardReason,
 } from './utils';
 
 const truncate: CSSProperties = {
@@ -21,10 +23,17 @@ const truncate: CSSProperties = {
 function assignmentLabel(
     selection: string | undefined,
     episodeName: (code: string) => string,
+    discardReason?: DiscardReason,
 ): { text: string; color: string } {
     if (!selection) return { text: 'needs review', color: sv.yellow };
     if (selection === 'extra') return { text: 'extra', color: sv.cyan };
-    if (selection === 'skip') return { text: 'discarded', color: sv.inkFaint };
+    if (selection === 'skip') {
+        if (discardReason === 'copyright_loop') return { text: 'copyright loop', color: sv.inkFaint };
+        if (discardReason === 'trailer') return { text: 'trailer', color: sv.inkFaint };
+        if (discardReason === 'game_footage') return { text: 'game footage', color: sv.inkFaint };
+        if (discardReason === 'play_all') return { text: 'play-all compilation', color: sv.inkFaint };
+        return { text: 'discarded', color: sv.inkFaint };
+    }
     // A combined track names its first episode and counts the rest — three full
     // episode titles would push the real information off the end of the row.
     const parts = episodeParts(selection);
@@ -52,6 +61,7 @@ export function TitleList({
     onSelect,
     selectedIds,
     onToggleSelect,
+    discardReasons,
 }: {
     titles: DiscTitle[];
     selectedTitleId: number | null;
@@ -63,12 +73,21 @@ export function TitleList({
     selectedIds: Set<number>;
     /** Toggle a row's bulk-selection. `shiftKey` extends a contiguous range. */
     onToggleSelect: (titleId: number, shiftKey: boolean) => void;
+    /**
+     * Staged discard reasons (SPEC-054), authoritative when given: the page
+     * seeds it from each title's saved match_details (`buildInitialSelections`)
+     * and updates it live. Without it the list reads the saved reason itself.
+     */
+    discardReasons?: Record<number, DiscardReason>;
 }) {
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {titles.map((title) => {
                 const selection = selections[title.id];
-                const assignment = assignmentLabel(selection, episodeName);
+                const discardReason = discardReasons
+                    ? discardReasons[title.id]
+                    : savedDiscardReason(title);
+                const assignment = assignmentLabel(selection, episodeName, discardReason);
                 const inConflict = selectionCollides(selection, collisions);
                 const isActive = title.id === selectedTitleId;
                 const needsReview = !selection;

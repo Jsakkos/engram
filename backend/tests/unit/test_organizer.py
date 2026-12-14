@@ -6,7 +6,6 @@ Tests movie/TV naming conventions, conflict resolution, and filename sanitizatio
 import errno
 import os
 import shutil
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -747,12 +746,12 @@ class TestMoveMediaFileRollback:
         def cross_device(_src, _dst):
             raise OSError(errno.EXDEV, "cross-device")
 
-        def short_copy(_src, dst, *_a, **_kw):
-            Path(dst).write_bytes(b"pay")
-            return dst
+        def short_copy(_fsrc, fdst, *_a, **_kw):
+            # The fork's chunked _copy_verified streams through copyfileobj.
+            fdst.write(b"pay")
 
         monkeypatch.setattr(os, "replace", cross_device)
-        monkeypatch.setattr(shutil, "copyfile", short_copy)
+        monkeypatch.setattr(shutil, "copyfileobj", short_copy)
 
         with pytest.raises(OSError):
             move_media_file(src, dest, attempts=1, delay=0)

@@ -4,6 +4,30 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Disc structure map.** At scan time Engram now also reads the Blu-ray's own playlists (`BDMV/PLAYLIST/*.mpls`): every playlist's ordered clips and true runtime, which of them are fragments or play-alls of a longer playlist, and which scanned title each one is. The map is stored per job (`disc_playlists`) and served as `GET /api/jobs/{id}/structure`, joined onto each title in `/titles` as `playlist_id`. Because titles are now tied to the playlist they were ripped from rather than inferred from runtime, two decisions that were previously guesses are made from evidence: a disc carrying the same content in more than one audio language is flagged for review ("pick the copy to keep") instead of being treated as a duplicate, and a playlist with real content that no ripped title accounts for is named in the movie review reason as a possible lost title. A completed backup is read when one exists; otherwise the disc is mounted read-only for the length of the capture and released. Nothing is ripped, tagged as an extra, discarded or filed differently because of it, and a disc whose structure cannot be read behaves exactly as before. See [SPEC-058-disc-structure-map.md](SPEC-058-disc-structure-map.md).
+- **Encode library.** A new **Encodes** screen (`/encodes`) lists every encode Engram has recorded, current and past, grouped by series or film with each folder's path shown. Each row shows its codec class, state, source and output size with the space saved, and when its encode record was written. From a row you can pick a pipeline (Auto or one of the four forceable classes) and re-encode it; the button warns first that the new encode replaces the existing one. Rows whose record no longer holds are marked: **Stale** when the source changed after the encode, **Output missing** when the recorded output is gone. Encodes in progress are pinned at the top with percent, ETA and speed. You can search by title, file or folder and filter by state. Backed by a read-only `GET /api/encoding/library` that reads the existing `.engram-av1.json` markers and caches the scan for 10 seconds.
+- **Verified moves with live progress.** When a title is filed onto a library on a different disk (local staging, library on a network share), the dashboard now shows a green **VERIFIED MOVE** bar with the gigabytes copied, the speed and the time left, then **✓ VERIFIED — N GB transferred**. Before deleting the staging file, Engram now checks that the library copy has exactly as many bytes as the staging file. If the sizes differ, it removes the incomplete copy and keeps the staging file. A 40 GB Blu-ray used to copy for about 25 minutes with nothing shown and nothing checked. If a reverse proxy times out the save with a 504 while this runs, the review page says "Still working — check the progress bar" instead of reporting a failure, because the move carries on and is checked server-side. A new `move_progress` WebSocket message carries the progress.
+
+### Changed
+
+- **The encode timeout is now 24 hours, not 6.** A grainy 1080i Blu-ray source classified `live_action_grainy` encodes with `x265 -crf 21 -preset slow` at roughly 0.09x, so a 48-minute episode needs about 9 hours and a full-length title up to 14. The old 6-hour ceiling killed those runs after all of the work had been spent, leaving nothing to keep. The timeout is a backstop for a wedged ffmpeg rather than a schedule: the encode slot is still held for the whole run, so a genuinely hung encode ties up the encoder until the ceiling fires.
+- A TV disc whose reference subtitles cannot be downloaded can now be identified from its own
+  subtitle track. When the AI episode matcher is enabled and the download failed, Engram reads
+  the dialogue out of the ripped file's first usable subtitle stream — converting text streams
+  with ffmpeg, or OCR'ing DVD VobSub and Blu-ray PGS bitmaps — and hands that text to the AI
+  matcher as its transcript. This reaches discs the English ASR plan refuses, such as a
+  non-English DVD whose only dialogue is in its own subtitles. The text is a query only: it is
+  never written to the reference corpus, the result is always a Review suggestion at 0.0
+  confidence, and when nothing can be read the previous language-refusal and
+  `subtitle_download_failed` behaviour is unchanged. Nothing is assumed about the language: a
+  stream is read in its own tagged language, else in the file's audio language, else in the
+  show's match language, and is skipped rather than OCR'd with unrelated data. Bitmap OCR needs
+  `tesseract`, which only the Docker image installs (Spanish, German, French, Italian, Japanese,
+  Portuguese and Dutch data, plus English from the base package); the Windows and Linux binaries
+  read text subtitle streams but skip OCR unless `tesseract` is on `PATH`.
+
 ## [0.47.0] - 2026-12-12
 
 _Highlights: the review page shows which disc a job came from, a Blu-ray that lists an episode twice rips it once and matches in a fraction of the time, a show corrected with Re-identify survives a retry from staging, and a disc that waited in review no longer fails as a stalled rip._

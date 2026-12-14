@@ -17,6 +17,7 @@ from app.core.ai_client import (
     LOCAL_COMPLETION_MAX_TOKENS,
     LOCAL_PROVIDERS,
     complete_json,
+    resolve_ai_base_url,
 )
 from app.core.episode_namespace import season_episodes
 from app.core.security import sanitize_log_value
@@ -113,6 +114,7 @@ async def match_episode_via_llm(
     tmdb_api_key: str,
     ai_model: str | None = None,
     ai_local_base_url: str = "",
+    ai_custom_base_url: str = "",
     raise_on_error: bool = False,
 ) -> LLMEpisodeMatch | None:
     """Run LLM episode matching. Returns None on no-confident-match or empty response.
@@ -123,7 +125,9 @@ async def match_episode_via_llm(
 
     ``ai_local_base_url`` is the user's local-server endpoint
     (AppConfig.ai_local_base_url). It applies only to the local providers; blank
-    means the slug's default port.
+    means the slug's default port. ``ai_custom_base_url`` is the custom
+    provider's endpoint (AppConfig.ai_custom_base_url); ``resolve_ai_base_url``
+    picks whichever one this provider needs.
 
     When ``raise_on_error`` is True, a provider/transport failure raises
     ``AIProviderError`` (instead of being swallowed to None by ``complete_json``)
@@ -171,7 +175,7 @@ async def match_episode_via_llm(
         model=ai_model or None,
         # Local reasoning models need output tokens for thinking before the final JSON.
         max_tokens=LOCAL_COMPLETION_MAX_TOKENS if ai_provider in LOCAL_PROVIDERS else 512,
-        base_url=ai_local_base_url,
+        base_url=resolve_ai_base_url(ai_provider, ai_local_base_url, ai_custom_base_url),
         raise_on_error=raise_on_error,
     )
     if not raw:

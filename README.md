@@ -26,6 +26,35 @@
 
 ---
 
+## This fork (mliradelc/engram) vs upstream (Jsakkos/engram)
+
+This is Max's homelab fork of [Jsakkos/engram](https://github.com/Jsakkos/engram). Its `main` branch carries the fork changes listed below; the upstream branch preserves the unmodified upstream line that `main` used to track. Feature branches (`feat/*`, `enc-01/*`) remain the working branches for individual changes. Everything documented upstream still applies unless a line below says otherwise.
+
+The list below is maintained **with every fork feature**, not at release time: the bullet lands in the same PR as the code, so anything missing here is either internal or not yet published. The rule and its checklist live in [`CLAUDE.md`](CLAUDE.md) → *Fork divergence documentation (README)*.
+
+### Fork-only features
+
+- **Remote ASR** — opt-in, chunk-level transcription through any OpenAI-compatible `POST /audio/transcriptions` endpoint (Mistral Voxtral in this homelab); local Whisper remains the default. See [SPEC-remote-asr.md](SPEC-remote-asr.md).
+- **Custom OpenAI-compatible AI provider** — a `custom` provider with a configurable base URL for AI matching, kept alongside upstream's providers across upstream merges.
+- **Content-aware codec classifier + post-organize encode hook** — every successfully organized video is classified from the media itself and re-encoded in staging, never in the library: interlaced → deinterlace, telecined → inverse-telecine, animation → AV1, grainy live action → x265, clean live action → AV1. Video tracks and source bit depth are preserved, failures fail open, and markers make retries idempotent. Per-title class pins, forced retries and an encode progress panel are available. See [CODEC-CLASSIFIER.md](CODEC-CLASSIFIER.md) and [SPEC-movie-encode-hook.md](SPEC-movie-encode-hook.md).
+- **Hardware AV1 on Intel** — `av1_vaapi` for eligible classes when `ENGRAM_ENCODE_HWACCEL=1`, with a libsvtav1 fallback, serialisation through `ENGRAM_ENCODE_MAX_CONCURRENT`, a Debian 13 (trixie) base, a pinned iHD driver for Wildcat Lake, and arm64-safe Dockerfile guards. See [SPEC-048-live-action-clean-hw.md](SPEC-048-live-action-clean-hw.md), [SPEC-049-multiarch-vaapi-build.md](SPEC-049-multiarch-vaapi-build.md) and [BUILD-NOTES-ENC-01.md](BUILD-NOTES-ENC-01.md).
+- **Encode staging/publish controls** — `ENGRAM_ENCODE_PUBLISH_DIR` for the NAS handoff, per-rip staging destinations, a staging-domain gate and a 24 h encode timeout.
+- **Dependencies-only container image** — the published image carries dependencies only; backend and frontend source are bind-mounted, so a source edit needs a container restart, not an image rebuild. Only dependency changes trigger an image build. See [SPEC-051-app-source-volume.md](SPEC-051-app-source-volume.md).
+- **Non-blocking review Process with status bar and Debug view** — upstream's review save blocks for the whole organize, so a reverse proxy can answer `504 Gateway Time-out` while a large title is still copying. The fork's `POST /api/jobs/{id}/process` answers 202 immediately and does the work in the background, with operation status over `GET .../operation` and `operation_progress` WebSocket events. The review page shows an immediate stage/elapsed/percentage bar plus a Debug toggle (recent REST calls, WebSocket events, move details, Copy JSON); the original blocking endpoints and the "Still working" fallback remain for compatibility. Process is shown on TV reviews, and movie decisions remain single-title. See [SPEC-052b-review-status-debug.md](SPEC-052b-review-status-debug.md).
+- **Auto-curate and publish into Jellyfin** — with `auto_curate` on (default off) Engram picks the feature, holds the extras and drops the trash itself, then copies each finished encode straight into the library named by `ENGRAM_LIBRARY_PUBLISH_MOVIES` / `ENGRAM_LIBRARY_PUBLISH_TV`. A file is published only when its `.engram-av1.json` marker records an encode; the copy goes to a `.partial` name after a size check, refuses to overwrite, refuses to re-file a title already in the library (TMDB id or normalised title+year) and never deletes. This replaces the external curator handoff for the identified path — see [SPEC-055](docs/specs/SPEC-055-engram-auto-curate.md) for the cutover that retires it.
+- **On-disc subtitle identification (OCR fallback)** — when a title has no usable subtitle track, Engram OCRs the disc's bitmap subtitle streams with Tesseract to recover dialogue for matching. The tesseract language is never assumed: a tagged stream is read only in its own language, an untagged one in the file's audio language, and failing that in the language the show is matched in; a stream whose language has no installed data — or a host without tesseract — is skipped with a warning rather than read with unrelated data. The image ships English, Spanish, German, French, Italian, Japanese, Portuguese and Dutch data; if no on-disc track is usable the existing translate/transcribe order still applies. See [SPEC-052-on-disc-subtitle-id-fallback.md](SPEC-052-on-disc-subtitle-id-fallback.md).
+- **Trash classification** — copyright loops and catalogue trailers are skipped before the rip, and a title is only ever trash when every signal agrees (duration, audio-stream count, TheDiscDB tag, catalogue name); the longest title on a disc is never trash. A post-rip trailer a transcript verdict rejects moves to `_discarded/` with a recorded `discard_reason` and is never filed, not even as an extra. See [SPEC-054-review-copyright-loop-discard.md](SPEC-054-review-copyright-loop-discard.md).
+- **Phone-friendly dashboard** — every route works on a phone held upright: one breakpoint hook, stacked review panes with Titles/Inspector tabs and 44 px touch targets, sticky headers, and fluid grids over scrollable tables, with an e2e viewport spec per route.
+- **Container MakeMKV beta key refresher**, plus the [hardware gate audit](ENCODE-CLASS-AUDIT.md) and the `SPEC-*` design records in this repository root.
+- **Disc structure map from the disc itself** — at scan time Engram also reads the Blu-ray's own playlists (`BDMV/PLAYLIST/*.mpls`), so every title is known by the playlist it plays rather than inferred from runtime: the map is served as `GET /api/jobs/{id}/structure` and joined onto each title as `playlist_id`. Two things follow that were previously guessed: a movie disc carrying the same content in more than one audio language is no longer treated as a duplicate: its copies are ranked by the film's own original language (from TMDB, recorded on the job as `content_language`) followed by `preferred_audio_languages` in the order written (set through `PUT /api/config`, comma-separated codes such as `"spa,eng,deu"`). The copy that carries the highest-ranked languages becomes the feature without a review (the other copy is then handled like any other non-feature title under `extras_policy`); copies tied at the top with different languages are held for review with the tie named; copies the ranking cannot tell apart decide as if they were not variants; with neither an original language nor a preference, every such disc is held, as before. A playlist with real content that no ripped title accounts for is reported in the review reason as a possible lost title. The disc is read from a completed backup when one exists, otherwise mounted read-only for the duration of the capture; nothing is ripped differently because of it (the choice is made after the rip, so the losing copy has been read off the disc). See [SPEC-058-disc-structure-map.md](SPEC-058-disc-structure-map.md).
+
+### Branches and tags
+
+- `main` — the fork line; this is what clones and daily builds use.
+- `upstream` — the unmodified upstream line, preserved at the point where the fork took over `main`.
+- Feature branches — one change each, merged into the fork line after verification.
+- Fork releases use `v<version>-fork.N` tags (for example `v0.46.0-fork.2`); plain `vX.Y.Z` tags are upstream releases. Only a `v*` tag publishes a GHCR image — a branch push does not.
+
 ## Screenshots
 
 <table>
@@ -101,7 +130,7 @@ On macOS, download `engram-macos-arm64.tar.gz`. It runs natively on Apple Silico
 ### Option B: From source (all platforms)
 
 ```bash
-git clone https://github.com/Jsakkos/engram.git
+git clone https://github.com/mliradelc/engram.git
 cd engram
 
 # Backend
@@ -157,7 +186,7 @@ Open http://localhost:5173 in your browser. See the [installation guide](docs/ge
 Run Engram as a container with the optical drive passed through from the host:
 
 ```bash
-git clone https://github.com/Jsakkos/engram.git
+git clone https://github.com/mliradelc/engram.git
 cd engram
 # Set MAKEMKV_APP_KEY (and PUID/PGID) in docker-compose.yml, then:
 docker compose up -d

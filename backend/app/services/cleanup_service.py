@@ -12,7 +12,7 @@ from sqlmodel import select
 
 from app.database import async_session
 from app.models import DiscJob, JobState
-from app.models.disc_job import DiscTitle
+from app.models.disc_job import DiscTitle, TitleState
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,10 @@ class CleanupService:
         # by a background task).
         if policy == "on_completion" or (policy == "on_success" and state == JobState.COMPLETED):
             await self.delete_staging(job_id)
+        elif state == JobState.COMPLETED:
+            # SPEC-052: independent of the policy, a completed job's local rip
+            # folder is reclaimed once every file in it is verified on the NAS.
+            await self.prune_verified_staging(job_id, config)
 
         # Auto-export for TheDiscDB contributions
         from app.core.features import DISCDB_CONTRIBUTIONS_ENABLED
@@ -80,6 +84,46 @@ class CleanupService:
                 logger.info(f"Cleaned up staging directory: {staging_path}")
             except Exception as e:
                 logger.warning(f"Failed to clean staging for job {job_id}: {e}")
+
+    async def prune_verified_staging(self, job_id: int, config) -> bool:
+        """Delete a completed job's local ``job_*`` folder after verified NAS transfer.
+
+        Only with the encoding hook on (it is what publishes to the NAS). Never
+        for imports (staging_path is the user's own folder). The per-file
+        verification and the path guards live in ``encode_hook.prune_job_staging``;
+        this supplies the skipped/unselected titles from the DB.
+        """
+        from app.services import encode_hook
+
+        if not encode_hook.is_enabled():
+            return False
+        async with async_session() as session:
+            job = await session.get(DiscJob, job_id)
+            if not job or not job.staging_path or job.drive_id == "import":
+                return False
+            staging_path = job.staging_path
+            titles = (
+                (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id)))
+                .scalars()
+                .all()
+            )
+            skipped = [
+                t.output_filename
+                for t in titles
+                if t.output_filename and (t.state == TitleState.SKIPPED or not t.is_selected)
+            ]
+        libs = [config.library_tv_path, config.library_movies_path]
+        try:
+            return await asyncio.to_thread(
+                encode_hook.prune_job_staging,
+                staging_path,
+                staging_root=config.staging_path,
+                skipped_files=skipped,
+                library_paths=libs,
+            )
+        except Exception:
+            logger.error(f"Job {job_id}: verified staging prune failed", exc_info=True)
+            return False
 
     async def auto_export_for_discdb(self, job_id: int, config) -> None:
         """Auto-export disc data for TheDiscDB contribution."""

@@ -10,6 +10,15 @@
 #
 # First start is slow: it compiles MakeMKV into ./config and downloads the
 # speech-recognition model. Both are cached in ./config and reused afterwards.
+#
+# The image holds dependencies only (Python venv, Node + node_modules, ffmpeg,
+# VA-API, MakeMKV build tools). Engram's own source is mounted from this
+# checkout: ./backend at /app and ./frontend at /frontend. The web UI is built
+# from ./frontend on every start, so a code change needs only
+# `docker compose restart engram`; pull/rebuild the image only when a
+# dependency changes (Dockerfile, docker/, pyproject.toml/uv.lock,
+# package.json/package-lock.json). Keep the checkout at the same release as the
+# image. Illustrative: adapt paths to your host.
 
 services:
   engram:
@@ -53,6 +62,12 @@ services:
       MAKEMKV_VERSION: "latest"
 
     volumes:
+      # Engram source (required — the container exits with an error without
+      # it). The backend tree is read/write because the entrypoint installs the
+      # built web UI into ./backend/app/static (gitignored). The frontend tree is
+      # only read; the SPA is built in a scratch copy inside the container.
+      - ./backend:/app
+      - ./frontend:/frontend:ro
       # Persistent app state: database, caches, logs, the compiled MakeMKV, and
       # MakeMKV's settings.conf. Back this up.
       - ./config:/config

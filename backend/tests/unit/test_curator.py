@@ -742,6 +742,48 @@ class TestSuggestEpisodeViaLLM:
         )
         assert details is None
 
+    @pytest.mark.asyncio
+    async def test_suggest_episode_via_llm_uses_explicit_transcript(self, tmp_path):
+        """Dialogue read from the file's own subtitle track replaces ASR."""
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from app.core.curator import EpisodeCurator
+        from app.matcher.llm_episode_matcher import LLMEpisodeMatch
+
+        curator = EpisodeCurator()
+        curator._matcher = MagicMock()
+        curator._matcher.transcribe_full = MagicMock(
+            side_effect=AssertionError("should not transcribe")
+        )
+        curator._cache_dir = tmp_path
+        curator._initialized = True
+        curator._current_show = "Test"
+
+        fake_config = MagicMock(
+            ai_episode_matching_enabled=True,
+            ai_api_key="k",
+            ai_provider="gemini",
+            tmdb_api_key="t",
+        )
+        llm = LLMEpisodeMatch(episode=4, confidence=0.7, reasoning="r", runner_up=None, model="m")
+        on_disc = "maría y josé viajan a belén\n" * 30
+        with (
+            patch(
+                "app.services.config_service.get_config", new=AsyncMock(return_value=fake_config)
+            ),
+            patch("app.matcher.tmdb_client.fetch_show_id", return_value="1234"),
+            patch(
+                "app.core.curator.match_episode_via_llm", new=AsyncMock(return_value=llm)
+            ) as mock_llm,
+        ):
+            details = await curator.suggest_episode_via_llm(
+                file_path=tmp_path / "x.mkv", series_name="Test", season=1, transcript=on_disc
+            )
+
+        assert details["llm_suggestion"]["episode"] == 4
+        curator._matcher.transcribe_full.assert_not_called()
+        assert mock_llm.call_args.kwargs["transcript"] == on_disc
+
 
 def _canonical_cp_hit():
     return {

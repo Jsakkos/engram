@@ -615,6 +615,44 @@ class TestFetchMovieRuntime:
         assert tmdb_client.fetch_movie_runtime("123", "test_key") is None
 
 
+@pytest.mark.unit
+class TestFetchMovieOriginalLanguage:
+    """The film's own language ranks first among a disc's language variants (SPEC-058)."""
+
+    @patch("app.matcher.tmdb_client.requests.get")
+    def test_returns_the_raw_tmdb_code(self, mock_get):
+        mock_get.return_value = Mock(
+            status_code=200, json=lambda: {"original_language": "ja"}, raise_for_status=Mock()
+        )
+        assert tmdb_client.fetch_movie_original_language("9323", "test_key") == "ja"
+        assert "/movie/9323" in mock_get.call_args[0][0]
+
+    @patch("app.matcher.tmdb_client.requests.get")
+    def test_the_runtime_lookup_caches_it_for_free(self, mock_get):
+        """One /movie/{id} response serves both, so a disc costs one request."""
+        mock_get.return_value = Mock(
+            status_code=200,
+            json=lambda: {"runtime": 185, "original_language": "en"},
+            raise_for_status=Mock(),
+        )
+        assert tmdb_client.fetch_movie_runtime("3175", "test_key") == 185
+        assert tmdb_client.fetch_movie_original_language("3175", "test_key") == "en"
+        assert mock_get.call_count == 1
+
+    @patch("app.matcher.tmdb_client.requests.get")
+    def test_no_key_missing_language_or_error_is_none(self, mock_get):
+        assert tmdb_client.fetch_movie_original_language("1", "") is None
+        assert mock_get.call_count == 0
+
+        mock_get.return_value = Mock(status_code=200, json=lambda: {}, raise_for_status=Mock())
+        assert tmdb_client.fetch_movie_original_language("2", "test_key") is None
+
+        err = Mock(status_code=500)
+        err.raise_for_status = Mock(side_effect=requests.exceptions.HTTPError("500"))
+        mock_get.return_value = err
+        assert tmdb_client.fetch_movie_original_language("3", "test_key") is None
+
+
 class TestFetchSeasonEpisodesOverview:
     def test_includes_overview(self):
         from unittest.mock import patch

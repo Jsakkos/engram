@@ -352,3 +352,28 @@ class DiscTitle(SQLModel, table=True):
         if not isinstance(parsed, list) or not all(v is None or isinstance(v, str) for v in parsed):
             return None
         return parsed
+
+
+class DiscPlaylist(SQLModel, table=True):
+    """One playlist read from the disc's own structure (SPEC-058).
+
+    Evidence only: these rows describe the disc (``BDMV/PLAYLIST/*.mpls``) and
+    are never consulted to select, discard or file a title. A job has none when
+    its disc structure could not be read, which means "unknown", not "empty".
+    """
+
+    __tablename__ = "disc_playlists"
+
+    id: int | None = Field(default=None, primary_key=True)
+    job_id: int = Field(foreign_key="disc_jobs.id", index=True)
+    playlist_id: str  # "00029": the .mpls stem
+    source: str = "bdmv"  # which structure reader produced the row
+    duration_seconds: int = 0
+    clip_ids: str = ""  # JSON list of clip stems, in playback order
+    # Set when this playlist's clip run plays inside a longer playlist
+    # (menu loop, one episode of a play-all); names the longer playlist.
+    redundant_of: str | None = None
+    menu_label: str | None = None  # Phase 2; None means "not read", never "no label"
+    menu_label_source: str | None = None
+    # The scanned title this playlist IS (DiscTitle.title_index), when one is.
+    mapped_title_index: int | None = None

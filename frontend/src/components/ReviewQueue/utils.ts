@@ -158,8 +158,101 @@ export function generateEpisodeOptions(season: number, maxEpisodes: number): str
     return options;
 }
 
-/** A staged review decision for a single title. */
-export type TitleAction = 'episode' | 'extra' | 'discard' | 'skip';
+/**
+ * A staged review decision for a single title. The one definition: Inspector
+ * imports it from here. `copyright` is a Discard that records why (SPEC-054).
+ */
+export type TitleAction = 'episode' | 'extra' | 'discard' | 'copyright' | 'skip';
+
+/**
+ * Why a title was discarded. An allowlist the server enforces too
+ * (`DiscardReason` in backend/app/api/routes.py): never free text.
+ */
+export type DiscardReason = 'copyright_loop' | 'trailer' | 'game_footage' | 'play_all';
+
+export const COPYRIGHT_LOOP_REASON: DiscardReason = 'copyright_loop';
+export const TRAILER_REASON: DiscardReason = 'trailer';
+export const GAME_FOOTAGE_REASON: DiscardReason = 'game_footage';
+export const PLAY_ALL_REASON: DiscardReason = 'play_all';
+const DISCARD_REASONS: readonly DiscardReason[] = [
+    COPYRIGHT_LOOP_REASON,
+    TRAILER_REASON,
+    GAME_FOOTAGE_REASON,
+    PLAY_ALL_REASON,
+];
+
+/**
+ * The discard reason the server recorded on a title, read from its
+ * `match_details`. Only a discarded title (`matched_episode === "skip"`)
+ * carries one; an unknown value is ignored rather than shown.
+ */
+export function savedDiscardReason(title: DiscTitle): DiscardReason | undefined {
+    if (title.matched_episode !== 'skip') return undefined;
+    const raw = parseMatchDetails(title).discard_reason;
+    return DISCARD_REASONS.find((reason) => reason === raw);
+}
+
+/** Staged review state a title action changes. */
+export interface StagedReviewState {
+    episodes: Record<number, string>;
+    reasons: Record<number, DiscardReason>;
+}
+
+/**
+ * Stage one title action. Discard and Copyright loop both select "skip" (same
+ * save semantics); only Copyright loop carries a reason, and every other action
+ * clears one so a re-decided title never keeps a stale reason.
+ */
+export function applyTitleAction(
+    state: StagedReviewState,
+    titleId: number,
+    action: TitleAction,
+): StagedReviewState {
+    const episodes = { ...state.episodes };
+    const reasons = { ...state.reasons };
+    delete reasons[titleId];
+    if (action === 'extra') {
+        episodes[titleId] = 'extra';
+    } else if (action === 'discard') {
+        episodes[titleId] = 'skip';
+    } else if (action === 'copyright') {
+        episodes[titleId] = 'skip';
+        reasons[titleId] = COPYRIGHT_LOOP_REASON;
+    } else if (action === 'skip') {
+        // Remove from selections — leave unresolved
+        delete episodes[titleId];
+    }
+    return { episodes, reasons };
+}
+
+/** One title's decision as `/review/batch` and `/process` accept it. */
+export interface StagedDecision {
+    title_id: number;
+    episode_code: string;
+    edition?: string;
+    discard_reason?: DiscardReason;
+}
+
+/**
+ * Every staged selection as a review decision. The reason rides only on a
+ * "skip": the server answers 422 for a reason paired with anything else.
+ */
+export function buildReviewDecisions(
+    episodes: Record<number, string>,
+    editions: Record<number, string>,
+    reasons: Record<number, DiscardReason>,
+): StagedDecision[] {
+    return Object.entries(episodes).map(([titleId, episodeCode]) => {
+        const id = parseInt(titleId);
+        const reason = episodeCode === 'skip' ? reasons[id] : undefined;
+        return {
+            title_id: id,
+            episode_code: episodeCode,
+            ...(editions[id] ? { edition: editions[id] } : {}),
+            ...(reason ? { discard_reason: reason } : {}),
+        };
+    });
+}
 
 /** Keep unsaved review choices when an advisory AI result refreshes server data. */
 export function mergeEditedValues<T>(
@@ -186,19 +279,27 @@ export function mergeEditedValues<T>(
 export function buildInitialSelections(titles: DiscTitle[]): {
     episodes: Record<number, string>;
     actions: Record<number, TitleAction>;
+    reasons: Record<number, DiscardReason>;
 } {
     const episodes: Record<number, string> = {};
     const actions: Record<number, TitleAction> = {};
+    const reasons: Record<number, DiscardReason> = {};
     for (const title of titles) {
+        const reason = savedDiscardReason(title);
         if (title.matched_episode === 'extra') {
             episodes[title.id] = 'extra';
             actions[title.id] = 'extra';
+        } else if (reason) {
+            // A saved copyright-loop discard reloads as one (SPEC-054).
+            episodes[title.id] = 'skip';
+            actions[title.id] = 'copyright';
+            reasons[title.id] = reason;
         } else if (title.matched_episode) {
             episodes[title.id] = normalizeEpisodeCode(title.matched_episode);
             actions[title.id] = 'episode';
         }
     }
-    return { episodes, actions };
+    return { episodes, actions, reasons };
 }
 
 /**

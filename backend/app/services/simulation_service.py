@@ -129,6 +129,7 @@ class SimulationService:
                 detected_season=effective_season,
                 state=JobState.IDENTIFYING,
                 total_titles=len(title_params),
+                tmdb_id=params.get("tmdb_id"),
                 staging_path=str(
                     Path((await get_sim_config()).staging_path)
                     / f"sim_{datetime.now().strftime('%Y%m%d_%H%M%S')}"

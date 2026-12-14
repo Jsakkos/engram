@@ -80,7 +80,7 @@ from app.matcher.manual_subtitle_import import (
 )
 from app.matcher.tmdb_client import get_number_of_seasons
 from app.models import TERMINAL_JOB_STATES, DiscJob, JobState
-from app.models.disc_job import ContentType, DiscTitle, start_rip_refusal
+from app.models.disc_job import ContentType, DiscPlaylist, DiscTitle, start_rip_refusal
 from app.services.identity_prompts import BLOCKING_KINDS
 from app.services.import_guard import ImportBlock
 
@@ -216,8 +216,27 @@ class TitleResponse(BaseModel):
     discdb_match_details: str | None = None
     discdb_flagged: bool = False
     discdb_flag_reason: str | None = None
+    # SPEC-058, read-only join of the job's disc_playlists rows (C7): the
+    # playlist this title IS, its menu label (Phase 2; None = not read), and the
+    # title index whose content this title carries in another audio language.
+    # All None when the disc's structure was not read.
+    playlist_id: str | None = None
+    menu_label: str | None = None
+    language_variant_of: int | None = None
 
     model_config = {"from_attributes": True}
+
+
+class DiscPlaylistResponse(BaseModel):
+    """One playlist from the disc's own structure (SPEC-058). Evidence only."""
+
+    playlist_id: str
+    duration_seconds: int
+    clip_ids: list[str]
+    redundant_of: str | None = None
+    menu_label: str | None = None
+    menu_label_source: str | None = None
+    mapped_title_index: int | None = None
 
 
 class HistoryJobResponse(BaseModel):
@@ -374,6 +393,12 @@ class ConfigResponse(BaseModel):
     # Extras & naming
     extras_policy: str
     always_review: bool
+    # SPEC-058: read the disc's playlist structure at scan time (capture only).
+    structure_capture_enabled: bool
+    # SPEC-058 variant policy: household audio languages, comma-separated codes.
+    preferred_audio_languages: str
+    auto_curate: bool
+    auto_curate_review_timeout_minutes: int
     naming_season_format: str
     naming_episode_format: str
     naming_movie_format: str
@@ -387,6 +412,7 @@ class ConfigResponse(BaseModel):
     ai_api_key: str
     ai_model: str
     ai_local_base_url: str
+    ai_custom_base_url: str
     ai_episode_matching_enabled: bool
     # Staging watcher
     staging_watch_enabled: bool
@@ -437,7 +463,26 @@ class ConfigResponse(BaseModel):
 ConflictResolution = Literal["overwrite", "rename", "skip"]
 
 
-class ReviewRequest(BaseModel):
+# Why a reviewer discarded a title (SPEC-054, SPEC-056). An allowlist, never free
+# text: any other string is a 422 from the Literal, and the value is recorded in
+# the title's match_details by FinalizationCoordinator._apply_decision_fields.
+# Must equal trash_classifier.TRASH_CLASSES (test_discard_reason_allowlist.py).
+DiscardReason = Literal["copyright_loop", "trailer", "game_footage", "play_all"]
+
+
+class _DiscardReasonMixin(BaseModel):
+    """A ``discard_reason`` is only meaningful on a Discard (``episode_code == "skip"``)."""
+
+    discard_reason: DiscardReason | None = None
+
+    @model_validator(mode="after")
+    def _reason_only_on_discard(self):
+        if self.discard_reason is not None and self.episode_code != "skip":
+            raise ValueError('discard_reason is only valid with episode_code "skip"')
+        return self
+
+
+class ReviewRequest(_DiscardReasonMixin):
     """Request model for submitting a review decision."""
 
     title_id: int
@@ -446,8 +491,8 @@ class ReviewRequest(BaseModel):
     conflict_resolution: ConflictResolution | None = None
 
 
-class ReviewDecision(BaseModel):
-    """A single title's review decision within a batch."""
+class ReviewDecision(_DiscardReasonMixin):
+    """A single title's review decision within a batch (and ``/process``)."""
 
     title_id: int
     episode_code: str | None = None  # e.g., "S01E01", "extra", "skip"
@@ -459,6 +504,16 @@ class ReviewBatchRequest(BaseModel):
     """Request model for submitting multiple review decisions at once."""
 
     decisions: list[ReviewDecision] = Field(..., min_length=1)
+
+
+class ProcessRequest(BaseModel):
+    """Body of the non-blocking ``POST /jobs/{id}/process`` (SPEC-052).
+
+    Same decision shape as the batch; empty means "just process what is
+    already matched", which the legacy ``/process-matched`` call did.
+    """
+
+    decisions: list[ReviewDecision] = Field(default_factory=list)
 
 
 def _history_job_dict(j: DiscJob) -> dict:
@@ -506,6 +561,218 @@ RECENT_TERMINAL_JOB_LIMIT = 10
 
 
 # Routes
+@router.get("/encoding")
+async def list_encoding() -> dict[str, list[dict]]:
+    """Post-organize AV1/x265 encodes: ``{"active": [...], "failed": [...]}``.
+
+    ``active`` seeds a client that connected mid-encode; ``encode_progress``
+    WebSocket messages update it from there. Rows: file, destination_folder,
+    percent, eta, speed, codec, codec_class, forced, started_at. ``failed`` is a
+    ring buffer of the last 20 failed encodes, newest first: file, source,
+    destination_folder, reason, codec_class, forced, failed_at (``source`` is what ``POST /api/encoding/retry`` takes).
+    In-memory and process-local by design: a queued file is not listed, and
+    nothing survives a restart (neither does the encode).
+    """
+    from app.services import encode_hook
+
+    return encode_hook.encoding_status()
+
+
+class EncodeRetryRequest(BaseModel):
+    file: str = Field(..., min_length=1, description="Absolute path of the source .mkv")
+    codec_class: str | None = Field(
+        default=None,
+        description=(
+            "Force this codec class instead of the classifier's decision: passthrough, "
+            "animation, live_action_grainy or live_action_clean. Persisted as the file's pin."
+        ),
+    )
+
+
+class EncodeOverrideRequest(BaseModel):
+    file: str = Field(..., min_length=1, description="Absolute path of the source .mkv")
+    codec_class: str = Field(
+        ...,
+        min_length=1,
+        description="passthrough, animation, live_action_grainy or live_action_clean",
+    )
+
+
+class EncodeDismissRequest(BaseModel):
+    file: str | None = Field(
+        default=None,
+        description="Absolute source path to clear; omit to clear every failed row",
+    )
+
+
+async def _encode_roots() -> list:
+    """Engram's encode domain for this config (see ``encode_hook.domain_roots``)."""
+    from app.services import encode_hook
+    from app.services.config_service import get_config
+
+    config = await get_config()
+    return encode_hook.default_retry_roots([config.library_tv_path, config.library_movies_path])
+
+
+@router.get(
+    "/encoding/library",
+    dependencies=[Depends(require_localhost_or_lan)],
+)
+async def encoding_library() -> dict:
+    """Every encode Engram has recorded, grouped by series / film folder.
+
+    Read-only.  Walks the roots ``encode_hook.library_scan_roots`` reports for
+    ``.mkv`` sources carrying an ``.engram-av1.json`` marker; the scan is cached
+    for ``encode_library.LIBRARY_SCAN_TTL_SECONDS``.  The live registry is
+    overlaid on every call, so an in-flight encode shows ``encoding`` and a
+    buffered failure ``failed``.  ``encoded_at`` is the marker file's mtime (the
+    marker itself carries no timestamp).  Paths are absolute server paths, as in
+    ``GET /api/encoding``'s ``destination_folder``.
+
+    The scan roots are *wider* than the encode domain on purpose: markers record
+    what was encoded, and they end up in the library once the curator files the
+    source there.  Scanning is read-only and never authorises an encode —
+    ``POST /api/encoding/retry`` still goes through ``default_retry_roots``.
+    """
+    from app.services import encode_hook, encode_library
+    from app.services.config_service import get_config
+
+    config = await get_config()
+    roots = encode_hook.library_scan_roots([config.library_tv_path, config.library_movies_path])
+    status = encode_hook.encoding_status()
+    return await asyncio.to_thread(
+        encode_library.library_snapshot,
+        roots,
+        tv_root=config.library_tv_path or None,
+        movies_root=config.library_movies_path or None,
+        status=status,
+    )
+
+
+@router.post(
+    "/encoding/dismiss",
+    dependencies=[Depends(require_localhost_or_lan)],
+)
+async def dismiss_encoding(body: EncodeDismissRequest | None = None) -> dict:
+    """Clear failed-encode rows from the panel without restarting the app.
+
+    The failure buffer is in-memory and process-local, so a row whose source is
+    outside Engram's domain (or a failure the operator has decided not to
+    retry) otherwise lingers until the process restarts.  Returns the number of
+    rows removed.
+    """
+    from app.services import encode_hook
+
+    source = body.file if body is not None else None
+    return {"dismissed": encode_hook.dismiss_failure(source)}
+
+
+@router.post(
+    "/encoding/retry",
+    status_code=202,
+    dependencies=[Depends(require_localhost_or_lan)],
+)
+async def retry_encoding(body: EncodeRetryRequest) -> dict:
+    """Force a re-encode of an already-filed ``.mkv`` (e.g. one whose encode failed).
+
+    202 once queued (the encode runs in the background and shows on the panel
+    when it holds a slot); 404 when the path is not an existing ``.mkv`` under
+    the library roots or the encode staging parent (this route is LAN-reachable,
+    so it must not encode arbitrary files); 409 when the file is already
+    encoding, the hook is disabled, or ``codec_class`` is given while the
+    classifier is disabled; 422 when ``codec_class`` is not one of the four
+    offered classes or cannot be forced on this source (AV1 or HDR), or the
+    source is inside ``ENGRAM_ENCODE_STAGING``.
+    """
+    from app.services import encode_hook
+
+    roots = await _encode_roots()
+    loop = asyncio.get_running_loop()
+    try:
+        # Off the loop: a forced class probes the source with ffprobe.
+        await asyncio.to_thread(
+            encode_hook.retry_encode,
+            body.file,
+            loop=loop,
+            roots=roots,
+            codec_class=body.codec_class,
+        )
+    except encode_hook.RetryError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.error("Encode retry failed for %s: %s", sanitize_log_value(body.file), exc)
+        raise HTTPException(status_code=500, detail="Could not queue the retry") from exc
+    response: dict = {"queued": True, "file": body.file}
+    if body.codec_class is not None:
+        response["codec_class"] = body.codec_class
+    return response
+
+
+@router.get(
+    "/encoding/override",
+    dependencies=[Depends(require_localhost_or_lan)],
+)
+async def get_encoding_override(file: str = Query(..., min_length=1)) -> dict:
+    """The codec-class pin and last applied class for one source ``.mkv``.
+
+    ``{file, in_domain, done, applied_class, forced, override, classifier_enabled,
+    classes}``. ``classes`` lists only the four classes that may be forced.
+    Outside Engram's domain: ``in_domain: false`` and no marker is read.
+    404 for a path in the domain that is not an existing ``.mkv``.
+    """
+    from app.services import encode_hook
+
+    roots = await _encode_roots()
+    try:
+        return await asyncio.to_thread(encode_hook.override_status, file, roots=roots)
+    except encode_hook.RetryError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@router.put(
+    "/encoding/override",
+    dependencies=[Depends(require_localhost_or_lan)],
+)
+async def put_encoding_override(body: EncodeOverrideRequest) -> dict:
+    """Pin a codec class for a source. Records only; never starts an encode.
+
+    404 outside Engram's domain or for a missing file; 422 for a class that is
+    not one of the four offered (``hdr`` and ``interlaced`` included) or cannot
+    be forced on this source, or a source inside ``ENGRAM_ENCODE_STAGING``.
+    """
+    from app.services import encode_hook
+
+    roots = await _encode_roots()
+    try:
+        return await asyncio.to_thread(
+            encode_hook.set_override, body.file, body.codec_class, roots=roots
+        )
+    except encode_hook.RetryError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.error("Encode pin failed for %s: %s", sanitize_log_value(body.file), exc)
+        raise HTTPException(status_code=500, detail="Could not store the pin") from exc
+
+
+@router.delete(
+    "/encoding/override",
+    dependencies=[Depends(require_localhost_or_lan)],
+)
+async def delete_encoding_override(file: str = Query(..., min_length=1)) -> dict:
+    """Clear a source's codec-class pin; the classifier decides again. 404 outside the domain."""
+    from app.services import encode_hook
+
+    roots = await _encode_roots()
+    try:
+        cleared = await asyncio.to_thread(encode_hook.clear_override, file, roots=roots)
+    except encode_hook.RetryError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.error("Encode pin clear failed for %s: %s", sanitize_log_value(file), exc)
+        raise HTTPException(status_code=500, detail="Could not clear the pin") from exc
+    return {"cleared": cleared}
+
+
 @router.get("/jobs", response_model=list[JobResponse])
 async def list_jobs(session: AsyncSession = Depends(get_session)) -> list[JobResponse]:
     """List active disc jobs (excludes cleared/archived jobs).
@@ -742,12 +1009,75 @@ async def get_job(job: DiscJob = Depends(get_job_or_404)) -> JobResponse:
 async def get_job_titles(
     job: DiscJob = Depends(get_job_or_404),
     session: AsyncSession = Depends(get_session),
-) -> list[DiscTitle]:
-    """Get all titles with match results for a job."""
+) -> list[DiscTitle] | list[TitleResponse]:
+    """Get all titles with match results for a job.
+
+    When the disc's playlist map was captured (SPEC-058), each title also
+    carries its playlist, menu label and language-variant link, joined
+    read-only from ``disc_playlists``; without a map those stay null.
+    """
+    from app.services.disc_structure_service import load_playlist_rows
+
     result = await session.execute(
         select(DiscTitle).where(DiscTitle.job_id == job.id).order_by(DiscTitle.title_index)
     )
-    return list(result.scalars().all())
+    titles = list(result.scalars().all())
+    rows = await load_playlist_rows(session, job.id)
+    if not rows:
+        return titles
+    return _titles_with_structure(titles, rows)
+
+
+def _titles_with_structure(
+    titles: list[DiscTitle], rows: list[DiscPlaylist]
+) -> list[TitleResponse]:
+    """``TitleResponse`` per title with the SPEC-058 fields joined from ``rows``."""
+    from app.core.analyst import mark_language_variants
+    from app.services.disc_structure_service import playlist_by_title, title_infos
+
+    pinned = playlist_by_title(rows)
+    infos = title_infos(titles, rows)
+    mark_language_variants(infos)
+    variant_of = {info.index: info.language_variant_of for info in infos}
+    responses = []
+    for t in titles:
+        row = pinned.get(t.title_index)
+        responses.append(
+            TitleResponse.model_validate(t).model_copy(
+                update={
+                    "playlist_id": row.playlist_id if row is not None else None,
+                    "menu_label": row.menu_label if row is not None else None,
+                    "language_variant_of": variant_of.get(t.title_index),
+                }
+            )
+        )
+    return responses
+
+
+@router.get("/jobs/{job_id}/structure", response_model=list[DiscPlaylistResponse])
+async def get_job_structure(
+    job: DiscJob = Depends(get_job_or_404),
+    session: AsyncSession = Depends(get_session),
+) -> list[DiscPlaylistResponse]:
+    """The disc's own playlist map for a job (SPEC-058), in playlist-id order.
+
+    Empty when the structure was never read (capture disabled, not a Blu-ray,
+    no backup or mountable disc): that means "unknown", not "no playlists".
+    """
+    from app.services.disc_structure_service import load_playlist_rows, row_clip_ids
+
+    return [
+        DiscPlaylistResponse(
+            playlist_id=row.playlist_id,
+            duration_seconds=row.duration_seconds or 0,
+            clip_ids=row_clip_ids(row),
+            redundant_of=row.redundant_of,
+            menu_label=row.menu_label,
+            menu_label_source=row.menu_label_source,
+            mapped_title_index=row.mapped_title_index,
+        )
+        for row in await load_playlist_rows(session, job.id)
+    ]
 
 
 class RosterEpisode(BaseModel):
@@ -1571,7 +1901,20 @@ async def submit_review(
     review: ReviewRequest,
     job: DiscJob = Depends(get_job_or_404),
 ) -> dict:
-    """Submit a review decision for a title."""
+    """Submit a review decision for a title.
+
+    The organize runs inside this request, so it blocks for the whole file move.
+    Moving a Blu-ray from local staging onto a network library share is a
+    cross-device copy that can take tens of minutes, and a reverse proxy in front
+    of Engram may answer 504 Gateway Time-out before it ends. **A 504 from a
+    proxying gateway here does not mean the save failed**: the move carries on
+    server-side, ``move_media_file`` checks the destination's byte length against
+    the source's before it deletes the staging file (a mismatch removes the
+    partial copy and fails the title instead), and progress is broadcast as
+    ``move_progress`` messages, ending with ``done: true`` once verified. Check
+    the job's state, not this response. See docs/troubleshooting.md ("Saving a review
+    shows 504 Gateway Time-out") and docs/architecture/websocket.md (``move_progress``).
+    """
     if job.state != JobState.REVIEW_NEEDED:
         raise HTTPException(status_code=400, detail="Job is not awaiting review")
 
@@ -1584,6 +1927,7 @@ async def submit_review(
             episode_code=review.episode_code,
             edition=review.edition,
             conflict_resolution=review.conflict_resolution,
+            discard_reason=review.discard_reason,
         )
     except ValueError as e:
         # e.g. an unknown title_id — a client error, not a server fault.
@@ -1955,6 +2299,84 @@ async def process_matched_titles(job: DiscJob = Depends(get_job_or_404)) -> dict
     return {"status": "processed", "job_id": job.id, **result}
 
 
+@router.post("/jobs/{job_id}/process", status_code=202)
+async def start_process_operation(
+    req: ProcessRequest,
+    job: DiscJob = Depends(get_job_or_404),
+):
+    """Apply review decisions and organize matched titles WITHOUT blocking (SPEC-052).
+
+    Answers 202 with ``{job_id, operation_id, status: "running"}`` before any
+    decision is applied or any file is touched; the work runs in a background
+    task (``app/services/review_operation.py``) through the same paths as
+    ``/review/batch`` + ``/process-matched``. Follow it with
+    ``GET /jobs/{id}/operation`` or the ``operation_progress`` WS message, and
+    ``move_progress`` for the bytes. This exists because those blocking calls
+    outlive a reverse proxy's timeout on a large cross-device move (504).
+
+    One running operation per job: a duplicate answers 409 with the running
+    ``operation_id``. A job already COMPLETED/ORGANIZING answers 202 with a
+    terminal snapshot. A movie batch of more than one decision is refused (422),
+    as ``apply_review_batch`` would (SPEC-050).
+    """
+    from app.services.review_operation import review_operations
+
+    # No await from here to start(): the check and the registration are atomic
+    # on the event loop, so two concurrent POSTs cannot both start an organize.
+    active = review_operations.active_for(job.id)
+    if active is not None:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": "A process operation is already running for this job",
+                "job_id": job.id,
+                "operation_id": active.operation_id,
+                "status": active.status,
+                "stage": active.stage,
+            },
+        )
+
+    if job.state in (JobState.COMPLETED, JobState.ORGANIZING):
+        op = review_operations.record_terminal(
+            job.id,
+            job.state.value,
+            "Job already completed"
+            if job.state == JobState.COMPLETED
+            else "Job is already organizing",
+        )
+        return {**op.snapshot(), "job_id": job.id}
+    if job.state != JobState.REVIEW_NEEDED:
+        raise HTTPException(status_code=400, detail="Job is not awaiting review")
+    if job.content_type == ContentType.MOVIE and len(req.decisions) > 1:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Movie review is single-title: send one decision per request. "
+                "To file extras without a feature, discard the feature title(s) and "
+                "use POST /api/jobs/{id}/review/file-as-extras."
+            ),
+        )
+
+    decisions = [d.model_dump() for d in req.decisions]
+    op = review_operations.start(job.id, decisions)
+    return {"job_id": job.id, "operation_id": op.operation_id, "status": "running"}
+
+
+@router.get("/jobs/{job_id}/operation")
+async def get_process_operation(job_id: int, operation_id: str | None = None) -> dict:
+    """Latest Process operation for a job (or ``?operation_id=``).
+
+    The registry is in memory, so after a backend restart this answers 200
+    with ``status: "unknown"`` and the client falls back to the job's state.
+    """
+    from app.services.review_operation import review_operations, unknown_operation
+
+    op = review_operations.get(job_id, operation_id)
+    if op is None:
+        return unknown_operation(job_id, operation_id)
+    return op.snapshot()
+
+
 @router.get("/config", response_model=ConfigResponse)
 async def get_config() -> ConfigResponse:
     """Get current configuration from database.
@@ -1975,6 +2397,7 @@ async def get_config() -> ConfigResponse:
         tmdb_configured=bool(config.tmdb_api_key),
         tvdb_api_key="***" if config.tvdb_api_key else "",  # Redacted
         tvdb_configured=bool(tvdb_client.resolve_api_key(config)),
+        asr_remote_api_key="***" if config.asr_remote_api_key else "",  # Redacted
         max_concurrent_matches=config.max_concurrent_matches,
         enable_gpu_acceleration=config.enable_gpu_acceleration,
         # Background pre-transcription (transcript cache prewarmer)
@@ -2014,6 +2437,10 @@ async def get_config() -> ConfigResponse:
         # Extras & naming
         extras_policy=config.extras_policy,
         always_review=config.always_review,
+        structure_capture_enabled=config.structure_capture_enabled,
+        preferred_audio_languages=config.preferred_audio_languages,
+        auto_curate=config.auto_curate,
+        auto_curate_review_timeout_minutes=config.auto_curate_review_timeout_minutes,
         naming_season_format=config.naming_season_format,
         naming_episode_format=config.naming_episode_format,
         naming_movie_format=config.naming_movie_format,
@@ -2029,6 +2456,9 @@ async def get_config() -> ConfigResponse:
         ai_model=config.ai_model or "",
         # Not a secret; the wizard must round-trip it to show the endpoint in use.
         ai_local_base_url=config.ai_local_base_url or "",
+        # Not a secret either; the custom provider's endpoint, kept separate from
+        # the local one so switching between them does not carry an address over.
+        ai_custom_base_url=config.ai_custom_base_url or "",
         ai_episode_matching_enabled=config.ai_episode_matching_enabled,
         # Staging watcher
         staging_watch_enabled=config.staging_watch_enabled,
@@ -3012,6 +3442,13 @@ class SimulateDiscRequest(BaseModel):
     and a blocking prompt is pending, the completed rip converges to
     REVIEW_NEEDED (same as the real B4 path).
     """
+    tmdb_id: int | None = None
+    """Resolved TMDB identity to stamp on the simulated job (DEBUG only).
+
+    A test seam so a simulated review job can have a resolved identity whether
+    or not a TMDB key is configured. ``None`` (the default) leaves ``tmdb_id``
+    unset, exactly as before.
+    """
 
 
 @router.post("/simulate/insert-disc", dependencies=[Depends(require_debug)])
@@ -3105,7 +3542,7 @@ async def simulate_fail_job(job_id: int, reason: str = "simulated failure") -> d
 
 @router.delete("/simulate/reset-all-jobs", dependencies=[Depends(require_debug)])
 async def reset_all_jobs(session: AsyncSession = Depends(get_session)) -> dict:
-    """Delete ALL jobs and titles regardless of state. Debug mode only."""
+    """Delete ALL jobs, titles and disc playlists regardless of state. Debug mode only."""
     from sqlalchemy import delete
 
     from app.services.job_manager import job_manager
@@ -3117,6 +3554,9 @@ async def reset_all_jobs(session: AsyncSession = Depends(get_session)) -> dict:
     # into whichever E2E test runs next.
     cancelled = await job_manager.drain_active_tasks()
 
+    # disc_playlists too (SPEC-058 C14): foreign keys are not enforced and
+    # SQLite reuses ids, so leftover rows would attach to a later job.
+    await session.execute(delete(DiscPlaylist))
     await session.execute(delete(DiscTitle))
     result = await session.execute(delete(DiscJob))
     await session.commit()
@@ -3796,6 +4236,8 @@ async def _collect_environment() -> dict:
             "conflict_resolution_default": config.conflict_resolution_default,
             "extras_policy": config.extras_policy,
             "always_review": config.always_review,
+            "structure_capture_enabled": config.structure_capture_enabled,
+            "preferred_audio_languages": config.preferred_audio_languages,
             "discdb_enabled": config.discdb_enabled,
             "makemkv_min_title_length": config.makemkv_min_title_length,
         },
@@ -5149,7 +5591,7 @@ async def _run_llm_match_for_title(*, title: "DiscTitle", job: "DiscJob") -> LLM
         return LLMMatchOutcome.failed("no_season")
 
     from app.core.curator import curator as episode_curator
-    from app.matcher.llm_episode_matcher import match_episode_via_llm
+    from app.matcher.llm_episode_matcher import MIN_TRANSCRIPT_CHARS, match_episode_via_llm
     from app.matcher.tmdb_client import fetch_show_id
     from app.services.ripping_helpers import find_staging_file
 
@@ -5174,12 +5616,63 @@ async def _run_llm_match_for_title(*, title: "DiscTitle", job: "DiscJob") -> LLM
         return LLMMatchOutcome.failed("transcription_failed")
 
     from app.core.episode_namespace import namespace_context
-    from app.core.match_language import match_language_context
+    from app.core.match_language import current_match_language, match_language_context
 
     # The candidate episode list comes from season_episodes, so binding the job's
     # namespace offers (and answers in) TVDB numbering for a TVDB job.
     with namespace_context(job.episode_namespace), match_language_context(job.match_language):
-        transcript = await asyncio.to_thread(episode_curator._matcher.transcribe_full, file_path)
+        from app.matcher.audio_streams import plan_audio, probe_audio_streams
+        from app.matcher.embedded_subtitles import (
+            extract_on_disc_dialogue,
+            ffprobe_path_for,
+        )
+
+        # A track with foreign or no audio produces a long, garbage transcript
+        # under the English ASR plan, and a non-empty transcript would keep the
+        # file's own subtitles out of reach. Check the plan first, as the
+        # matching pipeline does, and go straight to the subtitles it refuses.
+        def _english_plan():
+            return plan_audio(probe_audio_streams(file_path), "en")
+
+        plan = await asyncio.to_thread(_english_plan)
+        foreign_audio = plan.verdict in ("foreign", "no_audio")
+
+        transcript = ""
+        transcript_source = "asr"
+        if not foreign_audio:
+            transcript = await asyncio.to_thread(
+                episode_curator._matcher.transcribe_full, file_path
+            )
+        if foreign_audio or not transcript or len(transcript) < MIN_TRANSCRIPT_CHARS:
+            # ASR stays the first choice; a track it cannot transcribe (foreign or
+            # missing audio) may still carry its dialogue in a subtitle stream.
+            # The text is used as the query only, never stored as a reference.
+            # Engram locates ffmpeg but never ffprobe: pass the configured binary
+            # (detected when unset) and take ffprobe from its directory, or the
+            # extraction silently finds nothing on a non-PATH install.
+            ffmpeg_path = getattr(config, "ffmpeg_path", None) or None
+            if not ffmpeg_path:
+                from app.api.validation import detect_ffmpeg
+
+                detected = await asyncio.to_thread(detect_ffmpeg)
+                ffmpeg_path = detected.path if detected.found else None
+
+            dialogue = await asyncio.to_thread(
+                extract_on_disc_dialogue,
+                file_path,
+                ffmpeg_path=ffmpeg_path or "ffmpeg",
+                ffprobe_path=ffprobe_path_for(ffmpeg_path),
+                min_chars=MIN_TRANSCRIPT_CHARS,
+                language_hint=current_match_language(),
+            )
+            if dialogue is not None:
+                transcript = dialogue.text
+                transcript_source = f"on-disc subtitle stream {dialogue.stream_index}"
+        logger.info(
+            "LLM match: title %s transcript source: %s",
+            sanitize_log_value(title.id),
+            sanitize_log_value(transcript_source),
+        )
         if not transcript:
             return LLMMatchOutcome.failed("transcription_failed")
 
@@ -5193,6 +5686,7 @@ async def _run_llm_match_for_title(*, title: "DiscTitle", job: "DiscJob") -> LLM
                 ai_api_key=config.ai_api_key,
                 ai_model=getattr(config, "ai_model", "") or None,
                 ai_local_base_url=getattr(config, "ai_local_base_url", "") or "",
+                ai_custom_base_url=getattr(config, "ai_custom_base_url", "") or "",
                 tmdb_api_key=config.tmdb_api_key,
                 raise_on_error=True,
             )

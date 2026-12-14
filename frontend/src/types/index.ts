@@ -222,6 +222,207 @@ export interface BackupProgressMessage {
     eta: number | null;
 }
 
+/**
+ * Byte progress of a cross-device organize move (local staging onto a NAS
+ * share), which can take tens of minutes for a Blu-ray. Every key is always
+ * present. Unlike `backup_progress`, `speed` and `eta` are real (the backend
+ * times its own copy); they are null only on a title's first sample, and a
+ * null must not erase what the card already shows. `done` is true exactly once
+ * per title, after the backend checked the destination's byte length against
+ * the source's, and then carries `current_bytes === total_bytes`. A same-device
+ * move is an instant rename and sends nothing.
+ */
+export interface MoveProgressMessage {
+    type: 'move_progress';
+    job_id: number;
+    title_index: number | null;
+    source_name: string;
+    current_bytes: number;
+    total_bytes: number;
+    speed: string | null;
+    eta: number | null;
+    done: boolean;
+}
+
+/**
+ * One job's in-flight (or just-verified) organize move, folded from
+ * `move_progress`. Transient by design: never stored on the REST-built job, so
+ * a job-list refetch cannot blank the bar.
+ */
+export interface MoveProgress {
+    job_id: number;
+    title_index: number | null;
+    source_name: string;
+    current_bytes: number;
+    total_bytes: number;
+    /** 0-100, derived from the bytes. */
+    percent: number;
+    speed: string | null;
+    eta: number | null;
+    /** `Date.now()` of the last sample (or of the verification, once done). */
+    updated_at: number;
+}
+
+/**
+ * Progress of one post-organize AV1/x265 encode, keyed by `file` (not a job:
+ * the hook runs after the title is filed). Every field is always present; a
+ * null `percent`/`eta` means "not known for this sample" (ffmpeg reports no
+ * speed on its first block) and must not erase what the panel shows. `done`
+ * marks the file's last message (finished, failed or timed out) and always
+ * carries `percent` 100.
+ */
+export interface EncodeProgressMessage {
+    type: 'encode_progress';
+    file: string;
+    destination_folder: string;
+    percent: number | null;
+    eta: number | null;
+    speed: string | null;
+    codec: string | null;
+    done?: boolean;
+}
+
+/** One in-flight encode, as returned by `GET /api/encoding` and folded from WS. */
+export interface EncodeProgress {
+    file: string;
+    destination_folder: string;
+    percent: number;
+    eta: number | null;
+    speed: string | null;
+    codec: string | null;
+    /** Codec class the encode runs as; null on the fixed (classifier-off) path. */
+    codec_class?: string | null;
+    /** True when the class was forced or pinned by an operator. */
+    forced?: boolean;
+    started_at?: number;
+}
+
+/**
+ * One recently-failed encode (in-memory ring buffer of the last 20, newest
+ * first). `source` is the absolute path of the filed .mkv; it is what
+ * `POST /api/encoding/retry` takes.
+ */
+export interface EncodeFailure {
+    file: string;
+    source: string;
+    destination_folder: string;
+    reason: string;
+    codec_class?: string | null;
+    forced?: boolean;
+    failed_at: number;
+}
+
+/** `GET /api/encoding` payload. */
+export interface EncodingStatus {
+    active: EncodeProgress[];
+    failed: EncodeFailure[];
+}
+
+/** `POST /api/encoding/retry` body. */
+export interface EncodeRetryRequest {
+    file: string;
+    /** Force (and pin) this class; omitted for Auto (the classifier decides). */
+    codec_class?: EncodeClass;
+}
+
+/** `POST /api/encoding/retry` 202 response; `codec_class` only when one was sent. */
+export interface EncodeRetryResponse {
+    queued: boolean;
+    file: string;
+    codec_class?: EncodeClass;
+}
+
+/**
+ * The codec classes an operator may force. `hdr` and `interlaced` are decided
+ * from the source and are never offered (the backend refuses them with 422).
+ */
+export type EncodeClass = 'passthrough' | 'animation' | 'live_action_grainy' | 'live_action_clean';
+
+/** A stored pin, as reported by `GET /api/encoding/override`. */
+export interface EncodeOverride {
+    codec_class: EncodeClass | null;
+    set_at: number | null;
+    size: number | null;
+    mtime: number | null;
+    /** The source changed since the pin was set; a stale pin is ignored. */
+    stale: boolean;
+}
+
+/** `GET /api/encoding/override?file=` payload. */
+export interface EncodeOverrideStatus {
+    file: string;
+    in_domain: boolean;
+    done: boolean;
+    applied_class: string | null;
+    forced: boolean;
+    override: EncodeOverride | null;
+    classifier_enabled: boolean;
+    classes: EncodeClass[];
+}
+
+/** `POST /api/encoding/dismiss` response. */
+export interface EncodeDismissResponse {
+    dismissed: number;
+}
+
+/**
+ * A library row's state. `stale` (the source changed since the encode) and
+ * `output_missing` (the recorded output is gone) are the two where the marker
+ * no longer tells the truth. `pending` is a pin with no encode recorded yet.
+ */
+export type EncodeLibraryState =
+    | 'encoded'
+    | 'passthrough'
+    | 'stale'
+    | 'output_missing'
+    | 'pending'
+    | 'encoding'
+    | 'failed';
+
+/** One marked source in `GET /api/encoding/library`. */
+export interface EncodeLibraryEntry {
+    source: string;
+    file: string;
+    folder: string;
+    season: number | null;
+    episode: number | null;
+    /** Output path as recorded in the marker; null for passthrough. */
+    output: string | null;
+    codec_class: string | null;
+    forced: boolean;
+    state: EncodeLibraryState;
+    note?: string | null;
+    /** Epoch seconds: the marker file's mtime (the marker has no timestamp). */
+    encoded_at: number | null;
+    source_bytes: number | null;
+    output_bytes: number | null;
+    progress?: {
+        percent: number | null;
+        eta: number | null;
+        speed: string | null;
+        destination_folder?: string | null;
+        started_at?: number | null;
+    } | null;
+    failure?: { reason: string | null; failed_at: number | null } | null;
+}
+
+export interface EncodeLibraryGroup {
+    kind: 'series' | 'film' | 'other';
+    title: string;
+    /** Absolute folder path; empty for the Ungrouped group. */
+    folder: string;
+    entries: EncodeLibraryEntry[];
+}
+
+/** `GET /api/encoding/library` payload. */
+export interface EncodeLibrary {
+    root_tv: string | null;
+    root_movies: string | null;
+    scan_ttl_seconds?: number;
+    groups: EncodeLibraryGroup[];
+    totals: Record<string, number>;
+}
+
 export interface TitlesDiscovered {
     type: 'titles_discovered';
     job_id: number;
@@ -308,12 +509,53 @@ export interface DriveArmedMessage {
     } | null;
 }
 
+/** Status of a non-blocking review Process (`POST /api/jobs/{id}/process`, SPEC-052). */
+export type OperationStatus = 'running' | 'succeeded' | 'failed';
+export type OperationStage = 'queued' | 'submitting' | 'processing' | 'organizing' | 'finalizing' | 'done';
+
+/**
+ * Stage transition of a review Process. Flat, every key always present;
+ * `error` is null unless `status` is `failed`. Bytes of the move itself still
+ * arrive as `move_progress`.
+ */
+export interface OperationProgressMessage {
+    type: 'operation_progress';
+    job_id: number;
+    operation_id: string;
+    status: OperationStatus;
+    stage: OperationStage;
+    message: string;
+    error: string | null;
+}
+
+/**
+ * `GET /api/jobs/{id}/operation`. After a backend restart the registry is
+ * empty and `status`/`stage` are `unknown`: fall back to the job's state.
+ */
+export interface OperationRecord {
+    operation_id: string | null;
+    job_id: number;
+    status: OperationStatus | 'unknown';
+    stage: OperationStage | 'unknown';
+    message: string;
+    decision_count: number;
+    started_at: string | null;
+    updated_at: string | null;
+    finished_at: string | null;
+    error: string | null;
+    job_state: JobState | null;
+    result?: Record<string, number> | null;
+}
+
 export type WebSocketMessage =
+    | OperationProgressMessage
     | DriveEvent
     | JobUpdate
     | TitleUpdate
     | SubtitleEvent
     | BackupProgressMessage
+    | MoveProgressMessage
+    | EncodeProgressMessage
     | TitlesDiscovered
     | UpdateStatusMessage
     | FingerprintDisclosureRequiredMessage

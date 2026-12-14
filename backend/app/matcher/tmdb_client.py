@@ -1118,6 +1118,7 @@ def fetch_movie_runtime(movie_id: str, api_key: str) -> int | None:
     data = _tmdb_get_json(url, api_key)
     if not data:
         return None
+    _cache_movie_language(movie_id, data)
     runtime = data.get("runtime") or 0
     if runtime <= 0:
         logger.info(f"TMDB reports no runtime for movie {movie_id}")
@@ -1126,6 +1127,39 @@ def fetch_movie_runtime(movie_id: str, api_key: str) -> int | None:
     tmdb_persistent_cache.put(persistent_key, runtime, tmdb_persistent_cache.TTL_MOVIE)
     logger.info(f"TMDB runtime for movie {movie_id}: {runtime} min")
     return runtime
+
+
+def _cache_movie_language(movie_id: str, data: dict) -> str | None:
+    """Keep a movie's ``original_language`` from a details response; returns it."""
+    raw = data.get("original_language")
+    if not raw:
+        return None
+    language = str(raw)
+    tmdb_persistent_cache.put(
+        f"movie_language:{movie_id}", language, tmdb_persistent_cache.TTL_MOVIE
+    )
+    return language
+
+
+def fetch_movie_original_language(movie_id: str, api_key: str) -> str | None:
+    """A movie's TMDB ``original_language`` code as TMDB writes it ("en", "ja", "cn").
+
+    Ranks a disc's language variants (SPEC-058 §8a): the film's own language
+    comes before the household's. Same ``/movie/{id}`` response as
+    :func:`fetch_movie_runtime`, which caches the language too, so a disc
+    usually costs no second request. Normalize through
+    ``app.core.match_language.tmdb_language``. None when the key is missing,
+    the request fails, or TMDB has no language; failures are not cached.
+    """
+    if not api_key:
+        return None
+    cached = tmdb_persistent_cache.get(f"movie_language:{movie_id}")
+    if cached is not None:
+        return cached
+    data = _tmdb_get_json(f"https://api.themoviedb.org/3/movie/{movie_id}", api_key)
+    if not data:
+        return None
+    return _cache_movie_language(movie_id, data)
 
 
 def clear_caches() -> None:

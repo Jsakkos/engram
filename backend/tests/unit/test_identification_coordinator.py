@@ -217,6 +217,10 @@ class TestRunClassification:
         monkeypatch.setattr(
             "app.core.tmdb_classifier.classify_from_tmdb", Mock(side_effect=[None, ai_tmdb])
         )
+        # The content-aware prompt (SPEC-056) has no answer, so the label one runs.
+        monkeypatch.setattr(
+            "app.core.ai_identifier.identify_from_disc_evidence", AsyncMock(return_value=None)
+        )
         monkeypatch.setattr(
             "app.core.ai_identifier.identify_from_label",
             AsyncMock(return_value={"title": "Inception"}),
@@ -238,6 +242,10 @@ class TestRunClassification:
         )
 
         monkeypatch.setattr("app.core.tmdb_classifier.classify_from_tmdb", Mock(return_value=None))
+        # The content-aware prompt (SPEC-056) has no answer, so the label one runs.
+        monkeypatch.setattr(
+            "app.core.ai_identifier.identify_from_disc_evidence", AsyncMock(return_value=None)
+        )
         monkeypatch.setattr(
             "app.core.ai_identifier.identify_from_label",
             AsyncMock(return_value={"title": "Inception"}),
@@ -249,6 +257,76 @@ class TestRunClassification:
 
         assert analysis.detected_name == "Inception"
         assert analysis.classification_source == "ai"
+
+    async def test_content_aware_answer_wins_and_pins_tv(self, monkeypatch):
+        """SPEC-056: a confident evidence answer skips the label prompt and its
+        TV type pins the TMDB re-query to TV."""
+        analyst = MagicMock()
+        analyst.analyze.return_value = _analysis(detected_name=None)
+        coord = _make_coord(analyst)
+        _patch_config(
+            monkeypatch,
+            _config(tmdb_api_key="key", ai_identification_enabled=True, ai_api_key="aikey"),
+        )
+        ai_tmdb = SimpleNamespace(
+            content_type=ContentType.TV, confidence=0.9, tmdb_name="The Office", tmdb_id=None
+        )
+        tmdb_mock = Mock(side_effect=[None, ai_tmdb])
+        monkeypatch.setattr("app.core.tmdb_classifier.classify_from_tmdb", tmdb_mock)
+        evidence = AsyncMock(
+            return_value={
+                "title": "The Office",
+                "year": 2005,
+                "type": "tv",
+                "season": 1,
+                "confidence": 0.9,
+            }
+        )
+        label = AsyncMock(return_value={"title": "Wrong"})
+        monkeypatch.setattr("app.core.ai_identifier.identify_from_disc_evidence", evidence)
+        monkeypatch.setattr("app.core.ai_identifier.identify_from_label", label)
+
+        scanned = [self._scanned(0, 1320, 1_000_000_000)]
+        analysis = await coord._run_classification(
+            _job("OFFICE_S1D1"), 1, scanned, None, is_staging=False
+        )
+
+        assert analysis._tmdb_signal is ai_tmdb
+        label.assert_not_awaited()
+        assert evidence.await_args.args[2] is scanned
+        assert tmdb_mock.call_args_list[-1].args[0] == "The Office"
+        assert tmdb_mock.call_args_list[-1].kwargs["prefer_content_type"] == ContentType.TV
+
+    async def test_content_aware_error_falls_back_to_label(self, monkeypatch):
+        """SPEC-056 / R-1: an evidence-prompt error is a no-answer, never a failure."""
+        analyst = MagicMock()
+        analyst.analyze.return_value = _analysis(detected_name=None)
+        coord = _make_coord(analyst)
+        _patch_config(
+            monkeypatch,
+            _config(tmdb_api_key="key", ai_identification_enabled=True, ai_api_key="aikey"),
+        )
+        monkeypatch.setattr("app.core.tmdb_classifier.classify_from_tmdb", Mock(return_value=None))
+        monkeypatch.setattr(
+            "app.core.ai_identifier.identify_from_disc_evidence",
+            AsyncMock(side_effect=RuntimeError("provider down")),
+        )
+        label = AsyncMock(return_value={"title": "Inception"})
+        monkeypatch.setattr("app.core.ai_identifier.identify_from_label", label)
+
+        analysis = await coord._run_classification(
+            _job("INCEPTION_2010"), 1, [], None, is_staging=False
+        )
+
+        label.assert_awaited_once()
+        assert analysis.detected_name == "Inception"
+        assert analysis.classification_source == "ai"
+
+    @staticmethod
+    def _scanned(index, seconds, size):
+        from app.core.analyst import TitleInfo
+
+        return TitleInfo(index=index, duration_seconds=seconds, size_bytes=size, chapter_count=6)
 
     async def test_no_signals_returns_analyst_result_unchanged(self, monkeypatch):
         analyst = MagicMock()

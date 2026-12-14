@@ -37,7 +37,9 @@ export function SvAtmosphere({
     background: sv.bg0,
     color: sv.ink,
     fontFamily: sv.sans,
-    overflow: "hidden",
+    // clip, not hidden: hidden makes this a scroll container, which traps
+    // descendant `position: sticky` headers while the document scrolls.
+    overflow: "clip",
     ...style,
   };
 

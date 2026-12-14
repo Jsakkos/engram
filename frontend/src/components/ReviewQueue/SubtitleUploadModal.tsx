@@ -163,7 +163,11 @@ export function SubtitleUploadModal({
             background: `${sv.bg0}d9`,
           }}
         >
-          <SvPanel glow pad={20} style={{ width: '100%', maxWidth: 640, maxHeight: '80vh', overflowY: 'auto' }}>
+          <SvPanel
+            glow
+            pad={20}
+            style={{ width: '100%', maxWidth: 'min(calc(100vw - 24px), 640px)', maxHeight: '80vh', overflowY: 'auto' }}
+          >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div
                 style={{
@@ -197,6 +201,7 @@ export function SubtitleUploadModal({
                       key={r.filename}
                       style={{
                         display: 'flex',
+                        flexWrap: 'wrap',
                         alignItems: 'center',
                         gap: 10,
                         padding: '6px 8px',
@@ -249,7 +254,7 @@ export function SubtitleUploadModal({
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 10 }}>
                 <SvActionButton tone="neutral" size="md" onClick={() => setOpen(false)} disabled={busy}>
                   Cancel
                 </SvActionButton>

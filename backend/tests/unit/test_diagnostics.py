@@ -78,6 +78,14 @@ class TestBugReport:
         assert "ffmpeg version 6.1.1" in data["markdown"]
         assert data["github_url"].startswith("https://github.com/")
 
+    async def test_report_config_names_the_preferred_audio_languages(self, client, fake_tools):
+        """SPEC-058 variant policy: a support report shows why a disc was (not) held."""
+        await client.put("/api/config", json={"preferred_audio_languages": "deu,eng"})
+
+        data = (await client.get("/api/diagnostics/report")).json()
+
+        assert data["config"]["preferred_audio_languages"] == "deu,eng"
+
     async def test_report_includes_job_context(self, client, fake_tools):
         from app.models.disc_job import JobState
 

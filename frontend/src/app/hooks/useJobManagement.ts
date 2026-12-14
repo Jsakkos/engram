@@ -5,9 +5,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import { useWebSocket } from '../../hooks/useWebSocket';
-import { apiFetch, apiFetchVoid, seasonAnswerBody, skipRipTitle, unskipRipTitle } from '../../api/client';
+import { ApiError, apiFetch, apiFetchVoid, seasonAnswerBody, skipRipTitle, unskipRipTitle } from '../../api/client';
 import { recoveryErrorMessage, retryFromStaging } from '../../api/recoveryClient';
-import type { Job, DiscTitle, SeasonAnswer, WebSocketMessage, UpdateStatus, UpdateStatusMessage, ParkedDisc, ParkedDiscsMessage, BackupProgressMessage } from '../../types';
+import type { Job, DiscTitle, SeasonAnswer, WebSocketMessage, UpdateStatus, UpdateStatusMessage, ParkedDisc, ParkedDiscsMessage, BackupProgressMessage, MoveProgress, MoveProgressMessage, EncodeProgress,EncodeProgressMessage, EncodeFailure, EncodingStatus, EncodeRetryRequest, EncodeRetryResponse, EncodeClass, EncodeOverrideStatus, EncodeDismissResponse } from '../../types';
 import type { ArmedIdentity } from '../components/ArmedDriveCard';
 
 // Trailing-debounce window for refetches triggered by a burst of unknown
@@ -109,6 +109,187 @@ export function applyBackupProgress(jobs: Job[], data: Omit<BackupProgressMessag
     return next;
 }
 
+/**
+ * Fold a `move_progress` message into the in-flight move map (keyed by job
+ * id). Returns a NEW map when anything changed, the same one otherwise.
+ *
+ * Bytes become a 0-100 percent. A null `speed`/`eta` is coalesced against the
+ * existing entry (null means "not known for this sample", e.g. the first one).
+ * On `done` the entry is removed: the move is verified and over; the
+ * completion readout comes from `recordMoveCompleted`, not from this map.
+ */
+export function applyMoveProgress(
+    moves: Map<number, MoveProgress>,
+    data: Omit<MoveProgressMessage, 'type'>,
+    now: number = Date.now(),
+): Map<number, MoveProgress> {
+    if (data.done) {
+        if (!moves.has(data.job_id)) return moves;
+        const next = new Map(moves);
+        next.delete(data.job_id);
+        return next;
+    }
+    const prev = moves.get(data.job_id);
+    // A new title (TV sweeps move one title after another) starts fresh rather
+    // than inheriting the previous title's speed/ETA.
+    const sameTitle = prev !== undefined && prev.title_index === data.title_index
+        && prev.source_name === data.source_name;
+    const percent = data.total_bytes > 0
+        ? Math.min(100, (data.current_bytes / data.total_bytes) * 100)
+        : 0;
+    const next = new Map(moves);
+    next.set(data.job_id, {
+        job_id: data.job_id,
+        title_index: data.title_index,
+        source_name: data.source_name,
+        current_bytes: data.current_bytes,
+        total_bytes: data.total_bytes,
+        percent,
+        speed: data.speed ?? (sameTitle ? prev?.speed ?? null : null),
+        eta: data.eta ?? (sameTitle ? prev?.eta ?? null : null),
+        updated_at: now,
+    });
+    return next;
+}
+
+/**
+ * Remember a verified move (a `done` message) per job, for the
+ * "✓ VERIFIED — N GB transferred" readout and for the review page's
+ * "still working" grace window. Non-done messages return the same map.
+ */
+export function recordMoveCompleted(
+    completed: Map<number, MoveProgress>,
+    data: Omit<MoveProgressMessage, 'type'>,
+    now: number = Date.now(),
+): Map<number, MoveProgress> {
+    if (!data.done) return completed;
+    const next = new Map(completed);
+    next.set(data.job_id, {
+        job_id: data.job_id,
+        title_index: data.title_index,
+        source_name: data.source_name,
+        current_bytes: data.total_bytes,
+        total_bytes: data.total_bytes,
+        percent: 100,
+        speed: null,
+        eta: null,
+        updated_at: now,
+    });
+    return next;
+}
+
+/** States in which no organize move can still be running for a job. */
+const MOVE_OVER_STATES = new Set(['completed', 'failed', 'review_needed']);
+
+/**
+ * Drop a job's in-flight move when a `job_update` says the organize is over.
+ * A failed move sends no `done` (nothing was verified), so without this its
+ * bar would freeze at the last sample. Same map when nothing changed.
+ */
+export function clearMoveOnStateChange(
+    moves: Map<number, MoveProgress>,
+    jobId: number,
+    state: string | null | undefined,
+): Map<number, MoveProgress> {
+    if (!state || !MOVE_OVER_STATES.has(state) || !moves.has(jobId)) return moves;
+    const next = new Map(moves);
+    next.delete(jobId);
+    return next;
+}
+
+/**
+ * Fold an `encode_progress` message into the in-flight encode map (keyed by
+ * file). Returns a NEW map when anything changed, the same one otherwise.
+ *
+ * An entry is removed on `percent >= 100` or `done` (the backend sends one
+ * terminal message per file, success or failure). Null `percent`/`eta`/`speed`
+ * are coalesced against the existing entry: null means "unknown this sample".
+ */
+export function applyEncodeProgress(
+    encodes: Map<string, EncodeProgress>,
+    data: Omit<EncodeProgressMessage, 'type'>,
+): Map<string, EncodeProgress> {
+    if (data.done || (data.percent ?? 0) >= 100) {
+        if (!encodes.has(data.file)) return encodes;
+        const next = new Map(encodes);
+        next.delete(data.file);
+        return next;
+    }
+    const prev = encodes.get(data.file);
+    const next = new Map(encodes);
+    next.set(data.file, {
+        file: data.file,
+        destination_folder: data.destination_folder,
+        percent: data.percent ?? prev?.percent ?? 0,
+        eta: data.eta ?? prev?.eta ?? null,
+        speed: data.speed ?? prev?.speed ?? null,
+        codec: data.codec ?? prev?.codec ?? null,
+        // `encode_progress` does not carry the class; it comes from the REST
+        // snapshot (or the optimistic retry row) and must survive every sample.
+        codec_class: prev?.codec_class ?? null,
+        forced: prev?.forced ?? false,
+        started_at: prev?.started_at,
+    });
+    return next;
+}
+
+/**
+ * Build the in-flight encode map from a `GET /api/encoding` snapshot
+ * (`{active, failed}`). A bare array (the pre-retry payload) is still accepted
+ * so a stale backend does not blank the panel.
+ */
+export function encodesFromSnapshot(
+    snapshot: EncodingStatus | EncodeProgress[] | null | undefined,
+): Map<string, EncodeProgress> {
+    const rows = Array.isArray(snapshot) ? snapshot : snapshot?.active ?? [];
+    const next = new Map<string, EncodeProgress>();
+    for (const row of rows) {
+        if ((row.percent ?? 0) >= 100) continue;
+        next.set(row.file, { ...row, percent: row.percent ?? 0 });
+    }
+    return next;
+}
+
+/** The recently-failed encodes from a `GET /api/encoding` snapshot, newest first. */
+export function failuresFromSnapshot(
+    snapshot: EncodingStatus | EncodeProgress[] | null | undefined,
+): EncodeFailure[] {
+    if (!snapshot || Array.isArray(snapshot)) return [];
+    return snapshot.failed ?? [];
+}
+
+/**
+ * Optimistic state for a Retry click: the failed row leaves `failed` and shows
+ * in `active` at 0% until the backend's own `encode_progress` takes over.
+ * Pure, so it can be tested and rolled back.
+ */
+export function applyRetryOptimistic(
+    encodes: Map<string, EncodeProgress>,
+    failures: EncodeFailure[],
+    failure: EncodeFailure,
+    codecClass?: EncodeClass,
+): { encodes: Map<string, EncodeProgress>; failures: EncodeFailure[] } {
+    const nextEncodes = new Map(encodes);
+    if (!nextEncodes.has(failure.file)) {
+        nextEncodes.set(failure.file, {
+            file: failure.file,
+            destination_folder: failure.destination_folder,
+            percent: 0,
+            eta: null,
+            speed: null,
+            codec: null,
+            // Auto: unknown until the classifier runs (the snapshot fills it in).
+            codec_class: codecClass ?? null,
+            forced: codecClass !== undefined,
+            started_at: Date.now() / 1000,
+        });
+    }
+    return {
+        encodes: nextEncodes,
+        failures: failures.filter((f) => f.source !== failure.source),
+    };
+}
+
 export function useJobManagement(devMode: boolean = false) {
     const [jobs, setJobs] = useState<Job[]>([]);
     const [titlesMap, setTitlesMap] = useState<Record<number, DiscTitle[]>>({});
@@ -123,6 +304,22 @@ export function useJobManagement(devMode: boolean = false) {
     // `drive_armed` broadcast (identity present = armed, null = disarmed or
     // consumed by an insert).
     const [armedDrives, setArmedDrives] = useState<Record<string, ArmedIdentity>>({});
+    // Files the post-organize AV1/x265 hook is encoding, keyed by file name.
+    // Seeded from GET /api/encoding (late-joining tab), then folded from
+    // `encode_progress` messages.
+    const [encodes, setEncodes] = useState<Map<string, EncodeProgress>>(() => new Map());
+    // In-flight organize moves keyed by job id, from `move_progress`. Kept out
+    // of `jobs` on purpose: the job list is rebuilt from REST on every fetch,
+    // which would blank a 25-minute progress bar.
+    const [moveProgress, setMoveProgress] = useState<Map<number, MoveProgress>>(() => new Map());
+    // The last verified move per job (for the "✓ VERIFIED" readout).
+    const [completedMoves, setCompletedMoves] = useState<Map<number, MoveProgress>>(() => new Map());
+    // Files whose class this tab has fetched since their encode started. The
+    // WS message does not carry the class, so each start triggers one snapshot.
+    const encodeClassFetched = useRef(new Set<string>());
+    // Recently-failed encodes (backend ring buffer, newest first); each row
+    // offers Retry. REST-only: refreshed on seed, reconnect and every `done`.
+    const [encodeFailures, setEncodeFailures] = useState<EncodeFailure[]>([]);
 
     // Use WebSocket URL that works with Vite proxy
     // When running on localhost:5173, connects to ws://localhost:5173/ws (proxied to backend)
@@ -237,6 +434,82 @@ export function useJobManagement(devMode: boolean = false) {
         }
     }, []);
 
+    // Seed in-flight encodes from REST: a tab opened mid-encode has no WS history.
+    const syncEncodes = useCallback(async () => {
+        try {
+            const snapshot = await apiFetch<EncodingStatus | EncodeProgress[]>('/api/encoding');
+            setEncodes(encodesFromSnapshot(snapshot));
+            setEncodeFailures(failuresFromSnapshot(snapshot));
+        } catch {
+            // Non-critical — the panel fills in from the next encode_progress.
+        }
+    }, []);
+
+    // Retry a failed encode, forcing `codecClass` (persisted as the file's pin
+    // by the backend) or, for Auto, letting the classifier decide. Optimistically
+    // moves the row to `active`; on a refusal, rolls back by resyncing from the
+    // server (which knows the truth).
+    const retryEncode = useCallback(async (failure: EncodeFailure, codecClass?: EncodeClass) => {
+        setEncodes((prev) => applyRetryOptimistic(prev, [], failure, codecClass).encodes);
+        setEncodeFailures((prev) => applyRetryOptimistic(new Map(), prev, failure).failures);
+        try {
+            if (codecClass === undefined) {
+                // Auto must mean the classifier: a retry without a class still
+                // honours a stored pin, so clear it first. 404 (no such file in
+                // the domain) is left for the retry itself to report.
+                try {
+                    await apiFetchVoid(`/api/encoding/override?file=${encodeURIComponent(failure.source)}`, {
+                        method: 'DELETE',
+                    });
+                } catch (error) {
+                    if (!(error instanceof ApiError && error.status === 404)) throw error;
+                }
+            }
+            const body: EncodeRetryRequest = codecClass === undefined
+                ? { file: failure.source }
+                : { file: failure.source, codec_class: codecClass };
+            await apiFetch<EncodeRetryResponse>('/api/encoding/retry', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            toast.success(`Retrying encode of ${failure.file}`);
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 409) {
+                toast.warning(`Already encoding ${failure.file}`);
+            } else {
+                toast.error(`Could not retry ${failure.file}. ${errorText(error)}`);
+            }
+            await syncEncodes();
+        }
+    }, [syncEncodes]);
+
+    // Clear a failed row from the panel (the backend's buffer is in-memory).
+    const dismissEncodeFailure = useCallback(async (failure: EncodeFailure) => {
+        setEncodeFailures((prev) => prev.filter((f) => f.source !== failure.source));
+        try {
+            await apiFetch<EncodeDismissResponse>('/api/encoding/dismiss', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ file: failure.source }),
+            });
+        } catch (error) {
+            toast.error(`Could not dismiss ${failure.file}. ${errorText(error)}`);
+            await syncEncodes();
+        }
+    }, [syncEncodes]);
+
+    // The stored codec-class pin for one source (GET /api/encoding/override).
+    const loadEncodeOverride = useCallback(async (source: string): Promise<EncodeOverrideStatus | null> => {
+        try {
+            return await apiFetch<EncodeOverrideStatus>(
+                `/api/encoding/override?file=${encodeURIComponent(source)}`,
+            );
+        } catch {
+            return null; // Non-critical: the selector falls back to Auto.
+        }
+    }, []);
+
     // Resync on (re)connect so the UI recovers from any drift while disconnected.
     const handleSocketOpen = useCallback(() => {
         if (initialConnectRef.current) {
@@ -250,8 +523,9 @@ export function useJobManagement(devMode: boolean = false) {
         void syncUpdateStatus();
         void syncParkedDiscs();
         void syncArmedDrives();
+        void syncEncodes();
         fetchRef.current?.();
-    }, [syncUpdateStatus, syncParkedDiscs, syncArmedDrives]);
+    }, [syncUpdateStatus, syncParkedDiscs, syncArmedDrives, syncEncodes]);
 
     const { isConnected, addMessageListener } = useWebSocket(wsUrl, { onOpen: handleSocketOpen });
 
@@ -269,8 +543,9 @@ export function useJobManagement(devMode: boolean = false) {
             void syncUpdateStatus();
             void syncParkedDiscs();
             void syncArmedDrives();
+            void syncEncodes();
         }
-    }, [devMode, fetchJobsAndTitles, syncUpdateStatus, syncParkedDiscs, syncArmedDrives]);
+    }, [devMode, fetchJobsAndTitles, syncUpdateStatus, syncParkedDiscs, syncArmedDrives, syncEncodes]);
 
     async function cancelJob(jobId: string) {
         try {
@@ -444,6 +719,7 @@ export function useJobManagement(devMode: boolean = false) {
                         scheduleUnknownJobRefetch();
                         return prev;
                     });
+                    setMoveProgress(prev => clearMoveOnStateChange(prev, message.job_id, message.state));
                     break;
 
                 case 'title_update':
@@ -519,6 +795,26 @@ export function useJobManagement(devMode: boolean = false) {
                     setJobs(prev => applyBackupProgress(prev, message));
                     break;
 
+                case 'move_progress':
+                    setMoveProgress(prev => applyMoveProgress(prev, message));
+                    if (message.done) setCompletedMoves(prev => recordMoveCompleted(prev, message));
+                    break;
+
+                case 'encode_progress':
+                    // An encode started (or an Auto retry began): fetch the snapshot
+                    // once for its class, which `encode_progress` does not carry.
+                    if (message.done) {
+                        encodeClassFetched.current.delete(message.file);
+                    } else if (!encodeClassFetched.current.has(message.file)) {
+                        encodeClassFetched.current.add(message.file);
+                        void syncEncodes();
+                    }
+                    setEncodes(prev => applyEncodeProgress(prev, message));
+                    // A finished encode may have failed; failures are REST-only,
+                    // and the backend records one before sending `done`.
+                    if (message.done) void syncEncodes();
+                    break;
+
                 case 'subtitle_event':
                     setJobs(prev => prev.map(job =>
                         job.id === message.job_id
@@ -566,7 +862,7 @@ export function useJobManagement(devMode: boolean = false) {
         });
 
         return unsubscribe;
-    }, [addMessageListener, devMode, scheduleUnknownJobRefetch]);
+    }, [addMessageListener, devMode, scheduleUnknownJobRefetch, syncEncodes]);
 
     return {
         jobs,
@@ -575,6 +871,13 @@ export function useJobManagement(devMode: boolean = false) {
         updateStatus,
         parkedDiscs,
         armedDrives,
+        encodes,
+        moveProgress,
+        completedMoves,
+        encodeFailures,
+        retryEncode,
+        dismissEncodeFailure,
+        loadEncodeOverride,
         cancelJob,
         ejectJob,
         advanceJob,

@@ -17,6 +17,7 @@ import {
     languageDisplayName,
     parseMatchDetails,
     titleDisplayName,
+    type TitleAction,
 } from './utils';
 
 const REVIEW_NOTICE_CODES = new Set([
@@ -26,8 +27,6 @@ const REVIEW_NOTICE_CODES = new Set([
     'audio_language_unsupported',
     'discdb_disagreement',
 ]);
-
-type TitleAction = 'episode' | 'extra' | 'discard' | 'skip';
 
 const monoFaint: CSSProperties = { fontFamily: sv.mono, fontSize: 11, color: sv.inkDim };
 
@@ -178,6 +177,8 @@ export function Inspector({
         <SvBadge state="review" dot>Needs review</SvBadge>
     ) : selection === 'extra' ? (
         <SvBadge tone={sv.cyan}>Extra</SvBadge>
+    ) : selection === 'skip' && action === 'copyright' ? (
+        <SvBadge tone={sv.inkFaint}>Copyright loop</SvBadge>
     ) : selection === 'skip' ? (
         <SvBadge tone={sv.inkFaint}>Discarded</SvBadge>
     ) : (
@@ -507,6 +508,17 @@ export function Inspector({
                             ariaLabel="Discard"
                         >
                             <Trash2 size={11} />
+                        </SvActionButton>
+                        {/* A Discard that records why (SPEC-054): an anti-piracy
+                            warning loop, so the list and a reload can tell it
+                            from any other discarded title. */}
+                        <SvActionButton
+                            tone={action === 'copyright' ? 'red' : 'neutral'}
+                            size="sm"
+                            onClick={() => onAction('copyright')}
+                            title="Discard as a copyright warning loop"
+                        >
+                            Copyright loop
                         </SvActionButton>
                         <SvActionButton
                             tone="neutral"

@@ -463,12 +463,11 @@ export default function ContributePage() {
         onBack={() => navigate("/")}
       />
 
-      <div style={{ maxWidth: 1200, margin: "0 auto", padding: "24px 24px 80px" }}>
+      <div style={{ width: "100%", maxWidth: 1200, margin: "0 auto", padding: "24px 24px 80px" }}>
         {/* Stats row */}
         <div
+          className="grid grid-cols-2 sm:grid-cols-4"
           style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(4, 1fr)",
             gap: 12,
             marginBottom: 24,
           }}
@@ -571,12 +570,15 @@ export default function ContributePage() {
             </div>
           </SvPanel>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          // 7-column table: keeps its columns and scrolls sideways on phones.
+          <div style={{ overflowX: "auto" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 640 }}>
             {/* Column headings */}
             <div
               style={{
                 display: "grid",
                 gridTemplateColumns: "auto auto 1fr auto auto auto auto",
+                minWidth: 640,
                 columnGap: 16,
                 alignItems: "center",
                 padding: "8px 16px",
@@ -617,6 +619,7 @@ export default function ContributePage() {
                       style={{
                         display: "grid",
                         gridTemplateColumns: "auto auto 1fr auto auto auto auto",
+                        minWidth: 640,
                         columnGap: 16,
                         alignItems: "center",
                         padding: "10px 16px",
@@ -884,6 +887,7 @@ export default function ContributePage() {
                 );
               })}
             </AnimatePresence>
+          </div>
           </div>
         )}
       </div>

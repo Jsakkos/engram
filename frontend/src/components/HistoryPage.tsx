@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { IcoMovie, IcoTv, IcoError, IcoDisc } from "../app/components/icons";
 import { FEATURES } from "../config/constants";
+import { useIsPhone } from "../app/hooks/usePhoneLayout";
 import { ROUTES, historyDetailPath } from "../config/routes";
 import { SvActionButton, SvAtmosphere, SvBadge, SvBarChart, SvLabel, SvNotice, SvPageHeader, SvPanel, sv } from "../app/components/synapse";
 import BugReportModal from "./BugReportModal";
@@ -1100,6 +1101,7 @@ export default function HistoryPage() {
   // The committed query lives in the URL so a search deep-links alongside
   // /history/:jobId; the box holds the in-progress text until it is debounced.
   const q = searchParams.get("q") ?? "";
+  const isPhone = useIsPhone();
   const [searchText, setSearchText] = useState(q);
   const [stats, setStats] = useState<Stats | null>(null);
   const [history, setHistory] = useState<HistoryJob[]>([]);
@@ -1269,12 +1271,12 @@ export default function HistoryPage() {
           data-testid="sv-history-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: stats ? "minmax(0, 1fr) 320px" : "1fr",
+            gridTemplateColumns: stats && !isPhone ? "minmax(0, 1fr) 320px" : "1fr",
             gap: 14,
             alignItems: "start",
           }}
         >
-        <div style={{ minWidth: 0 }} className="space-y-8">
+        <div data-testid="sv-history-main" style={{ minWidth: 0 }} className="space-y-8">
         {/* Stats Grid */}
         {stats && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -1333,6 +1335,7 @@ export default function HistoryPage() {
                 letterSpacing: "0.06em",
                 padding: "6px 10px 6px 26px",
                 width: 280,
+                maxWidth: "100%",
                 outline: "none",
               }}
               onFocus={(e) => { e.currentTarget.style.borderColor = sv.cyan; }}

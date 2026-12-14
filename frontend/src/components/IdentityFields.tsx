@@ -373,6 +373,7 @@ export default function IdentityFields({
                                     style={{
                                         ...inputStyle(true),
                                         width: 128,
+                                        maxWidth: '100%',
                                         background: sv.bg0,
                                         opacity: allSeasons ? 0.4 : 1,
                                         cursor: allSeasons ? 'not-allowed' : undefined,

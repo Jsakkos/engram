@@ -4,7 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # `enc-01d` is the integration line: features land there first and the
+    # cutover PR carries the accumulated work to main. Without it here, every
+    # PR into the integration line merged with no CI Gate at all (2026-12-11:
+    # #27, #33, #34 all landed unverified).
+    branches: [main, enc-01d]
   # Merge queue: GitHub builds a temporary `gh-readonly-queue/main/...` branch
   # (the PR squashed onto the latest main) and waits for the required "CI Gate"
   # check on it before landing. Without this trigger a queued PR waits forever.
@@ -191,6 +195,37 @@ jobs:
           echo "pyproject version: $VERSION"
           python3 backend/scripts/extract_changelog.py \
             --version "$VERSION" --changelog CHANGELOG.md --check
+
+  # The fork's README section ("## This fork … vs upstream") is the only place a
+  # reader learns what this repository does differently from Jsakkos/engram.
+  # CLAUDE.md → "Fork divergence documentation (README)" makes a bullet there
+  # part of every feature; this job is the gate behind that rule. "Fork-only" is
+  # derived from the `upstream` branch instead of a maintained path list: a
+  # changed path the upstream branch does not contain at all, or a new ENGRAM_*
+  # name it never mentions, must ship with README.md in the same PR. Internal-only
+  # work opts out with a "no README change: <reason>" line in the PR body, which
+  # leaves the reason on the record instead of in a silent bypass.
+  fork-readme-check:
+    name: Fork README Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Full history: the three-dot diff needs the merge base.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the unmodified upstream line
+        run: git fetch --no-tags --depth=1 origin upstream:refs/remotes/origin/upstream
+      - name: Every fork-only change ships with a README fork bullet
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 backend/scripts/check_fork_readme.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --upstream origin/upstream
 
   # actionlint type-checks every workflow (expressions, contexts, needs:, job
   # outputs) and runs shellcheck over each `run:` block. ci.yml alone carries a
@@ -760,6 +795,7 @@ jobs:
     needs:
       - detect-release
       - changelog-version-check
+      - fork-readme-check
       - workflow-lint
       - backend-lint
       - discord-bot

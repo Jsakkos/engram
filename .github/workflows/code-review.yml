@@ -6,7 +6,16 @@ on:
 
 jobs:
   review:
+    # Disabled by default: this job authenticates with secrets.CLAUDE_CODE_OAUTH_TOKEN,
+    # and the repository has no Actions secrets at all, so every PR was showing a red
+    # "review" check that could never pass ("Environment variable validation failed:
+    # Either ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ... is required"). It is not a
+    # required check, so it blocked nothing — it only taught the reader to ignore red.
+    # Reviews are run locally instead (Claude Code on the operator host, see SPEC-055).
+    # To re-enable: add the secret, then set the repository variable
+    # CLAUDE_REVIEW_ENABLED=true.
     if: |
+      vars.CLAUDE_REVIEW_ENABLED == 'true' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.user.login != 'dependabot[bot]'
 

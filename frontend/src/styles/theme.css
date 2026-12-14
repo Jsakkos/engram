@@ -456,3 +456,12 @@
     height: 144px;
   }
 }
+
+/* iOS Safari zooms the whole page when a focused field's font-size is under 16px. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em) !important;
+  }
+}

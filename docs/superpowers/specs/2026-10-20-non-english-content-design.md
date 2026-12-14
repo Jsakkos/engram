@@ -68,7 +68,7 @@ Measured against the 40+ real MakeMKV scan logs in `~/.engram/logs/makemkv/` (re
 ## Non-goals
 
 - Movies. Movie identification does not transcribe dialogue; nothing changes there.
-- OCR of PGS/VobSub subtitle tracks.
+- OCR of PGS/VobSub subtitle tracks. (Since SPEC-052, OCR is used for one thing only: when no reference subtitles exist, `app/matcher/embedded_subtitles.py` reads the file's own subtitle track as the AI fallback's query; it never feeds the TF-IDF matcher or the reference corpus.)
 - Changing MakeMKV's track selection (`settings.conf`). Engram writes `app_Key` there and nothing
   else; rewriting the user's language preferences is out of bounds. Engram explains instead (see
   "Disc had it, file does not").

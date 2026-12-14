@@ -697,17 +697,32 @@ class IdentificationCoordinator:
         )
 
     async def _mark_skipped_before_rip(
-        self, session, job_id: int, db_titles, reasons: dict[int, str]
+        self,
+        session,
+        job_id: int,
+        db_titles,
+        reasons: dict[int, str],
+        *,
+        discard_reasons: dict[int, str] | None = None,
     ) -> list[DiscTitle]:
-        """Put ``reasons``' titles in the manual "skip the rip" state and broadcast."""
+        """Put ``reasons``' titles in the manual "skip the rip" state and broadcast.
+
+        ``discard_reasons`` (SPEC-056) records why a title is trash under the same
+        ``discard_reason`` key a reviewer's Discard uses (SPEC-054).
+        """
         skipped: list[DiscTitle] = []
         for dt in db_titles:
             if dt.title_index in reasons:
                 dt.state = TitleState.SKIPPED
                 dt.is_selected = False
-                dt.match_details = json.dumps(
-                    {"reason": reasons[dt.title_index], "skipped": True, "auto_skipped": True}
-                )
+                details = {
+                    "reason": reasons[dt.title_index],
+                    "skipped": True,
+                    "auto_skipped": True,
+                }
+                if discard_reasons and dt.title_index in discard_reasons:
+                    details["discard_reason"] = discard_reasons[dt.title_index]
+                dt.match_details = json.dumps(details)
                 session.add(dt)
                 skipped.append(dt)
         await session.commit()
@@ -716,6 +731,58 @@ class IdentificationCoordinator:
                 job_id, dt.id, TitleState.SKIPPED.value, match_details=dt.match_details
             )
         return skipped
+
+    async def _skip_trash_titles_before_rip(self, session, job_id: int, scanned_titles) -> None:
+        """Skip copyright loops and catalogue trailers before the rip (SPEC-056).
+
+        Independent of ``extras_policy``: trash is not an extra. Reads the
+        in-memory scan, because ``DiscTitle.audio_languages`` stores an empty
+        stream list as NULL and so cannot say "this title has no audio".
+        """
+        from app.core.trash_classifier import TrashEvidence, classify_trash
+        from app.services.config_service import get_config
+
+        # `is True`, not truthiness: a mocked config's auto attribute is truthy.
+        if getattr(await get_config(), "auto_curate", False) is not True:
+            return
+        mappings = {m.index: m for m in self._get_discdb_mappings(job_id)}
+        evidence = [
+            TrashEvidence(
+                index=t.index,
+                duration_seconds=t.duration_seconds or 0,
+                audio_stream_count=len(t.audio_languages or []),
+                discdb_type=getattr(mappings.get(t.index), "title_type", "") or "",
+                catalogue_name=getattr(mappings.get(t.index), "episode_title", "") or "",
+            )
+            for t in scanned_titles
+        ]
+        verdicts = classify_trash(evidence)
+        if not verdicts:
+            return
+        db_titles = (
+            (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id)))
+            .scalars()
+            .all()
+        )
+        pending = {
+            t.title_index for t in db_titles if t.state == TitleState.PENDING and t.is_selected
+        }
+        verdicts = {i: v for i, v in verdicts.items() if i in pending}
+        if not verdicts:
+            return
+        skipped = await self._mark_skipped_before_rip(
+            session,
+            job_id,
+            db_titles,
+            {i: v.reason for i, v in verdicts.items()},
+            discard_reasons={i: v.kind for i, v in verdicts.items()},
+        )
+        logger.info(
+            f"Job {job_id}: auto-discarded {len(skipped)} trash title(s) before rip: "
+            + "; ".join(
+                f"title {dt.title_index}: {verdicts[dt.title_index].kind}" for dt in skipped
+            )
+        )
 
     async def _hand_off_after_identify(self, job_id: int, state: JobState) -> None:
         """Run the phase chosen by :func:`next_state_after_identify`.
@@ -728,6 +795,24 @@ class IdentificationCoordinator:
             await self._run_backup(job_id)
         else:
             await self._run_ripping(job_id)
+
+    async def _capture_disc_structure(self, job_id: int, titles: list) -> None:
+        """Record the disc's own playlist map for this job (SPEC-058 T7).
+
+        This is the hook site because it is the one scan that holds the job and
+        the freshly scanned titles; ``Extractor.scan_disc`` has neither (C3).
+        Gated on ``structure_capture_enabled``, which the worker thread reads
+        synchronously, so this path never touches the async engine. Awaited,
+        not spawned, so the rows exist before classification and the capture
+        is finished before the rip opens the drive. Every failure is logged and
+        swallowed.
+        """
+        try:
+            from app.services.disc_structure_service import capture_for_job
+
+            await asyncio.to_thread(capture_for_job, job_id, list(titles))
+        except Exception:  # structure is never worth failing a scan
+            logger.exception(f"Disc structure capture failed for job {sanitize_log_value(job_id)}")
 
     async def identify_disc(
         self, job_id: int, manual_identity: ManualIdentity | None = None
@@ -790,6 +875,11 @@ class IdentificationCoordinator:
                         job, session, "No titles found on disc"
                     )
                     return
+
+                # Evidence only (SPEC-058): never alters or fails the scan. Placed
+                # before classification, while this session holds no write lock,
+                # so the capture's own sync session never waits on it.
+                await self._capture_disc_structure(job_id, titles)
 
                 # Run classification pipeline
                 analysis = await self._run_classification(
@@ -1075,6 +1165,7 @@ class IdentificationCoordinator:
                     trust_identity=not _collision and not analysis.identity_unconfirmed,
                     content_type_settled=(not analysis.needs_review or analysis.is_ambiguous_movie),
                 )
+                await self._skip_trash_titles_before_rip(session, job_id, titles)
 
                 # Start subtitle download for ALL TV content — except when identity is
                 # ambiguous (same-name collision) or a no-year twin needs disambiguation.
@@ -2451,7 +2542,7 @@ class IdentificationCoordinator:
                 )
                 tmdb_signal = tv_retry
 
-        from app.core.ai_client import ai_is_configured
+        from app.core.ai_client import ai_is_configured, resolve_ai_base_url
 
         # AI-powered identification fallback (not for staging). Skipped when the
         # disc network already resolved a confident identity — that result takes
@@ -2466,25 +2557,57 @@ class IdentificationCoordinator:
             and ai_is_configured(config.ai_provider, config.ai_api_key)
         ):
             try:
-                from app.core.ai_identifier import identify_from_label
+                from app.core.ai_identifier import (
+                    identify_from_disc_evidence,
+                    identify_from_label,
+                )
 
                 logger.info(
                     f"Job {job_id}: TMDB lookup failed, trying AI identification "
                     f"for '{job.volume_label}'"
                 )
-                ai_result = await identify_from_label(
-                    job.volume_label,
+                _ai_model = getattr(config, "ai_model", "") or None
+                _ai_base = resolve_ai_base_url(
                     config.ai_provider,
-                    config.ai_api_key,
-                    getattr(config, "ai_model", "") or None,
-                    base_url=getattr(config, "ai_local_base_url", "") or "",
+                    getattr(config, "ai_local_base_url", "") or "",
+                    getattr(config, "ai_custom_base_url", "") or "",
                 )
+                # Content-aware first (SPEC-056); the label-only prompt stays the
+                # fallback. An evidence error is a no-answer, never a failed job (R-1).
+                try:
+                    ai_result = await identify_from_disc_evidence(
+                        job.volume_label,
+                        disc_name_title or "",
+                        titles,
+                        config.ai_provider,
+                        config.ai_api_key,
+                        _ai_model,
+                        base_url=_ai_base,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"Job {job_id}: content-aware AI identification failed: {e}",
+                        exc_info=True,
+                    )
+                    ai_result = None
+                if ai_result is None:
+                    ai_result = await identify_from_label(
+                        job.volume_label,
+                        config.ai_provider,
+                        config.ai_api_key,
+                        _ai_model,
+                        base_url=_ai_base,
+                    )
                 if ai_result and ai_result.get("title"):
                     ai_identified_name = ai_result["title"]
                     logger.info(f"Job {job_id}: AI identified as '{ai_identified_name}'")
                     # Re-query TMDB with the AI-corrected name
                     ai_tmdb_signal = await _try_tmdb(
-                        ai_identified_name, "TMDB re-query after AI failed"
+                        ai_identified_name,
+                        "TMDB re-query after AI failed",
+                        prefer_content_type=(
+                            ContentType.TV if ai_result.get("type") == "tv" else None
+                        ),
                     )
                     if ai_tmdb_signal:
                         tmdb_signal = ai_tmdb_signal

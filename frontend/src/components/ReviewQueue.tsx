@@ -1,11 +1,14 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
-import { Save, Package, Keyboard } from 'lucide-react';
+import { Save, Package, Keyboard, Bug } from 'lucide-react';
 import { IcoDisc, IcoPlay, IcoRetry, IcoError } from '../app/components/icons';
 import type { CSSProperties, FocusEvent, ReactNode } from 'react';
-import { Job, DiscTitle, type SeasonAnswer } from '../types';
-import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, isHeldMovieExtra, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
+import { Job, DiscTitle, type MoveProgress, type OperationProgressMessage, type OperationRecord, type OperationStatus, type SeasonAnswer } from '../types';
+import { applyMoveProgress, recordMoveCompleted } from '../app/hooks/useJobManagement';
+import { MoveProgressPanel } from '../app/components/DiscCard/MoveProgressPanel';
+import { isTransportFailure, moveStillWorking, ReviewHttpError, STILL_WORKING_MESSAGE } from './ReviewQueue/moveGrace';
+import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, isHeldMovieExtra, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, applyTitleAction, buildReviewDecisions, savedDiscardReason, COPYRIGHT_LOOP_REASON, type DiscardReason, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
 import { MovieExtrasOnlyAction } from './ReviewQueue/MovieExtrasOnlyAction';
 import { EPISODE_CONFIG, MATCHING_CONFIG } from '../config/constants';
 import { SvActionButton, SvAtmosphere, SvBadge, SvLabel, SvNotice, SvPageHeader, SvPanel, sv } from '../app/components/synapse';
@@ -19,8 +22,13 @@ import { TvdbSuggestionNotice } from './ReviewQueue/TvdbSuggestionNotice';
 import { TvdbAttribution } from './ReviewQueue/TvdbAttribution';
 import { TitleList } from './ReviewQueue/TitleList';
 import { Inspector } from './ReviewQueue/Inspector';
+import { ReviewSplit } from './ReviewQueue/ReviewSplit';
 import { llmErrorToFeedback, llmResultToFeedback, type LLMFeedback } from './ReviewQueue/llmFeedback';
-import { runLLMMatch, reassignEpisode, setShowOrdering, setEpisodeNamespace, dismissTvdbSuggestion, submitReviewBatch, rematchTitle, reIdentifyJob } from '../api/client';
+import { ApiError, getProcessOperation, runLLMMatch, reassignEpisode, setShowOrdering, setEpisodeNamespace, dismissTvdbSuggestion, startProcess, submitReviewBatch, rematchTitle, reIdentifyJob, type ProcessStartResponse, type ReviewDecisionPayload } from '../api/client';
+import { OperationStatusPanel } from './ReviewQueue/OperationStatusPanel';
+import type { ClientOperation } from './ReviewQueue/operationState';
+import { ReviewDebugPanel } from './ReviewQueue/ReviewDebugPanel';
+import { isForJob, pathOnly, pushCapped, readableError, REST_LOG_MAX, summarizeWs, WS_LOG_MAX, type RestLogEntry, type WsLogEntry } from './ReviewQueue/debugLog';
 import { IdentityGate } from './ReviewQueue/IdentityGate';
 import { ShortcutsOverlay } from './ReviewQueue/ShortcutsOverlay';
 import { useReviewShortcuts } from './ReviewQueue/useReviewShortcuts';
@@ -135,6 +143,9 @@ function HeaderButton({
     disabled,
     icon,
     ariaKeyShortcuts,
+    ariaLabel,
+    ariaPressed,
+    testId,
     children,
 }: {
     color: string;
@@ -142,6 +153,9 @@ function HeaderButton({
     disabled?: boolean;
     icon?: ReactNode;
     ariaKeyShortcuts?: string;
+    ariaLabel?: string;
+    ariaPressed?: boolean;
+    testId?: string;
     children: ReactNode;
 }) {
     const base: CSSProperties = {
@@ -168,6 +182,9 @@ function HeaderButton({
             onClick={onClick}
             disabled={disabled}
             aria-keyshortcuts={ariaKeyShortcuts}
+            aria-label={ariaLabel}
+            aria-pressed={ariaPressed}
+            data-testid={testId}
             style={base}
             onMouseEnter={(e) => {
                 if (disabled) return;
@@ -183,6 +200,26 @@ function HeaderButton({
             <span>{children}</span>
         </button>
     );
+}
+
+/** FastAPI's `{"detail": "..."}` error body, when it is one. */
+function detailOf(body: string): string | null {
+    try {
+        const detail = (JSON.parse(body) as { detail?: unknown }).detail;
+        return typeof detail === 'string' ? detail : null;
+    } catch {
+        return null;
+    }
+}
+
+/** The running operation a 409 from `POST /process` names. */
+function operationIdOf(body: string): string | null {
+    try {
+        const id = (JSON.parse(body) as { operation_id?: unknown }).operation_id;
+        return typeof id === 'string' ? id : null;
+    } catch {
+        return null;
+    }
 }
 
 function ReviewQueue() {
@@ -201,11 +238,91 @@ function ReviewQueue() {
     const [isProcessing, setIsProcessing] = useState(false);
     const [isRematching, setIsRematching] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // A save whose request failed in transport while its organize move is
+    // still running server-side (see ReviewQueue/moveGrace.ts).
+    const [stillWorking, setStillWorking] = useState<string | null>(null);
+    // This job's organize move, from `move_progress` (the save blocks on it).
+    const [move, setMove] = useState<MoveProgress | null>(null);
+    const [verifiedMove, setVerifiedMove] = useState<MoveProgress | null>(null);
+    // Read from the save handlers' catch blocks, which close over stale state.
+    const moveRef = useRef<{ active: MoveProgress | null; completedAt: number | null }>({
+        active: null,
+        completedAt: null,
+    });
+
+    // Non-blocking Process (SPEC-052): the operation the status panel follows.
+    const [operation, setOperation] = useState<ClientOperation | null>(null);
+    const operationRef = useRef<ClientOperation | null>(null);
+    operationRef.current = operation;
+    // Guards the terminal handling, which both the WS event and the poll reach.
+    const terminalHandledRef = useRef<string | null>(null);
+    // The WS listener is registered once per job; it reaches the current
+    // render's handler through this ref.
+    const operationEventRef = useRef<(msg: OperationProgressMessage) => void>(() => {});
+    const patchOperation = useCallback((patch: Partial<ClientOperation>) => {
+        setOperation((prev) => (prev ? { ...prev, ...patch, updatedAt: Date.now() } : prev));
+    }, []);
+
+    // Debug view (SPEC-052): off by default; the logs are captured always (in
+    // refs, so capturing does not re-render the page) and shown when it opens.
+    const [debugOpen, setDebugOpen] = useState(false);
+    const debugOpenRef = useRef(false);
+    debugOpenRef.current = debugOpen;
+    const restLogRef = useRef<RestLogEntry[]>([]);
+    const wsLogRef = useRef<WsLogEntry[]>([]);
+    const [, setDebugTick] = useState(0);
+    const bumpDebug = useCallback(() => {
+        if (debugOpenRef.current) setDebugTick((t) => t + 1);
+    }, []);
+
+    /** `fetch`, recording method/path/status/duration (never bodies) for the Debug view. */
+    const trackedFetch = useCallback(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const started = performance.now();
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const record = (status: number | null) => {
+            restLogRef.current = pushCapped(
+                restLogRef.current,
+                { at: Date.now(), method, path: pathOnly(input), status, durationMs: Math.round(performance.now() - started) },
+                REST_LOG_MAX,
+            );
+            bumpDebug();
+        };
+        try {
+            const res = await fetch(input, init);
+            record(res.status);
+            return res;
+        } catch (e) {
+            record(null);
+            throw e;
+        }
+    }, [bumpDebug]);
+
+    /**
+     * Route a failed save: a transport failure during a live (or just-verified)
+     * move is the proxy giving up, not the save failing, so it gets the
+     * "still working" notice instead of an error. Everything else is an error,
+     * never a proxy's raw HTML page. Returns true for the "still working" case.
+     */
+    const reportSaveFailure = (err: unknown, fallback: string): boolean => {
+        if (
+            isTransportFailure(err)
+            && moveStillWorking(moveRef.current.active, moveRef.current.completedAt)
+        ) {
+            setStillWorking(STILL_WORKING_MESSAGE);
+            return true;
+        }
+        const status = (err as { status?: unknown } | null)?.status;
+        setError(readableError(err instanceof Error ? err.message : fallback, typeof status === 'number' ? status : null));
+        return false;
+    };
 
     // Per-title state
     const [selectedEpisodes, setSelectedEpisodes] = useState<Record<number, string>>({});
     const [selectedEditions, setSelectedEditions] = useState<Record<number, string>>({});
     const [titleActions, setTitleActions] = useState<Record<number, TitleAction>>({});
+    // Why a staged "skip" was discarded (SPEC-054); seeded from the saved
+    // match_details so a reload still shows a copyright loop as one.
+    const [discardReasons, setDiscardReasons] = useState<Record<number, DiscardReason>>({});
     const editedReviewIdsRef = useRef(new Set<number>());
     const [selectedTitleId, setSelectedTitleId] = useState<number | null>(null);
     const [rematchNotice, setRematchNotice] = useState<string | null>(null);
@@ -334,9 +451,43 @@ function ReviewQueue() {
         const numericJobId = jobId ? parseInt(jobId) : null;
         if (numericJobId === null || Number.isNaN(numericJobId)) return;
         return addMessageListener((msg) => {
+            if (msg.type !== ('ping' as string) && isForJob(msg, numericJobId)) {
+                wsLogRef.current = pushCapped(
+                    wsLogRef.current,
+                    { at: Date.now(), type: msg.type, summary: summarizeWs(msg) },
+                    WS_LOG_MAX,
+                );
+                bumpDebug();
+            }
+            if (msg.type === 'operation_progress') {
+                if (msg.job_id === numericJobId) operationEventRef.current(msg);
+                return;
+            }
             // Re-identify runs in the background. While the identity step is up
             // there are no in-progress picks to lose, so reload the whole job
             // when it changes and the gate lifts without leaving the page.
+            if (msg.type === 'move_progress' && msg.job_id === numericJobId) {
+                if (msg.done) {
+                    const verified = recordMoveCompleted(new Map(), msg).get(numericJobId) ?? null;
+                    moveRef.current = { active: null, completedAt: Date.now() };
+                    setMove(null);
+                    setVerifiedMove(verified);
+                } else {
+                    const next = applyMoveProgress(
+                        moveRef.current.active ? new Map([[numericJobId, moveRef.current.active]]) : new Map(),
+                        msg,
+                    ).get(numericJobId) ?? null;
+                    moveRef.current = { ...moveRef.current, active: next };
+                    setMove(next);
+                }
+                return;
+            }
+            if (msg.type === 'job_update' && msg.job_id === numericJobId && msg.state
+                && ['completed', 'failed', 'review_needed'].includes(msg.state) && moveRef.current.active) {
+                // A failed move sends no `done`; the state change ends it instead.
+                moveRef.current = { ...moveRef.current, active: null };
+                setMove(null);
+            }
             if (msg.type === 'job_update' && msg.job_id === numericJobId && identityGatedRef.current) {
                 void refreshJobRef.current();
                 return;
@@ -359,12 +510,12 @@ function ReviewQueue() {
                 ),
             );
         });
-    }, [jobId, addMessageListener]);
+    }, [jobId, addMessageListener, bumpDebug]);
 
     // Fetch config once on mount to know whether AI matching is usable.
     // Local providers do not require a key, matching the backend's ai_is_configured.
     useEffect(() => {
-        fetch('/api/config')
+        trackedFetch('/api/config')
             .then((r) => r.ok ? r.json() : null)
             .then((data) => {
                 if (data) {
@@ -377,7 +528,7 @@ function ReviewQueue() {
                 }
             })
             .catch(() => {/* non-critical */});
-    }, []);
+    }, [trackedFetch]);
 
     const fetchJobDetails = async ({ preserveEdits = false } = {}) => {
         if (!jobId || currentJobIdRef.current !== jobId) return;
@@ -385,8 +536,8 @@ function ReviewQueue() {
         const isCurrent = () => currentJobIdRef.current === jobId && jobFetchVersionRef.current === version;
         try {
             const [jobResponse, titlesResponse] = await Promise.all([
-                fetch(`/api/jobs/${jobId}`),
-                fetch(`/api/jobs/${jobId}/titles`),
+                trackedFetch(`/api/jobs/${jobId}`),
+                trackedFetch(`/api/jobs/${jobId}/titles`),
             ]);
 
             const [jobData, titlesData] = await Promise.all([
@@ -404,7 +555,7 @@ function ReviewQueue() {
                 // Pre-fill selections from existing match results. A deferred
                 // extra (matched_episode === "extra") pre-fills as the "extra"
                 // action so it shows selected as an extra and is reassignable.
-                const { episodes, actions } = buildInitialSelections(titlesData);
+                const { episodes, actions, reasons } = buildInitialSelections(titlesData);
                 // Unsaved choices belong to this show and season, not a new
                 // identity that another request may have selected in the meantime.
                 const keepEdits = preserveEdits && !!job && !!jobData && job.id === jobData.id &&
@@ -415,6 +566,7 @@ function ReviewQueue() {
                     : new Set<number>();
                 setSelectedEpisodes((current) => mergeEditedValues(episodes, current, editedIds));
                 setTitleActions((current) => mergeEditedValues(actions, current, editedIds));
+                setDiscardReasons((current) => mergeEditedValues(reasons, current, editedIds));
                 if (!keepEdits) editedReviewIdsRef.current.clear();
             }
         } catch (err) {
@@ -443,6 +595,12 @@ function ReviewQueue() {
         editedReviewIdsRef.current.add(titleId);
         setSelectedEpisodes(prev => ({ ...prev, [titleId]: normalizeEpisodeCode(episodeCode) }));
         setTitleActions(prev => ({ ...prev, [titleId]: 'episode' }));
+        setDiscardReasons(prev => {
+            if (!(titleId in prev)) return prev;
+            const next = { ...prev };
+            delete next[titleId];
+            return next;
+        });
     };
 
     const handleEditionChange = (titleId: number, edition: string) => {
@@ -452,18 +610,10 @@ function ReviewQueue() {
     const handleTitleAction = (titleId: number, action: TitleAction) => {
         editedReviewIdsRef.current.add(titleId);
         setTitleActions(prev => ({ ...prev, [titleId]: action }));
-        if (action === 'extra') {
-            setSelectedEpisodes(prev => ({ ...prev, [titleId]: 'extra' }));
-        } else if (action === 'discard') {
-            setSelectedEpisodes(prev => ({ ...prev, [titleId]: 'skip' }));
-        } else if (action === 'skip') {
-            // Remove from selections — leave unresolved
-            setSelectedEpisodes(prev => {
-                const next = { ...prev };
-                delete next[titleId];
-                return next;
-            });
-        }
+        // Extra / Discard / Copyright loop / Skip staging lives in one pure
+        // helper (applyTitleAction) so the reason can never drift from the pick.
+        setSelectedEpisodes(prev => applyTitleAction({ episodes: prev, reasons: {} }, titleId, action).episodes);
+        setDiscardReasons(prev => applyTitleAction({ episodes: {}, reasons: prev }, titleId, action).reasons);
     };
 
     // --- API Handlers ---
@@ -491,7 +641,7 @@ function ReviewQueue() {
         setIsRematching(true);
         setError(null);
         try {
-            const response = await fetch(`/api/jobs/${jobId}/rematch`, {
+            const response = await trackedFetch(`/api/jobs/${jobId}/rematch`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ source_preference: 'engram' }),
@@ -517,7 +667,7 @@ function ReviewQueue() {
         setError(null);
         setRematchNotice(null);
         try {
-            const response = await fetch(`/api/jobs/${jobId}/rematch-conflict`, {
+            const response = await trackedFetch(`/api/jobs/${jobId}/rematch-conflict`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ episode_code: episodeCode }),
@@ -619,29 +769,26 @@ function ReviewQueue() {
     // Commit every pending episode selection in one atomic batch request.
     // Throws on failure so callers can abort their follow-up step. A single
     // finalize pass keeps many extras from colliding on FILE_EXISTS.
+    const buildDecisions = (): ReviewDecisionPayload[] =>
+        buildReviewDecisions(selectedEpisodes, selectedEditions, discardReasons);
+
     const submitPendingSelections = async () => {
         if (!jobId) return;
-        const decisions = Object.entries(selectedEpisodes).map(([titleId, episodeCode]) => {
-            const id = parseInt(titleId);
-            return {
-                title_id: id,
-                episode_code: episodeCode,
-                ...(selectedEditions[id] ? { edition: selectedEditions[id] } : {}),
-            };
-        });
+        const decisions = buildDecisions();
         if (decisions.length === 0) return;
-        await submitReviewBatch(parseInt(jobId), decisions);
+        await submitReviewBatch(parseInt(jobId), decisions, trackedFetch);
     };
 
     const handleSaveAll = async () => {
         setIsSaving(true);
         setError(null);
+        setStillWorking(null);
         try {
             await submitPendingSelections();
             navigate('/');
         } catch (err) {
             console.error('Failed to save reviews:', err);
-            setError(err instanceof Error ? err.message : 'Failed to save reviews');
+            reportSaveFailure(err, 'Failed to save reviews');
         } finally {
             setIsSaving(false);
         }
@@ -669,7 +816,7 @@ function ReviewQueue() {
     // Re-fetch the job to inspect the state a preceding /review may have left it in.
     const fetchCurrentJob = async (): Promise<Job | null> => {
         try {
-            const res = await fetch(`/api/jobs/${jobId}`);
+            const res = await trackedFetch(`/api/jobs/${jobId}`);
             if (!res.ok) return null;
             return (await res.json()) as Job;
         } catch (e) {
@@ -678,16 +825,128 @@ function ReviewQueue() {
         }
     };
 
-    const handleProcessMatched = async () => {
-        setIsProcessing(true);
-        setError(null);
+    /**
+     * The operation ended: stay with the error on failure; on success go home,
+     * unless the job is back in review (conflicts, titles left), in which case
+     * refresh and stay so the rest can be decided.
+     */
+    const finishOperation = async (key: string, status: OperationStatus, opError: string | null) => {
+        if (terminalHandledRef.current === key) return;
+        terminalHandledRef.current = key;
+        if (status === 'failed') {
+            setError(readableError(opError || 'Processing failed'));
+            setIsProcessing(false);
+            await fetchJobDetails({ preserveEdits: true });
+            return;
+        }
+        const current = await fetchCurrentJob();
+        if (current?.state === 'failed') {
+            const msg = current.error_message
+                ? `Job failed during organization: ${current.error_message}`
+                : 'Job failed during organization.';
+            patchOperation({ status: 'failed', stage: 'done', error: msg });
+            setError(readableError(msg));
+            setIsProcessing(false);
+            return;
+        }
+        if (current?.state === 'review_needed') {
+            setIsProcessing(false);
+            await fetchJobDetails();
+            return;
+        }
+        navigate('/');
+    };
+
+    /** Fold a backend operation record (GET) into the panel. */
+    const applyOperationRecord = (rec: OperationRecord) => {
+        if (rec.status === 'unknown' || rec.stage === 'unknown') {
+            // The backend restarted and forgot it: follow the job's state instead.
+            patchOperation({ followJob: true, message: 'Operation record unavailable; following the job state' });
+            return;
+        }
+        patchOperation({
+            operationId: rec.operation_id,
+            status: rec.status,
+            stage: rec.stage,
+            message: rec.message,
+            error: rec.error,
+        });
+        if (rec.status !== 'running' && rec.operation_id) {
+            void finishOperation(rec.operation_id, rec.status, rec.error);
+        }
+    };
+
+    operationEventRef.current = (msg: OperationProgressMessage) => {
+        const op = operationRef.current;
+        // Ours, or the answer to a POST still in flight (no id yet).
+        if (!op || op.legacy || (op.operationId !== null && op.operationId !== msg.operation_id)) return;
+        patchOperation({
+            operationId: msg.operation_id,
+            status: msg.status,
+            stage: msg.stage,
+            message: msg.message,
+            error: msg.error,
+        });
+        if (msg.status !== 'running') void finishOperation(msg.operation_id, msg.status, msg.error);
+    };
+
+    // Poll about once a second as a backstop for a missed WS event; stop on a
+    // terminal state. With no record to follow (backend restart, or the legacy
+    // request dying in transport mid-move) follow the job's own state.
+    useEffect(() => {
+        if (!jobId || !operation || operation.status !== 'running') return;
+        if (!operation.followJob && !operation.operationId) return;
+        const id = parseInt(jobId);
+        const opId = operation.operationId;
+        const followJob = operation.followJob;
+        let cancelled = false;
+        const tick = async () => {
+            if (!followJob && opId) {
+                const rec = await getProcessOperation(id, opId, trackedFetch).catch(() => null);
+                if (!cancelled && rec) applyOperationRecord(rec);
+                return;
+            }
+            const current = await fetchCurrentJob();
+            if (cancelled || !current) return;
+            const key = opId ?? 'job';
+            if (current.state === 'completed') {
+                patchOperation({ status: 'succeeded', stage: 'done', message: 'Job completed' });
+                void finishOperation(key, 'succeeded', null);
+            } else if (current.state === 'failed') {
+                const msg = current.error_message || 'Job failed';
+                patchOperation({ status: 'failed', stage: 'done', error: msg });
+                void finishOperation(key, 'failed', msg);
+            } else if (
+                current.state === 'review_needed'
+                && !moveStillWorking(moveRef.current.active, moveRef.current.completedAt)
+            ) {
+                // Back in review with no move in flight: nothing is running.
+                patchOperation({ status: 'succeeded', stage: 'done', message: 'Job is awaiting review' });
+                void finishOperation(key, 'succeeded', null);
+            }
+        };
+        const handle = window.setInterval(() => void tick(), 1000);
+        return () => {
+            cancelled = true;
+            window.clearInterval(handle);
+        };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [jobId, operation?.operationId, operation?.status, operation?.followJob]);
+
+    /**
+     * The pre-SPEC-052 sequence, for a backend without `POST /process`: submit
+     * the selections, then `/process-matched`, both blocking for the organize.
+     */
+    const runLegacyProcess = async () => {
+        patchOperation({ legacy: true, operationId: null, stage: 'submitting', message: 'Submitting selections' });
         try {
             // Submit pending selections first. Resolving the last unresolved title
             // makes the backend finalize the job inline, so it may already be
             // organizing/completed/failed by the time process-matched runs.
             await submitPendingSelections();
+            patchOperation({ stage: 'organizing', message: 'Processing matched titles' });
             // Then process any remaining matched titles.
-            const response = await fetch(`/api/jobs/${jobId}/process-matched`, { method: 'POST' });
+            const response = await trackedFetch(`/api/jobs/${jobId}/process-matched`, { method: 'POST' });
             if (!response.ok) {
                 const text = await response.text();
                 // A preceding /review may have already finalized the job (older
@@ -701,15 +960,16 @@ function ReviewQueue() {
                     if (current?.state === 'failed') {
                         // The inline finalize organized but the move failed — surface
                         // why instead of the cryptic "not awaiting review" text.
-                        setError(
-                            current.error_message
-                                ? `Job failed during organization: ${current.error_message}`
-                                : 'Job failed during organization.',
-                        );
+                        const msg = current.error_message
+                            ? `Job failed during organization: ${current.error_message}`
+                            : 'Job failed during organization.';
+                        patchOperation({ status: 'failed', stage: 'done', error: msg });
+                        setError(readableError(msg));
+                        setIsProcessing(false);
                         return;
                     }
                 }
-                throw new Error(`Processing failed: ${text}`);
+                throw new ReviewHttpError(response.status, `Processing failed: ${text}`);
             }
             const result = await response.json();
             // Navigate home once nothing remains to resolve. Every success response
@@ -720,20 +980,109 @@ function ReviewQueue() {
             if (result.unresolved === 0) {
                 navigate('/');
             } else {
+                patchOperation({ status: 'succeeded', stage: 'done', message: 'Processed; some titles still need review' });
+                setIsProcessing(false);
                 await fetchJobDetails();
             }
         } catch (err) {
             console.error('Failed to process matched:', err);
-            setError(err instanceof Error ? err.message : 'Failed to process');
-        } finally {
+            if (reportSaveFailure(err, 'Failed to process')) {
+                // The proxy gave up mid-move; the backend carries on. Keep the bar
+                // up and follow the job's state until it settles.
+                patchOperation({ stage: 'organizing', message: STILL_WORKING_MESSAGE, followJob: true });
+                return;
+            }
+            const status = (err as { status?: unknown } | null)?.status;
+            patchOperation({
+                status: 'failed',
+                stage: 'done',
+                error: readableError(
+                    err instanceof Error ? err.message : 'Failed to process',
+                    typeof status === 'number' ? status : null,
+                ),
+            });
             setIsProcessing(false);
         }
+    };
+
+    const handleProcessMatched = async () => {
+        if (!jobId) return;
+        const id = parseInt(jobId);
+        const decisions = buildDecisions();
+        setIsProcessing(true);
+        setError(null);
+        setStillWorking(null);
+        terminalHandledRef.current = null;
+        const now = Date.now();
+        // Shown at once, before the server has answered.
+        setOperation({
+            operationId: null,
+            status: 'running',
+            stage: 'queued',
+            message: 'Sending to the server',
+            error: null,
+            startedAt: now,
+            updatedAt: now,
+            decisionCount: decisions.length,
+            legacy: false,
+            followJob: false,
+        });
+
+        let started: ProcessStartResponse;
+        try {
+            started = await startProcess(id, decisions, trackedFetch);
+        } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+                // Already running (another tab, a double click): follow that one.
+                const existing = operationIdOf(err.body);
+                if (existing) {
+                    patchOperation({ operationId: existing, message: 'Already running; following it' });
+                    return;
+                }
+            }
+            const missing = err instanceof ApiError && (err.status === 404 || err.status === 405);
+            if (missing || isTransportFailure(err)) {
+                if (!missing) {
+                    // The request may have reached the backend before dying: if an
+                    // operation is running, follow it rather than start a second organize.
+                    const rec = await getProcessOperation(id, null, trackedFetch).catch(() => null);
+                    if (rec && rec.operation_id && rec.status === 'running') {
+                        applyOperationRecord(rec);
+                        return;
+                    }
+                }
+                await runLegacyProcess();
+                return;
+            }
+            console.error('Failed to start processing:', err);
+            const msg = err instanceof ApiError
+                ? readableError(detailOf(err.body) ?? err.message, err.status)
+                : readableError(err instanceof Error ? err.message : 'Failed to process');
+            patchOperation({ status: 'failed', stage: 'done', error: msg });
+            setError(msg);
+            setIsProcessing(false);
+            return;
+        }
+
+        if (started.status === 'running') {
+            patchOperation({ operationId: started.operation_id, message: 'Accepted by the server' });
+            return;
+        }
+        // Already finished (the job was completed/organizing at the click).
+        patchOperation({
+            operationId: started.operation_id,
+            status: started.status,
+            stage: 'done',
+            message: started.message ?? '',
+            error: started.error ?? null,
+        });
+        await finishOperation(started.operation_id, started.status, started.error ?? null);
     };
 
     const handleStartRip = async () => {
         setError(null);
         try {
-            const response = await fetch(`/api/jobs/${jobId}/start`, { method: 'POST' });
+            const response = await trackedFetch(`/api/jobs/${jobId}/start`, { method: 'POST' });
             if (!response.ok) {
                 const text = await response.text();
                 throw new Error(startRipErrorMessage(text));
@@ -750,16 +1099,17 @@ function ReviewQueue() {
     const handleFileAsExtras = async () => {
         setIsSaving(true);
         setError(null);
+        setStillWorking(null);
         try {
-            const response = await fetch(`/api/jobs/${jobId}/review/file-as-extras`, { method: 'POST' });
+            const response = await trackedFetch(`/api/jobs/${jobId}/review/file-as-extras`, { method: 'POST' });
             if (!response.ok) {
                 const text = await response.text();
-                throw new Error(`Filing as extras failed: ${response.status} ${text}`);
+                throw new ReviewHttpError(response.status, `Filing as extras failed: ${response.status} ${text}`);
             }
             navigate('/');
         } catch (err) {
             console.error('Failed to file movie as extras:', err);
-            setError(err instanceof Error ? err.message : 'Failed to file as extras');
+            reportSaveFailure(err, 'Failed to file as extras');
             await fetchJobDetails();
         } finally {
             setIsSaving(false);
@@ -770,11 +1120,13 @@ function ReviewQueue() {
         titleId: number,
         matchAction: 'save' | 'skip',
         conflictResolution?: ConflictResolution,
+        discardReason?: DiscardReason,
     ) => {
         setIsSaving(true);
         setError(null);
+        setStillWorking(null);
         try {
-            const response = await fetch(`/api/jobs/${jobId}/review`, {
+            const response = await trackedFetch(`/api/jobs/${jobId}/review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -782,11 +1134,14 @@ function ReviewQueue() {
                     episode_code: matchAction === 'skip' ? 'skip' : undefined,
                     edition: matchAction === 'save' ? (selectedEditions[titleId] || null) : undefined,
                     conflict_resolution: conflictResolution,
+                    // A movie discard always goes alone through /review, never
+                    // in a batch beside the feature (SPEC-054, SPEC-050).
+                    discard_reason: matchAction === 'skip' ? discardReason : undefined,
                 }),
             });
             if (!response.ok) {
                 const text = await response.text();
-                throw new Error(`Review failed: ${response.status} ${text}`);
+                throw new ReviewHttpError(response.status, `Review failed: ${response.status} ${text}`);
             }
             // The organize runs inside the request, so the job's state is already
             // settled. If it landed back in review (a library conflict, #685),
@@ -802,7 +1157,7 @@ function ReviewQueue() {
             navigate('/');
         } catch (err) {
             console.error('Failed to save movie review:', err);
-            setError(err instanceof Error ? err.message : 'Failed to save review');
+            reportSaveFailure(err, 'Failed to save review');
         } finally {
             setIsSaving(false);
         }
@@ -960,6 +1315,9 @@ function ReviewQueue() {
             case 'skip':
                 if (!busy && selectedTitle) handleTitleAction(selectedTitle.id, 'skip');
                 return;
+            case 'copyright':
+                if (!busy && selectedTitle) handleTitleAction(selectedTitle.id, 'copyright');
+                return;
             case 'focusPicker':
                 document.querySelector<HTMLElement>('[data-review-picker]')?.focus();
                 return;
@@ -1018,6 +1376,33 @@ function ReviewQueue() {
         );
     }
 
+    // Debug view (SPEC-052): a header toggle and an inline panel under the
+    // progress bar, in both layouts.
+    const debugToggle = (
+        <HeaderButton
+            color={debugOpen ? sv.magenta : sv.inkDim}
+            onClick={() => setDebugOpen((open) => !open)}
+            icon={<Bug size={12} />}
+            ariaLabel={debugOpen ? 'Hide debug view' : 'Show debug view'}
+            ariaPressed={debugOpen}
+            testId="review-debug-toggle"
+        >
+            Debug
+        </HeaderButton>
+    );
+    const debugPanel = debugOpen ? (
+        <ReviewDebugPanel
+            jobId={job.id}
+            jobState={job.state}
+            decisionCount={assignedCount}
+            operation={operation}
+            move={move ?? verifiedMove}
+            moveDone={!move && !!verifiedMove}
+            rest={restLogRef.current}
+            ws={wsLogRef.current}
+        />
+    ) : null;
+
     // ==================== MOVIE REVIEW ====================
     if (job.content_type === 'movie') {
         return (
@@ -1027,6 +1412,7 @@ function ReviewQueue() {
                     subtitle={`› ${job.detected_title || job.volume_label}`}
                     onBack={() => navigate('/')}
                     maxWidth={sv.reviewMovieMaxWidth}
+                    right={debugToggle}
                 />
 
                 {/* Content — w-full so the max-width cap engages inside
@@ -1040,6 +1426,10 @@ function ReviewQueue() {
                         <DiscInfoStrip job={job} />
                     </div>
                     {error && <SvNotice tone="error">› ERROR: {error}</SvNotice>}
+                    {stillWorking && <SvNotice tone="info" testid="review-still-working">› {stillWorking}</SvNotice>}
+                    <OperationStatusPanel operation={operation} move={move} />
+                    <MoveProgressPanel move={move} completed={verifiedMove} />
+                    {debugPanel}
                     <SvNotice tone="warn">
                         {(() => {
                             const notice = movieReviewNotice(titles);
@@ -1131,7 +1521,7 @@ function ReviewQueue() {
                                         {/* Edition input + Select: the feature's. A held
                                             extra is only kept or discarded (#773). */}
                                         {!isHeldMovieExtra(title) && (
-                                            <div style={{ width: 192 }}>
+                                            <div style={{ width: 192, maxWidth: '100%' }}>
                                                 <SvTextInput
                                                     value={selectedEditions[title.id] || ''}
                                                     onChange={(v) => handleEditionChange(title.id, v)}
@@ -1159,6 +1549,14 @@ function ReviewQueue() {
                                                 disabled={isSaving}
                                             >
                                                 Discard
+                                            </SvActionButton>
+                                            <SvActionButton
+                                                tone="red"
+                                                onClick={() => handleSaveMovie(title.id, 'skip', undefined, COPYRIGHT_LOOP_REASON)}
+                                                disabled={isSaving}
+                                                title="Discard as a copyright warning loop"
+                                            >
+                                                Copyright loop
                                             </SvActionButton>
                                         </div>
                                     </div>
@@ -1188,8 +1586,9 @@ function ReviewQueue() {
                 subtitle={subtitleText}
                 onBack={() => navigate('/')}
                 maxWidth={sv.layoutMaxWidth}
-                right={identityGated ? undefined : (
+                right={identityGated ? debugToggle : (
                     <>
+                        {debugToggle}
                         <HeaderButton
                             color={sv.inkDim}
                             onClick={() => setShowShortcuts(true)}
@@ -1253,6 +1652,10 @@ function ReviewQueue() {
                     </div>
                 )}
                 {error && <SvNotice tone="error">› ERROR: {error}</SvNotice>}
+                {stillWorking && <SvNotice tone="info" testid="review-still-working">› {stillWorking}</SvNotice>}
+                <OperationStatusPanel operation={operation} move={move} />
+                <MoveProgressPanel move={move} completed={verifiedMove} />
+                {debugPanel}
                 {/* Subtitle failure and any other job error are independent now that
                     subtitle detail lives on its own field — both can surface. */}
                 {job.subtitle_status === 'failed' && (
@@ -1324,7 +1727,7 @@ function ReviewQueue() {
                                     padding: '7px 9px',
                                     outline: 'none',
                                     cursor: 'pointer',
-                                    minWidth: 220,
+                                    minWidth: 'min(220px, 100%)',
                                 }}
                             >
                                 <option value="">Pick season&#8230;</option>
@@ -1423,14 +1826,9 @@ function ReviewQueue() {
 
                 {/* List + inspector — the Inspector is the page's main
                     workspace, so it takes the larger share of the row. */}
-                <div
-                    style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.4fr)',
-                        gap: 18,
-                        alignItems: 'start',
-                    }}
-                >
+                <ReviewSplit
+                    selectionKey={selectedTitleId}
+                    list={<>
                     {/* Left: title list */}
                     <div>
                         <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -1512,6 +1910,7 @@ function ReviewQueue() {
                             onSelect={setSelectedTitleId}
                             selectedIds={bulkSelectedIds}
                             onToggleSelect={handleBulkToggle}
+                            discardReasons={discardReasons}
                         />
 
                         {completedTitles.length > 0 && (
@@ -1537,7 +1936,11 @@ function ReviewQueue() {
                                             <span style={{ ...truncateStyle, flex: 1 }}>
                                                 {titleDisplayName(title)}
                                             </span>
-                                            <span>{title.matched_episode || '—'}</span>
+                                            <span>
+                                                {savedDiscardReason(title) === COPYRIGHT_LOOP_REASON
+                                                    ? 'copyright loop'
+                                                    : title.matched_episode || '—'}
+                                            </span>
                                             <SvBadge
                                                 size="sm"
                                                 state={title.state === 'completed' ? 'complete' : 'error'}
@@ -1551,7 +1954,8 @@ function ReviewQueue() {
                             </div>
                         )}
                     </div>
-
+                    </>}
+                    inspector={<>
                     {/* Right: inspector */}
                     <div>
                         <div style={{ marginBottom: 12 }}>
@@ -1597,7 +2001,8 @@ function ReviewQueue() {
                             </SvPanel>
                         )}
                     </div>
-                </div>
+                    </>}
+                />
                 </>)}
             </div>
             {showShortcuts && <ShortcutsOverlay onClose={() => setShowShortcuts(false)} />}

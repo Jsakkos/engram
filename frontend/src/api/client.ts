@@ -6,7 +6,7 @@
  * receiving an unparsed/error payload. Dependency-free on purpose.
  */
 
-import type { SeasonAnswer } from '../types';
+import type { OperationRecord, SeasonAnswer } from '../types';
 
 /** Error thrown by {@link apiFetch}/{@link apiFetchVoid} for non-ok responses. */
 export class ApiError extends Error {
@@ -22,8 +22,15 @@ export class ApiError extends Error {
   }
 }
 
-async function request(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const res = await fetch(input, init);
+/** A `fetch`-compatible function, e.g. one that records the call (review Debug view). */
+export type FetchImpl = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+async function request(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  fetchImpl: FetchImpl = fetch,
+): Promise<Response> {
+  const res = await fetchImpl(input, init);
   if (!res.ok) {
     // Read the body defensively — it may be empty or unreadable.
     let body = "";
@@ -41,8 +48,12 @@ async function request(input: RequestInfo | URL, init?: RequestInit): Promise<Re
  * Fetch and parse a JSON response, typed as `T`.
  * Throws {@link ApiError} when the response is not ok.
  */
-export async function apiFetch<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
-  const res = await request(input, init);
+export async function apiFetch<T>(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  fetchImpl?: FetchImpl,
+): Promise<T> {
+  const res = await request(input, init, fetchImpl);
   return (await res.json()) as T;
 }
 
@@ -50,8 +61,12 @@ export async function apiFetch<T>(input: RequestInfo | URL, init?: RequestInit):
  * Fetch when the response body is not needed (e.g. POST/DELETE actions).
  * Throws {@link ApiError} when the response is not ok.
  */
-export async function apiFetchVoid(input: RequestInfo | URL, init?: RequestInit): Promise<void> {
-  await request(input, init);
+export async function apiFetchVoid(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  fetchImpl?: FetchImpl,
+): Promise<void> {
+  await request(input, init, fetchImpl);
 }
 
 /**
@@ -275,6 +290,8 @@ export interface ReviewDecisionPayload {
   title_id: number;
   episode_code?: string | null; // e.g. "S01E01", "extra", "skip"
   edition?: string | null;
+  /** Why a "skip" was discarded (SPEC-054). Only valid with episode_code "skip". */
+  discard_reason?: 'copyright_loop' | 'trailer' | 'game_footage' | 'play_all';
 }
 
 /**
@@ -285,12 +302,52 @@ export interface ReviewDecisionPayload {
 export async function submitReviewBatch(
   jobId: number,
   decisions: ReviewDecisionPayload[],
+  fetchImpl?: FetchImpl,
 ): Promise<void> {
   return apiFetchVoid(`/api/jobs/${jobId}/review/batch`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ decisions }),
-  });
+  }, fetchImpl);
+}
+
+/** `POST /api/jobs/{id}/process` answer: running, or a terminal snapshot. */
+export interface ProcessStartResponse {
+  job_id: number;
+  operation_id: string;
+  status: 'running' | 'succeeded' | 'failed';
+  stage?: string;
+  message?: string;
+  error?: string | null;
+}
+
+/**
+ * Start the non-blocking review Process (SPEC-052): the backend answers 202
+ * before touching any file and runs the decisions + organize in the
+ * background. Follow it with {@link getProcessOperation} / `operation_progress`.
+ * Rejects with {@link ApiError}: 409 carries the running operation in `body`;
+ * 404/405 means a backend without the endpoint.
+ */
+export async function startProcess(
+  jobId: number,
+  decisions: ReviewDecisionPayload[],
+  fetchImpl?: FetchImpl,
+): Promise<ProcessStartResponse> {
+  return apiFetch<ProcessStartResponse>(`/api/jobs/${jobId}/process`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decisions }),
+  }, fetchImpl);
+}
+
+/** Latest Process operation for a job, or the one named by `operationId`. */
+export async function getProcessOperation(
+  jobId: number,
+  operationId?: string | null,
+  fetchImpl?: FetchImpl,
+): Promise<OperationRecord> {
+  const q = operationId ? `?operation_id=${encodeURIComponent(operationId)}` : '';
+  return apiFetch<OperationRecord>(`/api/jobs/${jobId}/operation${q}`, undefined, fetchImpl);
 }
 
 /** Manually re-rip a single rip-failed title (Feature C). */

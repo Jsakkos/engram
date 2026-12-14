@@ -18,6 +18,7 @@ from app.core.episode_codes import canonical_assignment_code, normalize_episode_
 from app.core.languages import language_name
 from app.core.organizer import check_library_writable
 from app.core.security import sanitize_log_value
+from app.core.trash_classifier import COPYRIGHT_LOOP, TRASH_CLASSES
 from app.database import async_session
 from app.matcher.subtitle_utils import AUDIO_LANGUAGE_ERROR_CODE, REFERENCES_UNREADABLE_ERROR_CODE
 from app.models import DiscJob, JobState
@@ -30,9 +31,117 @@ from app.services.matching_coordinator import (
     numbering_disagreement_reason,
     numbering_schemes_agree,
 )
+from app.services.move_progress import MoveProgressReporter, finish_if_success
 from app.services.ripping_helpers import find_title_output
 
 logger = logging.getLogger(__name__)
+
+# encode_hook: post-organize encoding hook; library_publisher: post-encode publish (SPEC-055)
+from app.services import encode_hook, library_publisher  # noqa: E402
+
+# The hook never imports the API layer; it publishes encode progress through this.
+encode_hook.set_progress_publisher(ws_manager.broadcast_encode_progress)
+
+
+def _encode_context(job, disc_title) -> dict | None:
+    """Identification context for the encoding hook's codec classifier.
+
+    A hint only: the classifier trusts its own media probes over any of this.
+    Never raises, because building a hint must not be able to disturb filing.
+    """
+    try:
+        content_type = getattr(job, "content_type", None)
+        return {
+            "content_type": getattr(content_type, "value", content_type),
+            "detected_title": job.detected_title,
+            "tmdb_id": job.tmdb_id,
+            "tmdb_year": job.tmdb_year,
+            "video_resolution": disc_title.video_resolution,
+            "duration_seconds": disc_title.duration_seconds,
+            "is_extra": disc_title.is_extra,
+            "audio_languages": disc_title.audio_languages,
+            "subtitle_languages": disc_title.subtitle_languages,
+        }
+    except Exception:  # noqa: BLE001 - a hint must never break filing
+        return None
+
+
+def _movie_encode_targets(
+    job, feature, main_file, extras_mapping, titles
+) -> dict[str, dict | None]:
+    """Every video a movie organize reported as filed, mapped to its encode context.
+
+    Keyed by path so one file is queued once; the feature comes first. Built only
+    from what the organizer *reported* (``main_file`` and ``extras_mapping``), never
+    from a title's ``output_filename``, which may name a rip deleted before filing.
+    An extra keeps its own title's context when a row matches its source name;
+    one the organizer's folder scan swept in with no row borrows the feature's.
+    Either way the hint says ``is_extra``.
+    """
+    targets: dict[str, dict | None] = {}
+    if main_file:
+        targets[str(main_file)] = _encode_context(job, feature)
+    by_name = {Path(t.output_filename).name: t for t in titles if t.output_filename}
+    for name, dest in (extras_mapping or {}).items():
+        if not dest or str(dest) in targets:
+            continue
+        row = by_name.get(name)
+        context = _encode_context(job, row if row is not None else feature)
+        targets[str(dest)] = {**(context or {}), "is_extra": True}
+    return targets
+
+
+async def _encode_and_still_organizing(session, job, targets: dict[str, dict | None]) -> bool:
+    """Run the post-organize encode for each filed path, then re-check the job.
+
+    ``targets`` is ``_movie_encode_targets``' shape: path to encode context. The
+    caller must already have committed the title states: a Blu-ray encode runs
+    for hours and must not gate that commit (SPEC-047). Fail-open per file.
+    Returns False when a concurrent save moved the job off ORGANIZING during the
+    await; that save owns the state, so the caller must not complete (or fail)
+    the job over a stale snapshot (SPEC-047 guard).
+    """
+    if not targets:
+        return True
+    for _path, _ctx in targets.items():
+        try:
+            await _encode_then_publish(_path, _ctx)
+        except Exception:  # noqa: BLE001 - the hook is fail-open
+            logger.error(
+                f"Job {sanitize_log_value(job.id)}: encoding hook raised for {_path}",
+                exc_info=True,
+            )
+    await session.refresh(job)
+    if job.state != JobState.ORGANIZING:
+        logger.info(
+            f"Job {sanitize_log_value(job.id)}: movie organize finished after job "
+            f"reached {job.state.value} (concurrent save during encode await) — "
+            f"skipping completion"
+        )
+        return False
+    return True
+
+
+async def _encode_then_publish(path: str, context: dict | None) -> None:
+    """Encode a filed path, then publish it to Jellyfin when enabled (SPEC-055)."""
+    # Captured here, in async context: the worker thread has no loop.
+    loop = asyncio.get_running_loop()
+    await asyncio.to_thread(encode_hook.after_organize, path, context=context, loop=loop)
+    try:
+        if not library_publisher.is_enabled():
+            return
+        from app.services.config_service import get_config as get_db_config
+
+        cfg = await get_db_config()
+        await asyncio.to_thread(
+            library_publisher.publish_after_encode,
+            path,
+            cfg.library_movies_path,
+            cfg.library_tv_path,
+            context,
+        )
+    except Exception:  # noqa: BLE001 - publish is fail-open; the staging copy is untouched
+        logger.exception(f"Library publish failed for {path}")
 
 
 _MATCHER_REFUSAL_CODES = {REFERENCES_UNREADABLE_ERROR_CODE, AUDIO_LANGUAGE_ERROR_CODE}
@@ -464,6 +573,37 @@ def _has_file_exists(existing: str | None) -> bool:
 UNSELECTED_BY_USER_REASON = "Unselected by user"
 
 
+# Why a title was discarded (SPEC-054, SPEC-056). The route's ``DiscardReason``
+# Literal mirrors TRASH_DISCARD_REASONS; a title carrying any of them is trash
+# and is never filed, not even as an extra.
+DISCARD_REASON_KEY = "discard_reason"
+COPYRIGHT_LOOP_REASON = COPYRIGHT_LOOP
+TRASH_DISCARD_REASONS = TRASH_CLASSES
+
+
+def _discard_reason(match_details: str | None) -> str | None:
+    """The reviewer's recorded discard reason, or None."""
+    if not match_details:
+        return None
+    try:
+        parsed = json.loads(match_details)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    reason = parsed.get(DISCARD_REASON_KEY)
+    return reason if isinstance(reason, str) else None
+
+
+def _without_discard_reason(match_details: str | None) -> str | None:
+    """Drop a stale discard reason once the title is decided some other way."""
+    if _discard_reason(match_details) is None:
+        return match_details
+    parsed = json.loads(match_details)
+    parsed.pop(DISCARD_REASON_KEY, None)
+    return json.dumps(parsed) if parsed else None
+
+
 def _is_unselected_by_cleanup(title: DiscTitle) -> bool:
     """True for a movie title whose file was deleted when another was selected."""
     if title.state != TitleState.FAILED or not title.match_details:
@@ -572,6 +712,23 @@ class FinalizationCoordinator:
         self._season_retries: set[int] = set()
         # Library paths of already-filed tracks that a re-match skipped, per job.
         self._left_as_filed: dict[int, list[str]] = {}
+
+    def _move_progress_reporter(
+        self, job_id: int, title_index: int | None, source_name: str
+    ) -> MoveProgressReporter:
+        """A ``move_progress`` reporter for one organize call, built in async context.
+
+        Must be called on the event loop (it captures the running loop) and BEFORE
+        ``asyncio.to_thread``: the organizer invokes it from the worker thread.
+        Pair with ``finish_if_success`` once the organize call returns.
+        """
+        return MoveProgressReporter(
+            job_id,
+            title_index,
+            source_name,
+            broadcaster=self._broadcaster,
+            note_activity=self._note_activity,
+        )
 
     def note_left_as_filed(self, job_id: int, organized_paths: list[str]) -> None:
         """Remember filed tracks a re-match skipped, for the completion check to report."""
@@ -947,6 +1104,9 @@ class FinalizationCoordinator:
 
         job.progress_percent = 100.0
         job.error_message = None
+        # A completed job must not keep displaying a stale failure reason
+        # (e.g. "N title(s) failed to organize") from an earlier review park.
+        job.review_reason = None
         db_config = await get_db_config()
         _lib_path = _library_path_for_job(job, "tv")
         job.final_path = str(
@@ -1553,6 +1713,9 @@ class FinalizationCoordinator:
             # Per title: a code from a corpus numbered unlike the TMDB roster is not
             # a coordinate the episode group can resolve, so it keeps aired numbering.
             _title_ordering = _ordering_for_title(cap["match_details"], ordering, _namespace)
+            _move_reporter = self._move_progress_reporter(
+                job_id, cap["title_index"], source_file.name
+            )
 
             if is_extra:
                 # Mirror the review path (apply_review / process_matched_titles):
@@ -1570,6 +1733,8 @@ class FinalizationCoordinator:
                     title_index=cap["title_index"],
                     tmdb_id=_tmdb_id_str,
                     year=_tmdb_year,
+                    conflict_resolution=_tv_conflict_strategy(cap.get("conflict_resolution")),
+                    progress_callback=_move_reporter,
                 )
             elif _lib_path:
                 org_result = await asyncio.to_thread(
@@ -1584,6 +1749,7 @@ class FinalizationCoordinator:
                     episode_group_id=ordering_group_id,
                     year=_tmdb_year,
                     episode_namespace=_namespace,
+                    progress_callback=_move_reporter,
                 )
             else:
                 org_result = await asyncio.to_thread(
@@ -1597,7 +1763,9 @@ class FinalizationCoordinator:
                     year=_tmdb_year,
                     conflict_resolution=_tv_conflict_strategy(cap["conflict_resolution"]),
                     episode_namespace=_namespace,
+                    progress_callback=_move_reporter,
                 )
+            await finish_if_success(_move_reporter, org_result)
 
             # Classification is independent of the file move: a failed extra still
             # IS an extra and must keep is_extra=True so the episode re-match loop
@@ -1753,6 +1921,7 @@ class FinalizationCoordinator:
         episode_code: str | None = None,
         edition: str | None = None,
         conflict_resolution: str | None = None,
+        discard_reason: str | None = None,
     ) -> None:
         """Apply a user's review decision for a title.
 
@@ -1760,6 +1929,8 @@ class FinalizationCoordinator:
         FILE_EXISTS conflict and is recorded on the title. A movie falls back to
         the configured default when absent; a TV track honors only an explicit
         choice, and its "skip" is a Discard (see ``_apply_decision_fields``).
+        ``discard_reason`` rides only on a Discard and is recorded in the title's
+        match_details (SPEC-054); the route validates both.
         """
         from datetime import UTC, datetime
 
@@ -1790,6 +1961,7 @@ class FinalizationCoordinator:
                 edition,
                 conflict_resolution,
                 is_tv=job.content_type != ContentType.MOVIE,
+                discard_reason=discard_reason,
             )
             session.add(title)
             await session.commit()
@@ -1866,6 +2038,24 @@ class FinalizationCoordinator:
                                 t for t in others if t.is_extra and t.state == TitleState.REVIEW
                             ]
                             unselected_titles = [t for t in others if t not in kept_extras]
+                        else:
+                            # Answering a library conflict keeps the other rips (see
+                            # above), and the organizer's folder scan then files them
+                            # as Extras. A title discarded as trash (a copyright loop
+                            # or a trailer, SPEC-054/056) must never become an extra,
+                            # so its rip is removed like an unselected cut. Plain
+                            # Discard is left exactly as it was.
+                            loop_statement = select(DiscTitle).where(
+                                DiscTitle.job_id == job_id,
+                                DiscTitle.id != title_id,
+                                DiscTitle.output_filename.isnot(None),
+                                DiscTitle.matched_episode == "skip",
+                            )
+                            unselected_titles = [
+                                t
+                                for t in (await session.execute(loop_statement)).scalars().all()
+                                if _discard_reason(t.match_details) in TRASH_DISCARD_REASONS
+                            ]
 
                         # A manual import's files are the user's originals, not
                         # regenerable rips: an unselected cut stays where it is.
@@ -1878,9 +2068,13 @@ class FinalizationCoordinator:
                                     logger.info(f"Deleted unselected file: {p}")
 
                                 unselected.state = TitleState.FAILED
-                                unselected.match_details = json.dumps(
-                                    {"reason": UNSELECTED_BY_USER_REASON}
-                                )
+                                # The reviewer's discard reason (SPEC-054) outlives
+                                # the cleanup; everything else is replaced as before.
+                                _cleanup_details: dict = {"reason": UNSELECTED_BY_USER_REASON}
+                                _reason = _discard_reason(unselected.match_details)
+                                if _reason is not None:
+                                    _cleanup_details[DISCARD_REASON_KEY] = _reason
+                                unselected.match_details = json.dumps(_cleanup_details)
                                 session.add(unselected)
                             except Exception as e:
                                 logger.warning(
@@ -1909,6 +2103,13 @@ class FinalizationCoordinator:
                         _conflict = await _movie_conflict_strategy(title.conflict_resolution)
 
                         _lib_path = _library_path_for_job(job, "movie")
+                        # This POST blocks for the whole move (tens of minutes for a
+                        # Blu-ray onto a NAS share), so a proxy in front of Engram
+                        # may 504 the request while the move carries on and is
+                        # verified here. The dashboard follows move_progress instead.
+                        _move_reporter = self._move_progress_reporter(
+                            job_id, title.title_index, source_file.name
+                        )
                         if _lib_path or _is_import:
                             # For an import the kept unselected files sit beside the
                             # chosen one; an empty extras list stops the folder scan
@@ -1928,6 +2129,7 @@ class FinalizationCoordinator:
                                     if _is_import
                                     else None
                                 ),
+                                progress_callback=_move_reporter,
                             )
                         else:
                             org_result = await asyncio.to_thread(
@@ -1940,7 +2142,9 @@ class FinalizationCoordinator:
                                 edition=_edition,
                                 already_clean=_already_clean,
                                 conflict_resolution=_conflict,
+                                progress_callback=_move_reporter,
                             )
+                        await finish_if_success(_move_reporter, org_result)
 
                         if org_result.get("skipped"):
                             # "skip" keeps the library copy and leaves this rip in
@@ -1995,6 +2199,22 @@ class FinalizationCoordinator:
                             job.progress_percent = 100.0
                             job.error_message = None
                             job.final_path = str(org_result["main_file"])
+                            _encode_targets = _movie_encode_targets(
+                                job,
+                                title,
+                                org_result.get("main_file"),
+                                extras_mapping,
+                                [title, *kept_extras],
+                            )
+                            # Title states durable before the hours-long encode; the
+                            # job completes only after it, unless a concurrent save
+                            # moved it on meanwhile (SPEC-047/049/050).
+                            session.add(job)
+                            await session.commit()
+                            if not await _encode_and_still_organizing(
+                                session, job, _encode_targets
+                            ):
+                                return
                             await self._state_machine.transition_to_completed(job, session)
                             logger.info(f"Organized movie: {org_result['main_file']}")
                         elif org_result.get("error_code") == "FILE_EXISTS":
@@ -2083,6 +2303,13 @@ class FinalizationCoordinator:
             if not await self._state_machine.transition_to_organizing(job, session):
                 raise ValueError("Only a movie job awaiting review can be filed as extras")
 
+            # One running byte count across every file filed: the call is one
+            # unit for the client, so it reports under the first title's index.
+            _move_reporter = self._move_progress_reporter(
+                job_id,
+                titles[0].title_index,
+                files[0].name if len(files) == 1 else f"{len(files)} extras",
+            )
             try:
                 result = await asyncio.to_thread(
                     organizer.organize_movie_extras,
@@ -2092,7 +2319,9 @@ class FinalizationCoordinator:
                     _lib_path,
                     tmdb_id=_tmdb_id,
                     already_clean=_already_clean,
+                    progress_callback=_move_reporter,
                 )
+                await finish_if_success(_move_reporter, result)
             except Exception as e:
                 # Anything outside the organizer's own guarded move (reading the
                 # naming config, say) must not leave the job stranded in ORGANIZING.
@@ -2120,7 +2349,22 @@ class FinalizationCoordinator:
                     is_extra=True,
                 )
 
+            # Every file the organizer reports in `moved` was filed, even inside a failed
+            # result (a later extra's move failed after earlier ones landed).
+            _encode_targets: dict[str, dict | None] = {}
+            for t in titles:
+                dest = moved.get(str(Path(t.output_filename)))
+                if dest:
+                    _encode_targets.setdefault(str(dest), _encode_context(job, t))
+            for dest in moved.values():
+                if dest:
+                    _encode_targets.setdefault(str(dest), {"is_extra": True})
+
             if not result["success"]:
+                await session.commit()
+                # The moved titles are durable before their encode is queued.
+                if not await _encode_and_still_organizing(session, job, _encode_targets):
+                    return len(moved)
                 await self._state_machine.transition_to_failed(
                     job, session, error_message=result["error"]
                 )
@@ -2130,6 +2374,12 @@ class FinalizationCoordinator:
             job.final_path = str(result["extras_dir"])
             job.progress_percent = 100.0
             job.error_message = None
+            # Title states durable first; complete only after the encodes return,
+            # so the curator never sees a COMPLETED job over an un-encoded file.
+            session.add(job)
+            await session.commit()
+            if not await _encode_and_still_organizing(session, job, _encode_targets):
+                return len(moved)
             await self._state_machine.transition_to_completed(job, session)
             logger.info(f"Filed {len(moved)} title(s) as extras in {result['extras_dir']}")
             return len(moved)
@@ -2167,6 +2417,7 @@ class FinalizationCoordinator:
         conflict_resolution: str | None = None,
         *,
         is_tv: bool = False,
+        discard_reason: str | None = None,
     ) -> None:
         """Apply a single review decision to a title's fields (no commit).
 
@@ -2219,6 +2470,17 @@ class FinalizationCoordinator:
         # Discard: mark title as failed for both movie and TV.
         if episode_code == "skip":
             title.state = TitleState.FAILED
+
+        # Why it was discarded (SPEC-054), merged into match_details so the score
+        # breakdown survives; null or unparseable details become just the reason.
+        # Any other decision that names a code drops a stale reason, so a title
+        # re-decided as an episode, extra or plain Discard never reads as a loop.
+        if episode_code == "skip" and discard_reason is not None:
+            title.match_details = _merge_match_details(
+                title.match_details, {DISCARD_REASON_KEY: discard_reason}
+            )
+        elif episode_code:
+            title.match_details = _without_discard_reason(title.match_details)
 
     async def _finalize_tv_if_resolved(self, session, job) -> None:
         """Organize a TV job's resolved titles in one pass once none are unresolved.
@@ -2294,12 +2556,18 @@ class FinalizationCoordinator:
 
         extra_index = 1
         for disc_title in resolved_titles:
+            # The encode await below can suspend this sweep for hours; a
+            # concurrent save may have completed this title since the list was
+            # loaded. Re-read it so the skip-check sees current state, not the
+            # pre-encode snapshot (SPEC-047).
+            await session.refresh(disc_title)
             if disc_title.output_filename and disc_title.matched_episode != "skip":
                 # Skip already-organized titles
                 if disc_title.state == TitleState.COMPLETED and disc_title.organized_to:
                     success_count += 1
                     continue
 
+                _encode_pending = None
                 source_file = Path(disc_title.output_filename)
                 if source_file.exists():
                     _lib_path = _library_path_for_job(job, "tv")
@@ -2307,6 +2575,9 @@ class FinalizationCoordinator:
                     # a coordinate the episode group can resolve, so it keeps aired numbering.
                     _title_ordering = _ordering_for_title(
                         disc_title.match_details, ordering, job.episode_namespace
+                    )
+                    _move_reporter = self._move_progress_reporter(
+                        job_id, disc_title.title_index, source_file.name
                     )
                     if disc_title.matched_episode == "extra":
                         org_result = await asyncio.to_thread(
@@ -2320,6 +2591,10 @@ class FinalizationCoordinator:
                             title_index=disc_title.title_index,
                             tmdb_id=_tmdb_id_str,
                             year=_tmdb_year,
+                            conflict_resolution=_tv_conflict_strategy(
+                                disc_title.conflict_resolution
+                            ),
+                            progress_callback=_move_reporter,
                         )
                         extra_index += 1
                     else:
@@ -2336,6 +2611,7 @@ class FinalizationCoordinator:
                                 episode_group_id=ordering_group_id,
                                 year=_tmdb_year,
                                 episode_namespace=job.episode_namespace,
+                                progress_callback=_move_reporter,
                             )
                         else:
                             org_result = await asyncio.to_thread(
@@ -2351,7 +2627,9 @@ class FinalizationCoordinator:
                                     disc_title.conflict_resolution
                                 ),
                                 episode_namespace=job.episode_namespace,
+                                progress_callback=_move_reporter,
                             )
+                    await finish_if_success(_move_reporter, org_result)
                     if org_result["success"]:
                         success_count += 1
                         disc_title.organized_from = source_file.name
@@ -2366,6 +2644,10 @@ class FinalizationCoordinator:
                             disc_title.episode_group_id = ordering_group_id
                         disc_title.state = TitleState.COMPLETED
                         logger.info(f"Organized: {org_result['final_path']}")
+                        # The encode takes ~80 min per episode. Run it AFTER the commit below:
+                        # holding the session open across it left the title at REVIEW with a stale
+                        # file_exists flag even though the file had already moved.
+                        _encode_pending = org_result.get("final_path")
                     elif org_result.get("error_code") == "FILE_EXISTS":
                         conflict_count += 1
                         disc_title.state = TitleState.REVIEW
@@ -2390,6 +2672,13 @@ class FinalizationCoordinator:
 
                     session.add(disc_title)
                     await session.commit()
+                    # Encode after the state is durable: a ~80 min encode must not gate the
+                    # commit, or the title reads REVIEW/file_exists after its file has moved.
+                    if _encode_pending:
+                        await _encode_then_publish(
+                            _encode_pending, _encode_context(job, disc_title)
+                        )
+                        _encode_pending = None
                     await ws_manager.broadcast_title_update(
                         job_id,
                         disc_title.id,
@@ -2405,6 +2694,22 @@ class FinalizationCoordinator:
                 else:
                     missing_files.append(source_file.name)
                     logger.warning(f"Source file not found: {source_file}")
+
+        # The encode await above can suspend this sweep for hours. If another
+        # path (a concurrent review save) already moved the job to a terminal
+        # state in that window, this sweep is stale: its counters describe a
+        # world that no longer exists. Do not demote or re-complete the job;
+        # the other path owns its state now. (The state machine validates
+        # against the in-memory job.state, so without this re-read a stale
+        # ORGANIZING snapshot would pass validation and overwrite COMPLETED.)
+        await session.refresh(job)
+        if job.state != JobState.ORGANIZING:
+            logger.info(
+                f"Job {job_id}: sweep finished after job reached "
+                f"{job.state.value} (concurrent save during encode await) — "
+                f"skipping terminal decision"
+            )
+            return
 
         failure_total = len(organize_errors) + len(missing_files)
         if conflict_count > 0:
@@ -2445,8 +2750,9 @@ class FinalizationCoordinator:
         ``decisions`` is a list of ``{"title_id", "episode_code", "edition"}``
         dicts. For TV, every decision is recorded first, then the job is
         finalized once — so bulk "mark as extra" organizes without FILE_EXISTS
-        collisions. Movies stay single-title: each decision runs the proven
-        ``apply_review`` path.
+        collisions. Movies stay single-title: exactly one decision, run through
+        the proven ``apply_review`` path; a movie batch of more than one raises
+        ``ValueError`` (SPEC-050).
         """
         # An empty batch is a no-op — never let it sweep an already-resolved
         # disc into finalization.
@@ -2486,15 +2792,28 @@ class FinalizationCoordinator:
                         decision.get("edition"),
                         decision.get("conflict_resolution"),
                         is_tv=True,
+                        discard_reason=decision.get("discard_reason"),
                     )
                     session.add(title)
                 await session.commit()
                 await self._finalize_tv_if_resolved(session, job)
                 return
 
-        # Movies are single-title selection: apply via the proven single-title
-        # path, stopping once the job leaves review — the first accepted version
-        # finalizes the job, so later decisions would run on a non-review job.
+        # Movies are single-title selection. The first non-discard decision makes
+        # its title the feature and finalizes the job, so every decision after it
+        # used to be dropped without a word, which is how an "extras, skip the
+        # feature" batch filed an extra as the movie and lost the rest (SPEC-050).
+        # Refuse loudly instead; the review page only ever sends one movie
+        # decision, through POST /review.
+        if len(decisions) > 1:
+            raise ValueError(
+                "Movie review is single-title: send one decision per request. "
+                "To file extras without a feature, discard the feature title(s) and "
+                "use POST /api/jobs/{id}/review/file-as-extras."
+            )
+
+        # Apply via the proven single-title path, stopping once the job leaves
+        # review.
         for decision in decisions:
             async with async_session() as session:
                 current = await session.get(DiscJob, job_id)
@@ -2506,6 +2825,7 @@ class FinalizationCoordinator:
                 episode_code=decision.get("episode_code"),
                 edition=decision.get("edition"),
                 conflict_resolution=decision.get("conflict_resolution"),
+                discard_reason=decision.get("discard_reason"),
             )
 
     async def process_matched_titles(self, job_id: int) -> dict:
@@ -2541,9 +2861,17 @@ class FinalizationCoordinator:
             extra_index = 1
 
             for disc_title in matched_titles:
+                # The encode await below can suspend this sweep for hours, and the
+                # query above filtered COMPLETED titles only at load time. Re-read
+                # the title and skip it if a concurrent save organized it since
+                # (SPEC-047), so it is neither re-organized nor re-encoded.
+                await session.refresh(disc_title)
+                if disc_title.state == TitleState.COMPLETED and disc_title.organized_to:
+                    continue
                 if not disc_title.output_filename:
                     continue
 
+                _encode_pending = None
                 source_file = Path(disc_title.output_filename)
                 if not source_file.exists():
                     logger.warning(f"Source file not found: {source_file}")
@@ -2554,6 +2882,9 @@ class FinalizationCoordinator:
                 # a coordinate the episode group can resolve, so it keeps aired numbering.
                 _title_ordering = _ordering_for_title(
                     disc_title.match_details, ordering, job.episode_namespace
+                )
+                _move_reporter = self._move_progress_reporter(
+                    job_id, disc_title.title_index, source_file.name
                 )
                 if disc_title.matched_episode == "extra":
                     org_result = await asyncio.to_thread(
@@ -2567,6 +2898,8 @@ class FinalizationCoordinator:
                         title_index=disc_title.title_index,
                         tmdb_id=_tmdb_id_str,
                         year=_tmdb_year,
+                        conflict_resolution=_tv_conflict_strategy(disc_title.conflict_resolution),
+                        progress_callback=_move_reporter,
                     )
                     extra_index += 1
                 else:
@@ -2583,6 +2916,7 @@ class FinalizationCoordinator:
                             episode_group_id=ordering_group_id,
                             year=_tmdb_year,
                             episode_namespace=job.episode_namespace,
+                            progress_callback=_move_reporter,
                         )
                     else:
                         org_result = await asyncio.to_thread(
@@ -2598,7 +2932,9 @@ class FinalizationCoordinator:
                                 disc_title.conflict_resolution
                             ),
                             episode_namespace=job.episode_namespace,
+                            progress_callback=_move_reporter,
                         )
+                await finish_if_success(_move_reporter, org_result)
 
                 if org_result["success"]:
                     success_count += 1
@@ -2612,6 +2948,10 @@ class FinalizationCoordinator:
                         disc_title.episode_group_id = ordering_group_id
                     disc_title.state = TitleState.COMPLETED
                     logger.info(f"Organized: {org_result['final_path']}")
+                    # The encode takes ~80 min per episode. Run it AFTER the commit below:
+                    # holding the session open across it left the title at REVIEW with a stale
+                    # file_exists flag even though the file had already moved.
+                    _encode_pending = org_result.get("final_path")
                 elif org_result.get("error_code") == "FILE_EXISTS":
                     conflict_count += 1
                     disc_title.state = TitleState.REVIEW
@@ -2636,6 +2976,11 @@ class FinalizationCoordinator:
 
                 session.add(disc_title)
                 await session.commit()
+                # Encode after the state is durable: a ~80 min encode must not gate the
+                # commit, or the title reads REVIEW/file_exists after its file has moved.
+                if _encode_pending:
+                    await _encode_then_publish(_encode_pending, _encode_context(job, disc_title))
+                    _encode_pending = None
                 await ws_manager.broadcast_title_update(
                     job_id,
                     disc_title.id,
@@ -2660,6 +3005,20 @@ class FinalizationCoordinator:
                 )
             )
             unresolved = unresolved_result.scalars().all()
+
+            # Same guard as _finalize_tv_if_resolved: this sweep may have
+            # resumed hours later after a concurrent save finished the job.
+            await session.refresh(job)
+            if job.state == JobState.COMPLETED:
+                logger.info(
+                    f"Job {job_id}: process_matched_titles finished after the "
+                    f"job was already completed — skipping completion"
+                )
+                return {
+                    "organized": success_count,
+                    "conflicts": conflict_count,
+                    "unresolved": len(unresolved),
+                }
 
             # A title whose move failed still has a matched_episode, so the
             # "unresolved" query above cannot see it. Without failure_count the

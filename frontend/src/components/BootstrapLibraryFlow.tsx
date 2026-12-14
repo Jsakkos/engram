@@ -294,6 +294,7 @@ function ResolvedShowRow({
                     style={{
                         ...inputStyle,
                         width: 140,
+                        maxWidth: '100%',
                         fontSize: 11,
                         padding: '4px 8px',
                     }}
@@ -362,6 +363,7 @@ function UnresolvedShowRow({
                     style={{
                         ...inputStyle,
                         width: 110,
+                        maxWidth: '100%',
                         fontSize: 12,
                         padding: '5px 8px',
                     }}

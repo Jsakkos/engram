@@ -175,6 +175,7 @@ export default function SeasonPromptModal({
                                 aria-label="Season"
                                 style={{
                                     width: 220,
+                                    maxWidth: '100%',
                                     background: sv.bg0,
                                     border: `1px solid ${sv.lineMid}`,
                                     color: sv.cyanHi,

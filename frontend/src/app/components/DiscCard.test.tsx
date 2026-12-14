@@ -552,7 +552,8 @@ describe('DiscCard — ripping track counters (#717)', () => {
     };
     const base = makeRippingDisc(['queued', 'ripping']);
 
-    const autoFit = 'repeat(auto-fit, minmax(110px, 1fr))';
+    // min(110px, 100%): a single track can still shrink below 110px on a very narrow card.
+    const autoFit = 'repeat(auto-fit, minmax(min(110px, 100%), 1fr))';
     expect(grid({ ...base, currentSpeed: undefined, etaSeconds: undefined })).toBe(autoFit);
     expect(grid({ ...base, currentSpeed: '10 MB/s', etaSeconds: undefined })).toBe(autoFit);
     expect(grid({ ...base, currentSpeed: '10 MB/s', etaSeconds: 60 })).toBe(autoFit);

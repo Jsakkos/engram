@@ -243,6 +243,185 @@ class TestJobEndpoints:
         assert titles[0]["title_index"] == 0
         assert titles[0]["state"] == "pending"
 
+    async def test_get_job_titles_without_structure_has_null_structure_fields(self, client):
+        """SPEC-058 C7: a job whose disc map was never read reports null, not a guess."""
+        job = await _seed_job()
+        await _seed_titles(job.id, count=2)
+
+        titles = (await client.get(f"/api/jobs/{job.id}/titles")).json()
+
+        for t in titles:
+            assert t["playlist_id"] is None
+            assert t["menu_label"] is None
+            assert t["language_variant_of"] is None
+
+    async def test_get_job_titles_joins_playlist_rows(self, client):
+        """SPEC-058 C7: playlist id, menu label and language-variant link come from
+        a read-only join of disc_playlists; disc_titles gains no column."""
+        import json
+
+        from app.models.disc_job import DiscPlaylist
+
+        job = await _seed_job(content_type=ContentType.MOVIE)
+        async with _unit_session_factory() as session:
+            for index, source, langs in (
+                (0, "00010.mpls", ["eng"]),
+                (1, "00011.mpls", ["deu"]),
+                (2, "00050.m2ts", ["eng"]),
+            ):
+                session.add(
+                    DiscTitle(
+                        job_id=job.id,
+                        title_index=index,
+                        duration_seconds=7200 if index < 2 else 900,
+                        file_size_bytes=1,
+                        source_filename=source,
+                        segment_map="1,2" if index < 2 else "50",
+                        audio_languages=json.dumps(langs),
+                    )
+                )
+            session.add_all(
+                [
+                    DiscPlaylist(
+                        job_id=job.id,
+                        playlist_id="00010",
+                        duration_seconds=7200,
+                        clip_ids='["00001", "00002"]',
+                        menu_label="Play Movie",
+                        menu_label_source="test",
+                        mapped_title_index=0,
+                    ),
+                    DiscPlaylist(
+                        job_id=job.id,
+                        playlist_id="00011",
+                        duration_seconds=7200,
+                        clip_ids='["00001", "00002"]',
+                        mapped_title_index=1,
+                    ),
+                ]
+            )
+            await session.commit()
+
+        titles = (await client.get(f"/api/jobs/{job.id}/titles")).json()
+
+        by_index = {t["title_index"]: t for t in titles}
+        assert by_index[0]["playlist_id"] == "00010"
+        assert by_index[0]["menu_label"] == "Play Movie"
+        assert by_index[0]["language_variant_of"] is None
+        assert by_index[1]["playlist_id"] == "00011"
+        assert by_index[1]["menu_label"] is None
+        assert by_index[1]["language_variant_of"] == 0
+        assert by_index[2]["playlist_id"] is None
+        assert by_index[2]["language_variant_of"] is None
+        # The ordinary fields are untouched by the join.
+        assert by_index[1]["duration_seconds"] == 7200
+        assert by_index[1]["state"] == "pending"
+
+    async def test_get_job_structure_lists_playlists_in_id_order(self, client):
+        from app.models.disc_job import DiscPlaylist
+
+        job = await _seed_job(content_type=ContentType.MOVIE)
+        other = await _seed_job(volume_label="OTHER")
+        async with _unit_session_factory() as session:
+            session.add_all(
+                [
+                    DiscPlaylist(
+                        job_id=job.id,
+                        playlist_id="00200",
+                        duration_seconds=2580,
+                        clip_ids='["00300"]',
+                    ),
+                    DiscPlaylist(
+                        job_id=job.id,
+                        playlist_id="00010",
+                        duration_seconds=7200,
+                        clip_ids='["00001", "00002"]',
+                        mapped_title_index=0,
+                    ),
+                    DiscPlaylist(
+                        job_id=job.id,
+                        playlist_id="00012",
+                        duration_seconds=600,
+                        clip_ids='["00002"]',
+                        redundant_of="00010",
+                    ),
+                    DiscPlaylist(job_id=other.id, playlist_id="00099", clip_ids="[]"),
+                ]
+            )
+            await session.commit()
+
+        response = await client.get(f"/api/jobs/{job.id}/structure")
+
+        assert response.status_code == 200
+        assert response.json() == [
+            {
+                "playlist_id": "00010",
+                "duration_seconds": 7200,
+                "clip_ids": ["00001", "00002"],
+                "redundant_of": None,
+                "menu_label": None,
+                "menu_label_source": None,
+                "mapped_title_index": 0,
+            },
+            {
+                "playlist_id": "00012",
+                "duration_seconds": 600,
+                "clip_ids": ["00002"],
+                "redundant_of": "00010",
+                "menu_label": None,
+                "menu_label_source": None,
+                "mapped_title_index": None,
+            },
+            {
+                "playlist_id": "00200",
+                "duration_seconds": 2580,
+                "clip_ids": ["00300"],
+                "redundant_of": None,
+                "menu_label": None,
+                "menu_label_source": None,
+                "mapped_title_index": None,
+            },
+        ]
+
+    async def test_get_job_structure_is_empty_without_rows(self, client):
+        job = await _seed_job()
+
+        response = await client.get(f"/api/jobs/{job.id}/structure")
+
+        assert response.status_code == 200
+        assert response.json() == []
+
+    async def test_get_job_structure_unknown_job_is_404(self, client):
+        response = await client.get("/api/jobs/999/structure")
+        assert response.status_code == 404
+
+    async def test_reset_all_jobs_clears_disc_playlists(self, client, monkeypatch):
+        """SPEC-058 C14: SQLite reuses ids and foreign keys are not enforced, so
+        rows left behind would attach to a later job with the same id."""
+        from unittest.mock import AsyncMock
+
+        from sqlalchemy import func, select
+
+        from app.api.guards import require_debug
+        from app.models.disc_job import DiscPlaylist
+        from app.services.job_manager import job_manager
+
+        monkeypatch.setattr(job_manager, "drain_active_tasks", AsyncMock(return_value=0))
+        app.dependency_overrides[require_debug] = lambda: None
+        job = await _seed_job()
+        await _seed_titles(job.id, count=1)
+        async with _unit_session_factory() as session:
+            session.add(DiscPlaylist(job_id=job.id, playlist_id="00010", clip_ids="[]"))
+            await session.commit()
+
+        response = await client.delete("/api/simulate/reset-all-jobs")
+
+        assert response.status_code == 200
+        async with _unit_session_factory() as session:
+            for model in (DiscPlaylist, DiscTitle, DiscJob):
+                count = (await session.execute(select(func.count()).select_from(model))).scalar()
+                assert count == 0, model.__name__
+
     async def test_start_job_not_found(self, client):
         response = await client.post("/api/jobs/999/start")
         assert response.status_code == 404
@@ -1171,6 +1350,40 @@ async def test_config_round_trips_ripped_notification_fields(client):
         "/api/config",
         json={"discord_notify_ripped": False, "discord_template_ripped": ""},
     )
+
+
+@pytest.mark.asyncio
+async def test_config_round_trips_structure_capture_enabled(client):
+    """SPEC-058: the disc-structure capture switch is visible on GET (on by
+    default) and a PUT can turn it off and back on. Without it in both
+    ConfigUpdate and ConfigResponse, an operator could only flip it in the DB."""
+    got = (await client.get("/api/config")).json()
+    assert got["structure_capture_enabled"] is True
+
+    resp = await client.put("/api/config", json={"structure_capture_enabled": False})
+    assert resp.status_code == 200
+    assert (await client.get("/api/config")).json()["structure_capture_enabled"] is False
+
+    resp = await client.put("/api/config", json={"structure_capture_enabled": True})
+    assert resp.status_code == 200
+    assert (await client.get("/api/config")).json()["structure_capture_enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_config_round_trips_preferred_audio_languages(client):
+    """SPEC-058 variant policy: the household language list is visible on GET
+    (empty by default, i.e. every language variant is reviewed) and a PUT can
+    set it and clear it again with an empty string."""
+    got = (await client.get("/api/config")).json()
+    assert got["preferred_audio_languages"] == ""
+
+    resp = await client.put("/api/config", json={"preferred_audio_languages": "deu,eng"})
+    assert resp.status_code == 200
+    assert (await client.get("/api/config")).json()["preferred_audio_languages"] == "deu,eng"
+
+    resp = await client.put("/api/config", json={"preferred_audio_languages": ""})
+    assert resp.status_code == 200
+    assert (await client.get("/api/config")).json()["preferred_audio_languages"] == ""
 
 
 @pytest.mark.asyncio

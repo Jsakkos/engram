@@ -94,3 +94,17 @@ def language_name(code: str | None) -> str:
 
 def is_english(code: str | None) -> bool:
     return normalize_language(code) == "en"
+
+
+def parse_language_list(value: str | None) -> tuple[str, ...]:
+    """A comma-separated code list ("deu, ENG,") as trimmed, lower-cased, unique codes.
+
+    Codes keep the form they were written in (for messages); compare them
+    through ``normalize_language``, since disc streams are stored as 639-1.
+    """
+    codes: list[str] = []
+    for part in (value or "").split(","):
+        code = part.strip().lower()
+        if code and code not in codes:
+            codes.append(code)
+    return tuple(codes)

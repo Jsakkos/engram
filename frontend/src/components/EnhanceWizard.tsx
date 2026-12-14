@@ -423,9 +423,8 @@ export default function EnhanceWizard({ job, titles, onSave, onCancel }: Enhance
             <div>
               <SvLabel>Cover art</SvLabel>
               <div
+                className="grid grid-cols-2 sm:grid-cols-4"
                 style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(4, 1fr)",
                   gap: 12,
                   marginTop: 12,
                   marginBottom: 12,

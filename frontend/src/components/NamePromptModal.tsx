@@ -303,6 +303,7 @@ export default function NamePromptModal({
                                             onChange={(e) => setSeason(e.target.value)}
                                             style={{
                                                 width: 128,
+                                                maxWidth: '100%',
                                                 background: sv.bg0,
                                                 border: `1px solid ${sv.lineMid}`,
                                                 color: sv.cyanHi,

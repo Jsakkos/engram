@@ -65,6 +65,12 @@ def ecl():
 
 
 @pytest.fixture(scope="session")
+def frg():
+    """The check_fork_readme.py module, loaded once per pytest session."""
+    return _load_script_module("check_fork_readme")
+
+
+@pytest.fixture(scope="session")
 def contrib():
     """The contributors.py module, loaded once per pytest session."""
     return _load_script_module("contributors")

@@ -11,8 +11,11 @@ Coordinates between the Sentinel, and the extracted coordinators:
 import asyncio
 import json
 import logging
+import math
+import os
+import shutil
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -48,9 +51,11 @@ from app.services.cleanup_service import CleanupService
 from app.services.event_broadcaster import EventBroadcaster
 from app.services.finalization_coordinator import (
     FinalizationCoordinator,
+    _encode_and_still_organizing,
     _library_path_for_job,
     _merge_match_details,
     _movie_conflict_strategy,
+    _movie_encode_targets,
 )
 from app.services.identification_coordinator import (
     NO_TITLE_REVIEW_REASON,
@@ -74,6 +79,7 @@ from app.services.matching_coordinator import (
     STRICT_SCAN_POINTS,
     MatchingCoordinator,
 )
+from app.services.move_progress import MoveProgressReporter, finish_if_success
 from app.services.ripping_helpers import (
     SpeedCalculator,
     expected_native_index,
@@ -95,6 +101,109 @@ _DISC_HASH_RETRY_DELAY = 0.5  # seconds between attempts
 DRAIN_TASKS_TIMEOUT_SECONDS = 10.0
 
 logger = logging.getLogger(__name__)
+
+# --- Local staging capacity gate (SPEC-052) --------------------------------
+# A rip that runs the staging filesystem dry fails deep inside MakeMKV with an
+# opaque "Operation result is incorrect" and loses the title. Every rip entry
+# point (fresh rip, backup-then-rip, re-rip) checks free space on the job's
+# LOCAL staging filesystem first and refuses loudly before makemkvcon starts.
+GIB = 1024**3
+DEFAULT_MIN_RIP_FREE_BYTES = 8 * GIB
+RIP_HEADROOM_RATIO = 1.10
+RIP_HEADROOM_BYTES = GIB
+MIN_RIP_FREE_ENV = "ENGRAM_MIN_RIP_FREE_BYTES"
+
+
+def min_rip_free_bytes() -> int:
+    """The free-space floor every rip must clear (``ENGRAM_MIN_RIP_FREE_BYTES``).
+
+    An unparseable or negative value keeps the default rather than disabling
+    the gate: a typo must never turn into "write anyway".
+    """
+    raw = os.environ.get(MIN_RIP_FREE_ENV, "").strip()
+    if not raw:
+        return DEFAULT_MIN_RIP_FREE_BYTES
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning(
+            f"{MIN_RIP_FREE_ENV}={sanitize_log_value(raw)} is not an integer; "
+            f"using the default {DEFAULT_MIN_RIP_FREE_BYTES} bytes"
+        )
+        return DEFAULT_MIN_RIP_FREE_BYTES
+    if value < 0:
+        logger.warning(f"{MIN_RIP_FREE_ENV} is negative; using the default")
+        return DEFAULT_MIN_RIP_FREE_BYTES
+    return value
+
+
+def required_rip_bytes(total_job_bytes: int) -> int:
+    """Free bytes a rip of ``total_job_bytes`` needs: 110% + 1 GiB, never below the floor."""
+    floor = min_rip_free_bytes()
+    if total_job_bytes <= 0:
+        return floor
+    return max(floor, math.ceil(total_job_bytes * RIP_HEADROOM_RATIO) + RIP_HEADROOM_BYTES)
+
+
+def _staging_free_bytes(staging_path: Path) -> int:
+    """Free bytes on the filesystem that will hold ``staging_path``.
+
+    The job folder is usually created by the rip itself, so the nearest
+    existing ancestor is measured. Raises ``OSError`` when nothing can be
+    measured, which the gate treats as a refusal.
+    """
+    probe = staging_path
+    while not probe.exists():
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    return shutil.disk_usage(probe).free
+
+
+def rip_capacity_refusal(staging_path: str | None, total_job_bytes: int) -> str | None:
+    """Why a rip into ``staging_path`` must not start, or None when it may.
+
+    Blocking (``disk_usage`` on a slow mount can stall); call it off the loop.
+    """
+    if not staging_path:
+        return "Refusing to rip: the job has no local staging path to check free space on."
+    if total_job_bytes <= 0:
+        logger.warning(
+            f"Rip capacity gate: title sizes are unknown for {sanitize_log_value(staging_path)}; "
+            f"enforcing only the {min_rip_free_bytes()}-byte floor"
+        )
+    required = required_rip_bytes(total_job_bytes)
+    try:
+        free = _staging_free_bytes(Path(staging_path))
+    except OSError as e:
+        return (
+            f"Refusing to rip: could not measure free space on the staging path "
+            f"{staging_path} ({e}); {required} bytes are required."
+        )
+    if free < required:
+        return (
+            f"Refusing to rip: not enough free space on the local staging path {staging_path}. "
+            f"Required {required} bytes ({required / GIB:.1f} GiB, for {total_job_bytes} bytes "
+            f"of selected titles), free {free} bytes ({free / GIB:.1f} GiB). "
+            f"Free space on the staging disk and start the rip again."
+        )
+    logger.info(
+        f"Rip capacity gate passed for {sanitize_log_value(staging_path)}: "
+        f"required {required} bytes, free {free} bytes"
+    )
+    return None
+
+
+def selected_rip_bytes(titles) -> int:
+    """Bytes the titles that will actually be ripped add up to.
+
+    Mirrors ``_run_ripping``'s selection: the selected titles when any is
+    selected, otherwise every title.
+    """
+    titles = list(titles)
+    chosen = [t for t in titles if t.is_selected] if any(t.is_selected for t in titles) else titles
+    return sum(t.file_size_bytes or 0 for t in chosen)
+
 
 # match_details keys that describe a PRIOR match attempt's review reason. A fresh
 # user assignment supersedes them, so they must be dropped on reassignment (else a
@@ -252,6 +361,67 @@ _STALL_WATCHED_STATES = (
 state_machine = JobStateMachine(event_broadcaster)
 
 
+async def _movie_structure_evidence(session, job_id: int, ripped_titles: list[DiscTitle]):
+    """``(structure, ripped TitleInfos, scanned TitleInfos)`` for a movie job (SPEC-058).
+
+    ``(None, None, None)`` when the job has no stored playlist map or it
+    cannot be read: the structure is evidence, never worth failing a rip.
+    The ripped infos carry what the map reads (source, segment map, audio
+    languages, playlist); the scanned ones cover every title the scan
+    listed, so coverage gaps are measured against the whole scan.
+    """
+    from app.services.disc_structure_service import (
+        load_playlist_rows,
+        rows_to_structure,
+        title_infos,
+    )
+
+    try:
+        rows = await load_playlist_rows(session, job_id)
+        structure = rows_to_structure(rows)
+        if structure is None:
+            return None, None, None
+        scanned_rows = (
+            (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id)))
+            .scalars()
+            .all()
+        )
+        return structure, title_infos(ripped_titles, rows), title_infos(scanned_rows, rows)
+    except Exception:
+        logger.warning(
+            f"Job {sanitize_log_value(job_id)}: disc structure unreadable; "
+            "deciding the feature without it",
+            exc_info=True,
+        )
+        return None, None, None
+
+
+async def _movie_original_language(job: DiscJob, config) -> str | None:
+    """The movie's TMDB original language, normalized, recorded on ``job.content_language``.
+
+    Read fresh (TMDB's persistent cache makes it cheap) rather than from the
+    stored value, which a re-identification could have left behind. None when
+    the job has no TMDB id, no key is configured or the lookup fails: the
+    variant ranking then runs on the household preference alone. The caller's
+    session commits the job.
+    """
+    from app.core.match_language import tmdb_language
+    from app.matcher.tmdb_client import fetch_movie_original_language
+
+    api_key = getattr(config, "tmdb_api_key", None)
+    if not job.tmdb_id or not isinstance(api_key, str) or not api_key:
+        return None
+    try:
+        raw = await asyncio.to_thread(fetch_movie_original_language, str(job.tmdb_id), api_key)
+    except Exception as e:  # noqa: BLE001 - the ranking falls back to the preference
+        logger.warning(f"Job {job.id}: movie original language lookup failed: {e}", exc_info=True)
+        return None
+    language = tmdb_language(raw)
+    if language:
+        job.content_language = language
+    return language
+
+
 class JobManager:
     """Manages the lifecycle of disc processing jobs.
 
@@ -287,6 +457,8 @@ class JobManager:
         # its clock's gets a fresh one.
         self._activity_state: dict[int, tuple[JobState, float]] = {}
         self._watchdog_task: asyncio.Task | None = None
+        # SPEC-057: resolves a held movie review after the principal's grace period.
+        self._auto_curate_task: asyncio.Task | None = None
         # Stall-signal push (#718): last looks_stuck value sent per job.
         self._stall_task: asyncio.Task | None = None
         self._stall_sent: dict[int, bool] = {}
@@ -472,6 +644,8 @@ class JobManager:
             self._watchdog_task = asyncio.create_task(self._watchdog_loop())
         # The stall signal is independent of the watchdog: it is advisory UI state.
         self._stall_task = asyncio.create_task(self._stall_loop())
+        # Always started: the loop reads auto_curate each tick, so the toggle is live.
+        self._auto_curate_task = asyncio.create_task(self._auto_curate_review_loop())
 
         logger.info(
             f"Job manager started (asr_device={_asr_runtime.device}, "
@@ -585,6 +759,15 @@ class JobManager:
                 # Expected: we just cancelled the watchdog loop above.
                 pass
             self._watchdog_task = None
+
+        if self._auto_curate_task:
+            self._auto_curate_task.cancel()
+            try:
+                await self._auto_curate_task
+            except asyncio.CancelledError:
+                # Expected: we just cancelled the auto-curate loop above.
+                pass
+            self._auto_curate_task = None
 
         if self._stall_task:
             self._stall_task.cancel()
@@ -2631,6 +2814,137 @@ class JobManager:
             logger.info("Watchdog loop cancelled")
             raise
 
+    async def _touch_review_job(self, job_id: int) -> None:
+        """Restart a held review's grace clock: a review action is activity (SPEC-057).
+
+        ``updated_at`` is what the auto-curate loop measures from. Best effort: a
+        failed touch must never block the principal's own decision.
+        """
+        try:
+            async with async_session() as session:
+                job = await session.get(DiscJob, job_id)
+                if job is None or job.state != JobState.REVIEW_NEEDED:
+                    return
+                job.updated_at = datetime.now(UTC)
+                session.add(job)
+                await session.commit()
+        except Exception as e:
+            logger.warning(
+                f"Job {sanitize_log_value(job_id)}: could not touch review clock: {e}",
+                exc_info=True,
+            )
+
+    async def _auto_curate_review_tick(self, config, now: datetime | None = None) -> list[int]:
+        """Apply the selected feature of every movie review held past its grace period.
+
+        Only the ``always_review`` hold qualifies (``MOVIE_ALWAYS_REVIEW_REASON``,
+        which a conflict or ambiguity review replaces), with no identity prompt,
+        exactly one selected non-extra title whose rip is still on disk, and no
+        review operation in flight. A missing file is skipped rather than applied
+        because ``apply_review`` would re-rip it from a drive that is usually empty.
+        Returns the job ids applied.
+        """
+        if not getattr(config, "auto_curate", False):
+            return []
+        timeout = getattr(config, "auto_curate_review_timeout_minutes", 180)
+        if timeout is None or timeout <= 0:
+            return []
+        now = now or datetime.now(UTC)
+        cutoff = now - timedelta(minutes=timeout)
+
+        from app.services.review_operation import review_operations
+
+        active_for = getattr(review_operations, "active_for", None)
+
+        due: list[tuple[int, int, int]] = []
+        async with async_session() as session:
+            result = await session.execute(
+                select(DiscJob)
+                .where(DiscJob.state == JobState.REVIEW_NEEDED)
+                .where(DiscJob.content_type == ContentType.MOVIE)
+                .order_by(DiscJob.id)
+            )
+            for job in result.scalars().all():
+                last = job.updated_at
+                if last is None:
+                    continue
+                if last.tzinfo is None:  # SQLite hands back naive UTC
+                    last = last.replace(tzinfo=UTC)
+                if last > cutoff:
+                    continue
+                if job.review_reason != MOVIE_ALWAYS_REVIEW_REASON or job.identity_prompt_json:
+                    continue
+                if active_for is not None and active_for(job.id):
+                    continue
+                titles = (
+                    (
+                        await session.execute(
+                            select(DiscTitle)
+                            .where(DiscTitle.job_id == job.id)
+                            .order_by(DiscTitle.title_index)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                features = [
+                    t
+                    for t in titles
+                    if t.is_selected
+                    and not t.is_extra
+                    and t.output_filename
+                    and t.state not in (TitleState.COMPLETED, TitleState.FAILED)
+                ]
+                if len(features) != 1 or not Path(features[0].output_filename).exists():
+                    continue
+                held_min = int((now - last).total_seconds() // 60)
+                due.append((job.id, features[0].id, held_min))
+
+        applied: list[int] = []
+        for job_id, title_id, held_min in due:
+            try:
+                logger.info(
+                    "Auto-curate: job %s held %s min without action, applying selected feature %s",
+                    job_id,
+                    held_min,
+                    title_id,
+                )
+                await self.apply_review(job_id, title_id)
+                applied.append(job_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(
+                    f"Auto-curate: applying feature {title_id} of job {job_id} failed: {e}",
+                    exc_info=True,
+                )
+        return applied
+
+    async def _auto_curate_review_loop(self) -> None:
+        """Every watchdog poll, resolve held movie reviews past their grace (SPEC-057)."""
+        from app.services.config_service import get_config
+
+        try:
+            while True:
+                config = None
+                try:
+                    config = await get_config()
+                except Exception as e:
+                    logger.warning(f"Auto-curate: could not load config: {e}", exc_info=True)
+                poll = (getattr(config, "watchdog_poll_seconds", 60) if config else 60) or 60
+                await asyncio.sleep(poll)
+                if config is None:
+                    continue
+                try:
+                    await self._auto_curate_review_tick(config)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.error(f"Auto-curate loop iteration failed: {e}", exc_info=True)
+        except asyncio.CancelledError:
+            logger.info("Auto-curate loop cancelled")
+            raise
+
     async def apply_review(
         self,
         job_id: int,
@@ -2638,8 +2952,10 @@ class JobManager:
         episode_code: str | None = None,
         edition: str | None = None,
         conflict_resolution: str | None = None,
+        discard_reason: str | None = None,
     ) -> None:
         """Apply a user's review decision for a title."""
+        await self._touch_review_job(job_id)
         # Bind the job into the logging context: this runs straight off an API
         # handler, so without it every line the organize sweep emits (including
         # organizer.py's traceback) is tagged job=- and the diagnostics bundle's
@@ -2653,17 +2969,24 @@ class JobManager:
             # hit the retry path at all, so it must survive the bundle's grep.
             await self._prewarmer.cancel_and_wait(job_id)
             await self._finalization.apply_review(
-                job_id, title_id, episode_code, edition, conflict_resolution=conflict_resolution
+                job_id,
+                title_id,
+                episode_code,
+                edition,
+                conflict_resolution=conflict_resolution,
+                discard_reason=discard_reason,
             )
 
     async def file_movie_as_extras(self, job_id: int) -> int:
         """File a movie job's kept titles under the movie's Extras/ (#813)."""
+        await self._touch_review_job(job_id)
         with job_log_context(job_id):  # see apply_review (#563)
             await self._prewarmer.cancel_and_wait(job_id)
             return await self._finalization.file_movie_as_extras(job_id)
 
     async def apply_review_batch(self, job_id: int, decisions: list[dict]) -> None:
         """Apply several review decisions for a job in one atomic pass."""
+        await self._touch_review_job(job_id)
         with job_log_context(job_id):  # see apply_review (#563)
             # Inside the context for the same reason as apply_review (#642).
             await self._prewarmer.cancel_and_wait(job_id)
@@ -2964,6 +3287,7 @@ class JobManager:
 
     async def process_matched_titles(self, job_id: int) -> dict:
         """Process all matched titles for a job."""
+        await self._touch_review_job(job_id)
         # Route-driven organize sweep: bind the job so its lines land in the
         # diagnostics bundle rather than being tagged job=- (see apply_review, #563).
         with job_log_context(job_id):
@@ -3167,6 +3491,16 @@ class JobManager:
                 logger.error(f"Job {sanitize_log_value(job_id)}: cannot re-rip: {e}")
                 return
 
+            # SPEC-052: same capacity gate as a fresh rip (same helper), before
+            # the state transition and before any stale file is touched. Fails
+            # on this session, exactly as _fail_job would on its own.
+            rerip_bytes = sum(t.file_size_bytes or 0 for t in titles)
+            refusal = await asyncio.to_thread(rip_capacity_refusal, job.staging_path, rerip_bytes)
+            if refusal is not None:
+                logger.error(f"Job {sanitize_log_value(job_id)}: re-rip refused: {refusal}")
+                await state_machine.transition_to_failed(job, session, error_message=refusal)
+                return
+
             # Un-hide a cleared job that is being actively re-processed.
             if job.cleared_at is not None:
                 job.cleared_at = None
@@ -3322,6 +3656,15 @@ class JobManager:
                 raise ValueError("Job is not awaiting re-rip review")
             drive_id = job.drive_id
             job_hash = job.content_hash
+            staging_path = job.staging_path
+            rerip_bytes = title.file_size_bytes or 0
+
+        # SPEC-052: refuse the request before touching the drive. rerip_titles
+        # re-checks (and fails the job) in case space vanished in between.
+        refusal = await asyncio.to_thread(rip_capacity_refusal, staging_path, rerip_bytes)
+        if refusal is not None:
+            logger.error(f"Job {sanitize_log_value(job_id)}: manual re-rip refused: {refusal}")
+            raise ValueError(refusal)
 
         current_hash = await self._compute_disc_hash(drive_id)
         if not current_hash:
@@ -3362,6 +3705,24 @@ class JobManager:
         spawner wrapped it in ``with_job_log_context``.
         """
         with job_log_context(job_id):
+            # SPEC-052: the backup only defers the rip, it does not avoid it.
+            # A job that cannot rip into local staging must not start a
+            # multi-GB copy first; the rip after the copy is gated again in
+            # _run_ripping.
+            async with async_session() as session:
+                job = await session.get(DiscJob, job_id)
+                if not job:
+                    return
+                staging_path = job.staging_path
+                titles = (
+                    (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id)))
+                    .scalars()
+                    .all()
+                )
+                rip_bytes = selected_rip_bytes(titles)
+            if not await self._rip_capacity_ok(job_id, staging_path, rip_bytes):
+                return
+
             try:
                 outcome = await self._copy_disc_to_backup(job_id)
             except Exception as e:
@@ -3899,11 +4260,21 @@ class JobManager:
                         await cleanup_session.commit()
 
                 sorted_titles = sorted(titles_to_rip, key=lambda t: t.title_index)
+                # What the gate measures is what MakeMKV will write: the titles
+                # actually being ripped (after the movie auto-select above), not
+                # total_job_bytes, which was summed before that selection.
+                rip_bytes = sum(t.file_size_bytes or 0 for t in titles_to_rip)
 
                 for t in disc_titles:
                     session.expunge(t)
 
             # Setup session released — the long rip runs with no DB connection held.
+
+            # SPEC-052 capacity gate: refuse before any makemkvcon process is
+            # spawned. Every rip (fresh, resumed from review, after a backup)
+            # passes through here.
+            if not await self._rip_capacity_ok(job_id, staging_path, rip_bytes):
+                return
 
             await ws_manager.broadcast_job_update(
                 job_id, JobState.RIPPING.value, current_title=1, total_titles=title_count
@@ -4524,6 +4895,23 @@ class JobManager:
             f"{RIP_LOG_HINT}"
         )
 
+    async def _rip_capacity_ok(
+        self, job_id: int, staging_path: str | None, total_job_bytes: int, *, fail: bool = True
+    ) -> bool:
+        """The one capacity gate every rip entry point shares (SPEC-052).
+
+        Returns True when the rip may start. Otherwise logs an ERROR and, with
+        ``fail`` (the default), fails the job through :meth:`_fail_job` with the
+        human-readable refusal, before any makemkvcon process exists.
+        """
+        refusal = await asyncio.to_thread(rip_capacity_refusal, staging_path, total_job_bytes)
+        if refusal is None:
+            return True
+        logger.error(f"Job {sanitize_log_value(job_id)}: {refusal}")
+        if fail:
+            await self._fail_job(job_id, refusal)
+        return False
+
     async def _fail_job(self, job_id: int, error_message: str | None) -> None:
         """Fail a job on its own short-lived session.
 
@@ -4573,6 +4961,9 @@ class JobManager:
             )
             ripped_titles = [t for t in titles_result.scalars().all() if t.is_selected]
 
+            ripped_titles = await self._sweep_trailers_if_curating(
+                job, ripped_titles, session, import_files=import_files
+            )
             if len(ripped_titles) > 1:
                 sent_to_review = await self._resolve_multi_title_movie(
                     job, job_id, ripped_titles, session
@@ -4607,6 +4998,7 @@ class JobManager:
                 _selected = ripped_titles[0]
             _edition = _selected.edition if _selected else None
             _selected_id = _selected.id if _selected else None
+            _selected_title_index = _selected.title_index if _selected else None
             # Extras discarded under extras_policy "skip" carry the policy's own
             # marker (`_apply_movie_extras_policy`); their rips stay in staging
             # rather than being swept into Extras/ by the organizer's folder scan
@@ -4641,6 +5033,15 @@ class JobManager:
 
         await ws_manager.broadcast_job_update(job_id, JobState.ORGANIZING.value)
 
+        # Built here, on the loop, before to_thread: the organizer reports from
+        # its worker thread and hands each sample back to this loop.
+        _move_reporter = MoveProgressReporter(
+            job_id,
+            _selected_title_index,
+            (_main_file or output_dir).name,
+            broadcaster=event_broadcaster,
+            note_activity=self._note_activity,
+        )
         if _lib_path is None and not import_files:
             organize_result = await asyncio.to_thread(
                 movie_organizer.organize,
@@ -4653,6 +5054,7 @@ class JobManager:
                 already_clean=_already_clean,
                 conflict_resolution=_conflict,
                 move_extras=_move_extras,
+                progress_callback=_move_reporter,
             )
         else:
             organize_result = await asyncio.to_thread(
@@ -4667,7 +5069,9 @@ class JobManager:
                 edition=_edition,
                 already_clean=_already_clean,
                 extra_files=_extra_files,
+                progress_callback=_move_reporter,
             )
+        await finish_if_success(_move_reporter, organize_result)
 
         async with async_session() as session:
             job = await session.get(DiscJob, job_id)
@@ -4725,7 +5129,9 @@ class JobManager:
                 titles_result = await session.execute(
                     select(DiscTitle).where(DiscTitle.job_id == job_id)
                 )
-                for t in titles_result.scalars().all():
+                _all_titles = list(titles_result.scalars().all())
+                _feature = None
+                for t in _all_titles:
                     if t.state not in (
                         TitleState.COMPLETED,
                         TitleState.FAILED,
@@ -4740,6 +5146,8 @@ class JobManager:
                             t.is_extra = True
                         elif _selected_id is None or t.id == _selected_id:
                             t.organized_to = str(organize_result.get("main_file") or "")
+                            if _feature is None:
+                                _feature = t
                         # Anything else was not moved: it must not be recorded as
                         # having been filed at the feature's path (#814).
                         session.add(t)
@@ -4750,7 +5158,23 @@ class JobManager:
                             organized_from=t.organized_from,
                             organized_to=t.organized_to,
                         )
+                if _feature is None and _selected_id is not None:
+                    _feature = next((t for t in _all_titles if t.id == _selected_id), None)
+                _encode_targets = _movie_encode_targets(
+                    job,
+                    _feature,
+                    organize_result.get("main_file"),
+                    extras_mapping,
+                    _all_titles,
+                )
+                # Encode after the title state is durable: a Blu-ray encode runs for
+                # hours and must not gate the commit (SPEC-047, mirrored from the TV
+                # paths in finalization_coordinator). Fail-open per file; if a
+                # concurrent save moved the job on during the await, it owns the
+                # state now: do not re-complete it over a stale ORGANIZING snapshot.
                 await session.commit()
+                if not await _encode_and_still_organizing(session, job, _encode_targets):
+                    return
 
                 await state_machine.transition_to_completed(job, session)
                 logger.info(f"Job {safe_job} completed: {organize_result['main_file']}")
@@ -4825,6 +5249,49 @@ class JobManager:
             )
         return True
 
+    async def _sweep_trailers_if_curating(
+        self, job: DiscJob, ripped_titles: list[DiscTitle], session, *, import_files: bool
+    ) -> list[DiscTitle]:
+        """SPEC-056: move confident trailers aside before feature/extras resolution.
+
+        Never for imports (the user's own files) and only with auto_curate plus a
+        configured AI provider; returns the titles still in play. Best effort
+        (R-1): any error before the commit leaves every title in play.
+        """
+        from app.core.ai_client import ai_is_configured
+        from app.services.config_service import get_config
+
+        if import_files or len(ripped_titles) < 2:
+            return ripped_titles
+        try:
+            from app.services.trash_sweeper import (
+                make_llm_trailer_verdict,
+                sweep_post_rip_trailers,
+            )
+
+            config = await get_config()
+            if getattr(config, "auto_curate", False) is not True or not ai_is_configured(
+                config.ai_provider, config.ai_api_key
+            ):
+                return ripped_titles
+            verdict = make_llm_trailer_verdict(config, job.detected_title or job.volume_label)
+            discarded = await sweep_post_rip_trailers(ripped_titles, verdict=verdict)
+        except Exception as e:
+            logger.warning(
+                f"Job {sanitize_log_value(job.id)}: trailer sweep skipped: {e}", exc_info=True
+            )
+            return ripped_titles
+        if not discarded:
+            return ripped_titles
+        for t in discarded:
+            session.add(t)
+        await session.commit()
+        for t in discarded:
+            await ws_manager.broadcast_title_update(
+                job.id, t.id, TitleState.FAILED.value, match_details=t.match_details
+            )
+        return [t for t in ripped_titles if t not in discarded]
+
     async def _resolve_multi_title_movie(
         self,
         job: DiscJob,
@@ -4870,7 +5337,7 @@ class JobManager:
                 job, job_id, extras, extras_policy, session, needs_review=False
             )
 
-        decision = await self._resolve_movie_feature(job, ripped_titles)
+        decision = await self._resolve_movie_feature(job, ripped_titles, session)
 
         for dt in ripped_titles:
             if dt.title_index in decision.extra_indices:
@@ -4987,7 +5454,9 @@ class JobManager:
         """
         from app.services.config_service import get_config
 
-        if not (await get_config()).always_review:
+        # getattr: some callers' tests stub get_config with a partial namespace;
+        # a missing field means the default (off).
+        if not getattr(await get_config(), "always_review", False):
             return False
         feature = next((t for t in ripped_titles if t.is_selected), None)
         if feature is None and ripped_titles:
@@ -5056,14 +5525,23 @@ class JobManager:
         )
         return True
 
-    async def _resolve_movie_feature(self, job: DiscJob, ripped_titles: list[DiscTitle]):
+    async def _resolve_movie_feature(
+        self, job: DiscJob, ripped_titles: list[DiscTitle], session=None
+    ):
         """Decide which ripped title is the movie's main feature.
 
         Uses the movie's TMDB runtime (when available) plus a duration/bitrate
         fallback so long bonus tracks aren't mistaken for the feature. Returns a
         ``MainFeatureDecision`` (see ``select_movie_main_feature``).
+
+        With ``session``, the disc's stored playlist map (SPEC-058) is handed to
+        the selector as evidence; a job without one decides exactly as before.
+        With a map, the movie's TMDB original language ranks its language
+        variants ahead of ``preferred_audio_languages`` and is persisted on
+        ``job.content_language`` (committed by the caller).
         """
         from app.core.analyst import TitleInfo, select_movie_main_feature
+        from app.core.languages import parse_language_list
         from app.matcher.tmdb_client import fetch_movie_runtime
         from app.services.config_service import get_config
 
@@ -5087,8 +5565,30 @@ class JobManager:
             )
             for t in ripped_titles
         ]
+        structure, scanned = None, None
+        if session is not None and job.id is not None:
+            structure, structure_infos, scanned = await _movie_structure_evidence(
+                session, job.id, ripped_titles
+            )
+            if structure is not None:
+                infos = structure_infos
+        original_language = None
+        if structure is not None:
+            original_language = await _movie_original_language(job, config)
+        # isinstance, not getattr alone: a mocked config's missing attribute is a Mock.
+        preferred = getattr(config, "preferred_audio_languages", "")
         return select_movie_main_feature(
-            infos, runtime, min_feature_duration=config.analyst_movie_min_duration
+            infos,
+            runtime,
+            min_feature_duration=config.analyst_movie_min_duration,
+            # SPEC-056: `is True`, not bool(): a mocked config's auto attribute is truthy.
+            prefer_runtime_cut=getattr(config, "auto_curate", False) is True,
+            structure=structure,
+            scanned_titles=scanned,
+            preferred_audio_languages=parse_language_list(
+                preferred if isinstance(preferred, str) else ""
+            ),
+            original_language=original_language,
         )
 
     @staticmethod

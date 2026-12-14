@@ -11,6 +11,7 @@ export type ReviewShortcut =
     | { type: 'accept'; rank: 1 | 2 | 3 }
     | { type: 'extra' }
     | { type: 'skip' }
+    | { type: 'copyright' }
     | { type: 'focusPicker' }
     | { type: 'help' };
 
@@ -56,6 +57,8 @@ export function resolveReviewKey(e: ReviewKeyInput): ReviewShortcut | null {
             return { type: 'extra' };
         case 's':
             return { type: 'skip' };
+        case 'c':
+            return { type: 'copyright' };
         case '/':
             return { type: 'focusPicker' };
         default:
@@ -105,6 +108,7 @@ export const REVIEW_SHORTCUTS: ShortcutDoc[] = [
     { keys: ['1', '2', '3'], labels: ['1', '2', '3'], description: 'Accept ranked candidate 1, 2 or 3' },
     { keys: ['e'], labels: ['E'], description: 'Mark track as extra' },
     { keys: ['s'], labels: ['S'], description: 'Skip track (leave unresolved)' },
+    { keys: ['c'], labels: ['C'], description: 'Discard track as a copyright warning loop' },
     { keys: ['/'], labels: ['/'], description: 'Focus the episode picker' },
     { keys: ['?'], labels: ['?'], description: 'Show or hide this list' },
 ];

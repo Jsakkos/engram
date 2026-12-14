@@ -173,6 +173,7 @@ export default function ArmDiscModal({ driveId, onClose, onArmed }: ArmDiscModal
                                 placeholder="E:"
                                 style={{
                                     width: 128,
+                                    maxWidth: '100%',
                                     background: sv.bg0,
                                     border: `1px solid ${sv.lineMid}`,
                                     color: sv.cyanHi,
@@ -205,6 +206,7 @@ export default function ArmDiscModal({ driveId, onClose, onArmed }: ArmDiscModal
                                 placeholder="1"
                                 style={{
                                     width: 128,
+                                    maxWidth: '100%',
                                     background: sv.bg0,
                                     border: `1px solid ${sv.lineMid}`,
                                     color: sv.cyanHi,

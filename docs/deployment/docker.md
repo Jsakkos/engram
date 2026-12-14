@@ -40,7 +40,9 @@ library and staging paths to the in-container mount points:
 
 ## Using the published image
 
-Instead of building locally, pull the prebuilt image:
+Instead of building locally, pull the prebuilt image. The image carries only
+dependencies, so you still need a checkout of the same release for the `/app`
+and `/frontend` source mounts (see [Volumes](#volumes)):
 
 ```yaml
 services:
@@ -70,6 +72,8 @@ preset in the image and rarely need changing.
 
 | Mount | Holds |
 |-------|-------|
+| `/app` | **Required.** Engram backend source (`./backend` of a checkout matching the image release). The entrypoint writes the built web UI to `app/static` inside it. The image contains no Engram source, so the container exits with an error if this is missing. |
+| `/frontend` | **Required.** Engram frontend source (`./frontend`, may be read-only). The web UI is built from it on every start using the `node_modules` baked into the image, so code changes need a restart, not an image rebuild. |
 | `/config` | Database, caches, logs, the compiled MakeMKV, and MakeMKV's `settings.conf`. **Back this up.** |
 | `/media/movies`, `/media/tv` | Organized library output. |
 | `/staging` | Work area for in-progress rips and the staging auto-import workflow. |

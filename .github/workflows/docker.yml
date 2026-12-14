@@ -1,4 +1,5 @@
-name: Docker
+name: Release Container Image (GHCR)
+run-name: Container image ${{ inputs.tag || github.ref_name }} → GHCR
 
 on:
   push:
@@ -9,13 +10,17 @@ on:
         description: 'Git tag to build and push to GHCR (e.g. v0.8.1). Leave empty for a smoke-test-only branch build.'
         required: false
         default: ''
+  # Dependency inputs only (SPEC-051): the image holds no Engram source, so a
+  # source-only edit never needs an image build.
   pull_request:
     paths:
       - "Dockerfile"
       - ".dockerignore"
       - "docker/**"
-      - "backend/**"
-      - "frontend/**"
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
       - ".github/workflows/docker.yml"
 
 # See ci.yml for context on the Node 24 opt-in.
@@ -28,6 +33,12 @@ env:
 permissions:
   contents: read
   packages: write
+
+# Keyed on the tag, and distinct from release.yml's group: a duplicate image
+# run for the same tag cancels the older one, but never the binaries build.
+concurrency:
+  group: docker-image-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   docker:
@@ -86,9 +97,16 @@ jobs:
         run: |
           # MAKEMKV_SKIP_INSTALL avoids the slow first-run MakeMKV compile; we
           # only need the web server to come up and answer /health.
-          docker run -d --name engram-ci -e MAKEMKV_SKIP_INSTALL=1 -p 8000:8000 engram:ci
+          # The image holds dependencies only (SPEC-051): mount the checkout's
+          # source trees, exactly as a deployment does. The entrypoint builds
+          # the SPA from /frontend before starting uvicorn, so the readiness
+          # window covers that build (up to 180 s).
+          docker run -d --name engram-ci -e MAKEMKV_SKIP_INSTALL=1 -p 8000:8000 \
+            -v "$GITHUB_WORKSPACE/backend:/app" \
+            -v "$GITHUB_WORKSPACE/frontend:/frontend:ro" \
+            engram:ci
           ready=0
-          for _ in $(seq 1 30); do
+          for _ in $(seq 1 90); do
             if curl -fsS --max-time 2 http://127.0.0.1:8000/health > /dev/null; then
               ready=1
               break
@@ -96,9 +114,23 @@ jobs:
             sleep 2
           done
           docker logs engram-ci || true
+          # The SPA must be served too, not just the API.
+          spa=0
+          # Captured, not piped: under pipefail an early-exiting grep -q can
+          # SIGPIPE curl and turn a match into a failure.
+          if [ "$ready" = "1" ]; then
+            index_html="$(curl -fsS --max-time 5 http://127.0.0.1:8000/ || true)"
+            if grep -qi '<div id="root"' <<<"$index_html"; then
+              spa=1
+            fi
+          fi
           docker rm -f engram-ci > /dev/null 2>&1 || true
           if [ "$ready" != "1" ]; then
             echo "container never became healthy"
+            exit 1
+          fi
+          if [ "$spa" != "1" ]; then
+            echo "web UI was not built/served from the mounted frontend source"
             exit 1
           fi
           echo "smoke test passed"
