@@ -3345,12 +3345,14 @@ async def import_browse(path: str = "", containing: bool = False) -> dict:
             roots = ["/", str(Path.home())]
         return {"cwd": None, "parent": None, "roots": roots, "entries": []}
 
+    if containing:
+        # Lexical parent (taken before resolve()): for a symlink, the folder it
+        # is listed in. This is no wider than a client asking for that folder
+        # by name; it then goes through the same resolve() and checks below.
+        path = os.path.dirname(os.path.abspath(os.path.expanduser(path)))
+
     try:
-        target = Path(path).expanduser()
-        if containing:
-            # Lexical parent: for a symlink, the folder it is listed in.
-            target = Path(os.path.abspath(target)).parent
-        p = target.resolve()
+        p = Path(path).expanduser().resolve()
     except OSError as exc:
         raise HTTPException(status_code=400, detail="Invalid path") from exc
     if not _probe(Path.exists, p) or not _probe(Path.is_dir, p):
