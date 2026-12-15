@@ -44,7 +44,7 @@ from app.api.guards import (
 from app.config import settings
 from app.core.discdb_exporter import get_makemkv_log_dir
 from app.core.episode_codes import parse_episode_code
-from app.core.errors import AIProviderError
+from app.core.errors import AIProviderError, OrganizationError
 from app.core.media_formats import (
     IMPORTABLE_VIDEO_EXTENSIONS,
     glob_media,
@@ -1642,7 +1642,11 @@ async def keep_movie_version(
     try:
         path = await job_manager.keep_movie_version(job.id, request.title_id, request.edition)
     except ValueError as e:
+        # The reviewer's to fix: wrong state, no rip, blank tag, library conflict.
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except OrganizationError as e:
+        # The move itself failed (permissions, full disk) or could not be recorded.
+        raise HTTPException(status_code=500, detail=str(e)) from e
     return {"status": "kept", "job_id": job.id, "title_id": request.title_id, "path": path}
 
 

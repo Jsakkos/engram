@@ -151,3 +151,42 @@ class TestKeepMovieVersion:
             await session.refresh(stray)
         with pytest.raises(ValueError, match="not found"):
             await _make_coord().keep_movie_version(job_id, stray.id, "4x3")
+
+
+class TestKeepVersionFailures:
+    async def test_a_failed_move_is_a_server_error_not_a_review_answer(self, tmp_path, monkeypatch):
+        from app.core import organizer
+        from app.core.errors import OrganizationError
+
+        job_id, ids = await _two_cuts(tmp_path)
+        monkeypatch.setattr(
+            organizer,
+            "organize_movie",
+            lambda *a, **k: {"success": False, "error": "[Errno 28] No space left on device"},
+        )
+        with pytest.raises(OrganizationError, match="No space"):
+            await _make_coord().keep_movie_version(job_id, ids[1], "4x3")
+        _main, version = await _titles(ids)
+        assert version.state == TitleState.REVIEW
+
+
+class TestKeepVersionRoute:
+    async def test_errors_map_to_400_and_500(self, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api import routes
+        from app.core.errors import OrganizationError
+        from app.models import DiscJob
+        from app.services.job_manager import job_manager
+
+        job = DiscJob(id=1, drive_id="E:", volume_label="X", state=JobState.REVIEW_NEEDED)
+        request = routes.KeepVersionRequest(title_id=2, edition="4x3")
+        for exc, status in ((ValueError("no rip"), 400), (OrganizationError("disk"), 500)):
+
+            async def _raise(*a, exc=exc, **k):
+                raise exc
+
+            monkeypatch.setattr(job_manager, "keep_movie_version", _raise)
+            with pytest.raises(HTTPException) as info:
+                await routes.keep_movie_version(request, job)
+            assert info.value.status_code == status

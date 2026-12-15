@@ -15,6 +15,7 @@ from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
 from app.core.episode_codes import canonical_assignment_code, normalize_episode_code
+from app.core.errors import OrganizationError
 from app.core.languages import language_name
 from app.core.organizer import check_library_writable
 from app.core.security import sanitize_log_value
@@ -2105,10 +2106,16 @@ class FinalizationCoordinator:
                 already_clean=_already_clean,
                 extra_files=[],
             )
+            # A library conflict is the reviewer's to resolve (another tag, or clear
+            # the slot); anything else is a server-side failure to file the file.
             if org_result.get("skipped"):
                 raise ValueError("A file for this version is already in the library")
+            if org_result.get("error_code") == "FILE_EXISTS":
+                raise ValueError(str(org_result.get("error")))
             if not org_result.get("success"):
-                raise ValueError(str(org_result.get("error") or "Could not file this version"))
+                raise OrganizationError(
+                    str(org_result.get("error") or "Could not file this version")
+                )
 
             title.edition = edition
             title.is_extra = False
@@ -2120,7 +2127,19 @@ class FinalizationCoordinator:
                 _clear_file_exists(title.match_details), {KEPT_VERSION_KEY: True}
             )
             session.add(title)
-            await session.commit()
+            try:
+                await session.commit()
+            except Exception as e:
+                # The file has already moved, so say where: a retry would find no
+                # rip to file, and this line is how the reviewer finds the copy.
+                logger.error(
+                    f"Job {job_id}: filed version '{edition}' to {title.organized_to} "
+                    f"but could not record it: {e}",
+                    exc_info=True,
+                )
+                raise OrganizationError(
+                    f"This version was filed to {title.organized_to}, but recording it failed: {e}"
+                ) from e
             await ws_manager.broadcast_title_update(
                 job_id,
                 title.id,
