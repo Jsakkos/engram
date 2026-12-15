@@ -1624,6 +1624,14 @@ class KeepVersionRequest(BaseModel):
     title_id: int
     edition: str = Field(min_length=1, max_length=64)  # e.g. "4x3", "Extended"
 
+    @field_validator("edition")
+    @classmethod
+    def _edition_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("edition must not be blank")
+        return value
+
 
 @router.post("/jobs/{job_id}/review/keep-version")
 async def keep_movie_version(

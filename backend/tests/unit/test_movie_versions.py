@@ -190,3 +190,14 @@ class TestKeepVersionRoute:
             with pytest.raises(HTTPException) as info:
                 await routes.keep_movie_version(request, job)
             assert info.value.status_code == status
+
+
+class TestKeepVersionRequest:
+    def test_blank_edition_fails_validation(self):
+        from pydantic import ValidationError
+
+        from app.api.routes import KeepVersionRequest
+
+        with pytest.raises(ValidationError):
+            KeepVersionRequest(title_id=1, edition="   ")
+        assert KeepVersionRequest(title_id=1, edition=" 4x3 ").edition == "4x3"

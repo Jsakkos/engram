@@ -549,6 +549,9 @@ class FinalizationCoordinator:
         self._broadcaster = event_broadcaster
         self._state_machine = state_machine
         # One "file as extras" per job at a time (see file_movie_as_extras).
+        # Per-job lock shared by every movie review action that files titles
+        # without Select (file_movie_as_extras, keep_movie_version), so two of them
+        # never run for one job at once.
         self._file_as_extras_locks: dict[int, asyncio.Lock] = {}
 
         # Cross-coordinator callbacks (set by JobManager)
@@ -2335,12 +2338,17 @@ class FinalizationCoordinator:
                 # not back into Extras/.
                 title.is_extra = False
 
-        if edition:
-            title.edition = edition.strip() if is_tv else edition
-        elif is_tv and edition == "":
-            # A TV title's edition is its variant label (#966). An explicit empty
-            # label undoes "keep as variant"; a movie keeps "empty = unchanged".
-            title.edition = None
+        if is_tv:
+            # A TV title's edition is its variant label (#966). None leaves it
+            # alone; a label that names no variant once sanitized ("", "   ",
+            # "{}") clears it, so the stored value always matches the filename.
+            if edition is not None:
+                from app.core.organizer import sanitize_variant_label
+
+                label = edition.strip()
+                title.edition = label if sanitize_variant_label(label) else None
+        elif edition:
+            title.edition = edition
 
         title.match_confidence = 1.0  # User-confirmed
 

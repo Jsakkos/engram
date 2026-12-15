@@ -151,6 +151,17 @@ class TestReviewDecisionVariantLabel:
         FinalizationCoordinator._apply_decision_fields(t, "S01E01", "  pt1 ", is_tv=True)
         assert t.edition == "pt1"
 
+    @pytest.mark.parametrize("label", ["   ", "{}", "???"])
+    def test_label_naming_no_variant_is_stored_as_none(self, label):
+        t = DiscTitle(job_id=1, title_index=0, edition="Commentary")
+        FinalizationCoordinator._apply_decision_fields(t, "S01E01", label, is_tv=True)
+        assert t.edition is None
+
+    def test_no_label_leaves_a_tv_variant_alone(self):
+        t = DiscTitle(job_id=1, title_index=0, edition="Commentary")
+        FinalizationCoordinator._apply_decision_fields(t, "S01E01", None, is_tv=True)
+        assert t.edition == "Commentary"
+
     def test_empty_label_leaves_a_movie_edition_alone(self):
         t = DiscTitle(job_id=1, title_index=0, edition="Extended")
         FinalizationCoordinator._apply_decision_fields(t, None, "", is_tv=False)
