@@ -17,7 +17,7 @@ from sqlmodel import select
 from app.api.websocket import manager as ws_manager
 from app.core.analyst import DiscAnalyst
 from app.core.disc_source import DiscSource
-from app.core.discdb_classifier import DISCDB_OVERRIDE_CONFIDENCE
+from app.core.discdb_classifier import DISCDB_OVERRIDE_CONFIDENCE, _safe_int
 from app.core.episode_runtime import find_short_titles
 from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError
 from app.core.extractor import MakeMKVExtractor, ScanTimeoutError, title_index_from_filename
@@ -2479,28 +2479,32 @@ class IdentificationCoordinator:
         # ContentHash hit names the exact disc, so it wins over a label-derived
         # TMDB guess. A name search is only as good as the name: even a perfect
         # duration fingerprint must agree with the job's own TMDB result, or it
-        # is a different title whose discs happen to look alike.
+        # is a different title whose discs happen to look alike. Both ids are
+        # normalized to int so a "82728" from one side still agrees with 82728.
         discdb_overrides = bool(
             discdb_signal and discdb_signal.confidence >= DISCDB_OVERRIDE_CONFIDENCE
         )
-        if (
-            discdb_overrides
-            and discdb_signal.source != "hash_match"
-            and tmdb_signal
-            and tmdb_signal.tmdb_id
-            and discdb_signal.tmdb_id
-            and discdb_signal.tmdb_id != tmdb_signal.tmdb_id
-        ):
-            discdb_overrides = False
-            logger.info(
-                f"Job {job_id}: TheDiscDB name match '{discdb_signal.matched_title}' "
-                f"(TMDB #{discdb_signal.tmdb_id}) disagrees with TMDB "
-                f"'{tmdb_signal.tmdb_name}' (#{tmdb_signal.tmdb_id}); not overriding"
-            )
-            if not is_staging:
-                # The slugs were recorded from this same disagreeing hit.
-                job.discdb_slug = None
-                job.discdb_disc_slug = None
+        discdb_tmdb_id = _safe_int(discdb_signal.tmdb_id) if discdb_signal else None
+        tmdb_tmdb_id = _safe_int(tmdb_signal.tmdb_id) if tmdb_signal else None
+        if discdb_tmdb_id and tmdb_tmdb_id and discdb_tmdb_id != tmdb_tmdb_id:
+            if discdb_signal.source == "hash_match":
+                logger.info(
+                    f"Job {job_id}: TheDiscDB hash match '{discdb_signal.matched_title}' "
+                    f"(TMDB #{discdb_tmdb_id}) disagrees with TMDB "
+                    f"'{tmdb_signal.tmdb_name}' (#{tmdb_tmdb_id}); the hash match wins"
+                )
+            else:
+                discdb_overrides = False
+                logger.info(
+                    f"Job {job_id}: TheDiscDB name match '{discdb_signal.matched_title}' "
+                    f"(TMDB #{discdb_tmdb_id}) disagrees with TMDB "
+                    f"'{tmdb_signal.tmdb_name}' (#{tmdb_tmdb_id}); not using its identity"
+                )
+                if not is_staging:
+                    # The slugs were recorded from this same disagreeing hit, at
+                    # any confidence: they would name a different title's disc.
+                    job.discdb_slug = None
+                    job.discdb_disc_slug = None
 
         from app.core.ai_client import ai_is_configured
 

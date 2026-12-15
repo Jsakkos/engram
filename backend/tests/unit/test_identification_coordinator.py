@@ -710,3 +710,38 @@ class TestDiscDbNameMatchOverrideGuard:
         assert analysis.classification_source == "discdb_hash_match"
         assert analysis.tmdb_id == 999
         coord._set_discdb_mappings.assert_called_once()
+
+    async def test_string_and_int_ids_that_agree_still_override(self, monkeypatch):
+        # TheDiscDB's externalids are strings on the wire; TMDB's ids are ints.
+        coord = self._setup(monkeypatch, self._signal(tmdb_id="82728"), tmdb_id=82728)
+        job = _job_with_hash("BLUEY_S2")
+
+        analysis = await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert analysis.classification_source == "discdb_name_search"
+        coord._set_discdb_mappings.assert_called_once()
+        assert job.discdb_disc_slug == "season-2-first-half"
+
+    async def test_below_bar_name_match_with_wrong_tmdb_id_clears_slugs(self, monkeypatch):
+        signal = self._signal(tmdb_id=999)
+        signal.confidence = 0.50
+        coord = self._setup(monkeypatch, signal, tmdb_id=82728)
+        job = _job_with_hash("BLUEY_S2")
+
+        await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        coord._set_discdb_mappings.assert_not_called()
+        assert job.discdb_slug is None
+        assert job.discdb_disc_slug is None
+
+    async def test_below_bar_name_match_that_agrees_keeps_its_show_slug(self, monkeypatch):
+        signal = self._signal()
+        signal.confidence = 0.50
+        signal.disc_slug = None  # strategy 3 carries no disc slug
+        coord = self._setup(monkeypatch, signal, tmdb_id=82728)
+        job = _job_with_hash("BLUEY_S2")
+
+        await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert job.discdb_slug == "bluey"
+        assert job.discdb_disc_slug is None
