@@ -67,6 +67,7 @@ from app.core.security import (
     sanitize_playlist_field,
 )
 from app.core.updater import UpdateError, UpdateStatus, update_checker
+from app.core.variants import labels_collide
 from app.database import get_session
 from app.matcher import tvdb_client
 from app.matcher.coverage_tracker import get_cache_status
@@ -893,6 +894,9 @@ async def get_season_roster(
         select(DiscTitle).where(DiscTitle.job_id == job.id).order_by(DiscTitle.title_index)
     )
     assigned: dict[int, list[int]] = {}
+    # Each claimant's variant label (#966): two titles on one episode are a
+    # duplicate only when they would name the same file.
+    labels: dict[int, list[str | None]] = {}
     for title in result.scalars().all():
         parsed = parse_episode_code(title.matched_episode)
         if not parsed or parsed[0] != season_num:
@@ -902,6 +906,7 @@ async def get_season_roster(
         # than two phantom gaps beside it.
         for episode_number in parsed[1]:
             assigned.setdefault(episode_number, []).append(title.id)
+            labels.setdefault(episode_number, []).append(title.edition)
 
     present = sorted(assigned)
     lo, hi = (present[0], present[-1]) if present else (0, -1)
@@ -941,9 +946,9 @@ async def get_season_roster(
             runtime=ep.get("runtime"),
             status=(
                 "duplicate"
-                if len(assigned.get(ep["episode_number"], [])) > 1
+                if labels_collide(labels.get(ep["episode_number"], []))
                 else "assigned"
-                if len(assigned.get(ep["episode_number"], [])) == 1
+                if assigned.get(ep["episode_number"])
                 else "missing"
                 if lo <= ep["episode_number"] <= hi
                 else "off"
@@ -1611,6 +1616,34 @@ async def file_movie_as_extras(job: DiscJob = Depends(get_job_or_404)) -> dict:
         # state on a fresh row, so a job that moved on lands here too.
         raise HTTPException(status_code=409, detail=str(e)) from e
     return {"status": "filed", "job_id": job.id, "count": count}
+
+
+class KeepVersionRequest(BaseModel):
+    """Keep a movie title as another version of the feature (#966)."""
+
+    title_id: int
+    edition: str = Field(min_length=1, max_length=64)  # e.g. "4x3", "Extended"
+
+
+@router.post("/jobs/{job_id}/review/keep-version")
+async def keep_movie_version(
+    request: KeepVersionRequest, job: DiscJob = Depends(get_job_or_404)
+) -> dict:
+    """File one movie title beside the feature under its own edition tag (#966).
+
+    The job stays in review: the reviewer still Selects the feature, which no
+    longer removes titles already filed this way.
+    """
+    if job.state != JobState.REVIEW_NEEDED:
+        raise HTTPException(status_code=400, detail="Job is not awaiting review")
+
+    from app.services.job_manager import job_manager
+
+    try:
+        path = await job_manager.keep_movie_version(job.id, request.title_id, request.edition)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"status": "kept", "job_id": job.id, "title_id": request.title_id, "path": path}
 
 
 @router.post("/jobs/{job_id}/review/batch")

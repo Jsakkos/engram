@@ -963,6 +963,25 @@ def sanitize_filename(name: str) -> str:
     return name
 
 
+# Longest variant label kept in a filename; a label is a short tag, not a title.
+VARIANT_LABEL_MAX_LENGTH = 64
+
+
+def sanitize_variant_label(label: str | None) -> str:
+    """A TV variant label as it goes into a filename, or "" for none (#966).
+
+    Invalid filename characters and braces are dropped (braces carry meaning in
+    Plex tags), whitespace is collapsed, and the result is capped at
+    ``VARIANT_LABEL_MAX_LENGTH``. A label that empties out means "no variant", so
+    the file keeps its plain episode name.
+    """
+    if not label:
+        return ""
+    cleaned = label.replace("{", "").replace("}", "")
+    cleaned = sanitize_filename(re.sub(r"\s+", " ", cleaned))
+    return cleaned[:VARIANT_LABEL_MAX_LENGTH].strip(". ")
+
+
 # Convenience instance
 class MovieOrganizer:
     """High-level interface for organizing movies."""
@@ -1012,6 +1031,7 @@ def organize_tv_episode(
     ordering: str = "aired",
     episode_group_id: str | None = None,
     episode_namespace: str | None = None,
+    variant: str | None = None,
 ) -> dict:
     """Organize a ripped TV episode into the library.
 
@@ -1038,6 +1058,10 @@ def organize_tv_episode(
         episode_namespace: The job's episode numbering (``tmdb`` | ``tvdb``). Only read
             when the episode format uses ``{episode_title}``, so the title comes from the
             same catalogue as ``episode_code``. ``None`` keeps the ambient namespace.
+        variant: The title's variant label (``DiscTitle.edition`` on a TV title, #966),
+            appended as ``<stem> - <label>`` so a second version of one episode
+            ("Special Edition", "Commentary", or a hand-labelled ``pt1`` half) gets
+            its own library slot. Blank or ``None`` leaves the name untouched.
 
     Returns:
         dict with 'success', 'final_path', 'error' keys
@@ -1131,6 +1155,9 @@ def organize_tv_episode(
         extra_episodes=out_episodes[1:],
         episode_title=episode_title,
     )
+    label = sanitize_variant_label(variant)
+    if label:
+        ep_stem = f"{ep_stem} - {label}"
     filename = f"{ep_stem}{library_suffix(source_file)}"
 
     # Build destination path. The show folder may carry year/tmdb-id so same-name
@@ -1263,6 +1290,7 @@ class TVOrganizer:
         year: int | None = None,
         conflict_resolution: str = "ask",
         episode_namespace: str | None = None,
+        variant: str | None = None,
     ) -> dict:
         """Organize a TV episode from staging to library.
 
@@ -1280,6 +1308,7 @@ class TVOrganizer:
             episode_group_id=episode_group_id,
             year=year,
             episode_namespace=episode_namespace,
+            variant=variant,
         )
 
     def organize_batch(

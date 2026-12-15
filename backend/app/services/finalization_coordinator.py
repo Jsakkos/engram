@@ -1475,6 +1475,7 @@ class FinalizationCoordinator:
                     "match_confidence": t.match_confidence,
                     "match_details": t.match_details,
                     "conflict_resolution": t.conflict_resolution,
+                    "variant": t.edition,
                 }
                 for t in titles
                 if t.state == TitleState.MATCHED and t.matched_episode
@@ -1584,6 +1585,7 @@ class FinalizationCoordinator:
                     episode_group_id=ordering_group_id,
                     year=_tmdb_year,
                     episode_namespace=_namespace,
+                    variant=cap["variant"],
                 )
             else:
                 org_result = await asyncio.to_thread(
@@ -1597,6 +1599,7 @@ class FinalizationCoordinator:
                     year=_tmdb_year,
                     conflict_resolution=_tv_conflict_strategy(cap["conflict_resolution"]),
                     episode_namespace=_namespace,
+                    variant=cap["variant"],
                 )
 
             # Classification is independent of the file move: a failed extra still
@@ -1856,10 +1859,14 @@ class FinalizationCoordinator:
                         # uses the same is_extra + REVIEW test, keep them in step.
                         kept_extras: list[DiscTitle] = []
                         if not _has_file_exists(title.match_details):
+                            # A COMPLETED title is already in the library: a
+                            # version kept beside the feature (#966). Its rip was
+                            # moved, and it must not be marked unselected.
                             cleanup_statement = select(DiscTitle).where(
                                 DiscTitle.job_id == job_id,
                                 DiscTitle.id != title_id,
                                 DiscTitle.output_filename.isnot(None),
+                                DiscTitle.state != TitleState.COMPLETED,
                             )
                             others = (await session.execute(cleanup_statement)).scalars().all()
                             kept_extras = [
@@ -2028,6 +2035,96 @@ class FinalizationCoordinator:
 
             # TV: organize everything once all titles are resolved.
             await self._finalize_tv_if_resolved(session, job)
+
+    async def keep_movie_version(self, job_id: int, title_id: int, edition: str) -> str:
+        """File one movie title beside the feature as another version of it (#966).
+
+        A disc can carry two real cuts of one film (4:3 and 16:9, theatrical and
+        extended). Select files one and deletes the rest, so the second is filed
+        here first, with its own edition tag, and the job stays in review for the
+        Select that finishes it (which leaves COMPLETED titles alone). Nothing else
+        moves: no extras are swept along, and the "edition already in the title"
+        suppression does not apply, since the tag is the only thing keeping this
+        file off the feature's path. Returns the library path.
+
+        Raises ValueError when the job is not a movie awaiting review, the title
+        has no rip to file, the edition is blank, or the organize fails
+        (including a library conflict, which is reported rather than re-parked).
+        """
+        lock = self._file_as_extras_locks.setdefault(job_id, asyncio.Lock())
+        async with lock:
+            return await self._keep_movie_version_locked(job_id, title_id, edition)
+
+    async def _keep_movie_version_locked(self, job_id: int, title_id: int, edition: str) -> str:
+        from app.core import organizer
+        from app.core.variants import KEPT_VERSION_KEY
+
+        edition = (edition or "").strip()
+        if not edition:
+            raise ValueError("A version needs an edition label")
+
+        async with async_session() as session:
+            job = await session.get(DiscJob, job_id)
+            if not job:
+                raise ValueError("Job not found")
+            if job.content_type != ContentType.MOVIE or job.state != JobState.REVIEW_NEEDED:
+                raise ValueError("Only a movie job awaiting review can keep a version")
+            title = await session.get(DiscTitle, title_id)
+            if not title or title.job_id != job_id:
+                raise ValueError("Title not found for this job")
+            if title.state in (TitleState.COMPLETED, TitleState.FAILED, TitleState.SKIPPED):
+                raise ValueError("This title is already settled")
+            if _is_unselected_by_cleanup(title):
+                raise ValueError("This title's file was removed when another title was selected")
+            source_file = Path(title.output_filename) if title.output_filename else None
+            if source_file is None or not source_file.exists():
+                raise ValueError("Only a ripped title can be kept as a version")
+
+            final_title = job.detected_title or job.volume_label
+            _already_clean = bool(job.tmdb_name) and final_title == job.tmdb_name
+            _lib_path = _library_path_for_job(job, "movie")
+            _conflict = await _movie_conflict_strategy(title.conflict_resolution)
+            org_result = await asyncio.to_thread(
+                organizer.organize_movie,
+                source_file,
+                final_title,
+                job.tmdb_year,
+                _lib_path,
+                move_extras=False,
+                conflict_resolution=_conflict,
+                tmdb_id=job.tmdb_id,
+                edition=edition,
+                already_clean=_already_clean,
+                extra_files=[],
+            )
+            if org_result.get("skipped"):
+                raise ValueError("A file for this version is already in the library")
+            if not org_result.get("success"):
+                raise ValueError(str(org_result.get("error") or "Could not file this version"))
+
+            title.edition = edition
+            title.is_extra = False
+            title.match_confidence = 1.0
+            title.state = TitleState.COMPLETED
+            title.organized_from = source_file.name
+            title.organized_to = str(org_result["main_file"])
+            title.match_details = _merge_match_details(
+                _clear_file_exists(title.match_details), {KEPT_VERSION_KEY: True}
+            )
+            session.add(title)
+            await session.commit()
+            await ws_manager.broadcast_title_update(
+                job_id,
+                title.id,
+                title.state.value,
+                organized_from=title.organized_from,
+                organized_to=title.organized_to,
+                output_filename=title.output_filename,
+                is_extra=False,
+                match_details=title.match_details,
+            )
+            logger.info(f"Kept movie version '{edition}': {title.organized_to}")
+            return title.organized_to
 
     async def file_movie_as_extras(self, job_id: int) -> int:
         """File every kept title of a movie job under the movie's ``Extras/``.
@@ -2212,7 +2309,11 @@ class FinalizationCoordinator:
                 title.is_extra = False
 
         if edition:
-            title.edition = edition
+            title.edition = edition.strip() if is_tv else edition
+        elif is_tv and edition == "":
+            # A TV title's edition is its variant label (#966). An explicit empty
+            # label undoes "keep as variant"; a movie keeps "empty = unchanged".
+            title.edition = None
 
         title.match_confidence = 1.0  # User-confirmed
 
@@ -2336,6 +2437,7 @@ class FinalizationCoordinator:
                                 episode_group_id=ordering_group_id,
                                 year=_tmdb_year,
                                 episode_namespace=job.episode_namespace,
+                                variant=disc_title.edition,
                             )
                         else:
                             org_result = await asyncio.to_thread(
@@ -2351,6 +2453,7 @@ class FinalizationCoordinator:
                                     disc_title.conflict_resolution
                                 ),
                                 episode_namespace=job.episode_namespace,
+                                variant=disc_title.edition,
                             )
                     if org_result["success"]:
                         success_count += 1
@@ -2583,6 +2686,7 @@ class FinalizationCoordinator:
                             episode_group_id=ordering_group_id,
                             year=_tmdb_year,
                             episode_namespace=job.episode_namespace,
+                            variant=disc_title.edition,
                         )
                     else:
                         org_result = await asyncio.to_thread(
@@ -2598,6 +2702,7 @@ class FinalizationCoordinator:
                                 disc_title.conflict_resolution
                             ),
                             episode_namespace=job.episode_namespace,
+                            variant=disc_title.edition,
                         )
 
                 if org_result["success"]:

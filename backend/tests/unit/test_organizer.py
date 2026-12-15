@@ -922,3 +922,94 @@ class TestCrossContainerConflicts:
 
         assert result["error_code"] == "FILE_EXISTS"
         assert source.exists()
+
+
+class TestTVEpisodeVariant:
+    """Several titles kept for one episode, each named with its variant label (#966)."""
+
+    @staticmethod
+    def _patch_cfg(**over):
+        from app.models.app_config import AppConfig
+
+        return patch(
+            "app.services.config_service.get_config_sync",
+            return_value=AppConfig(**over),
+        )
+
+    @staticmethod
+    def _src(tmp_path, name="a.mkv"):
+        s = tmp_path / name
+        s.write_bytes(b"x")
+        return s
+
+    def test_no_variant_is_byte_identical(self, tmp_path):
+        lib = tmp_path / "tv"
+        with self._patch_cfg():
+            r = organize_tv_episode(self._src(tmp_path), "Doctor Who", "S01E01", lib, variant=None)
+        assert r["final_path"] == lib / "Doctor Who" / "Season 01" / "Doctor Who - S01E01.mkv"
+
+    def test_blank_variant_is_no_variant(self, tmp_path):
+        lib = tmp_path / "tv"
+        with self._patch_cfg():
+            r = organize_tv_episode(self._src(tmp_path), "Doctor Who", "S01E01", lib, variant="  ")
+        assert r["final_path"].name == "Doctor Who - S01E01.mkv"
+
+    def test_variant_is_appended_to_the_stem(self, tmp_path):
+        lib = tmp_path / "tv"
+        with self._patch_cfg():
+            r = organize_tv_episode(
+                self._src(tmp_path), "Doctor Who", "S01E01", lib, variant="Special Edition"
+            )
+        assert r["final_path"].name == "Doctor Who - S01E01 - Special Edition.mkv"
+
+    def test_part_label_gives_plex_stacking_name(self, tmp_path):
+        # #973's stopgap: halves labelled by hand file under Plex's stacked form.
+        lib = tmp_path / "tv"
+        with self._patch_cfg():
+            r = organize_tv_episode(self._src(tmp_path), "House", "S06E01", lib, variant="pt1")
+        assert r["final_path"].name == "House - S06E01 - pt1.mkv"
+
+    def test_variant_is_sanitized(self, tmp_path):
+        lib = tmp_path / "tv"
+        with self._patch_cfg():
+            r = organize_tv_episode(
+                self._src(tmp_path), "Show", "S01E01", lib, variant=' {4:3}  "Cut"/x '
+            )
+        assert r["final_path"].name == "Show - S01E01 - 43 Cutx.mkv"
+
+    def test_variant_and_base_do_not_conflict(self, tmp_path):
+        lib = tmp_path / "tv"
+        with self._patch_cfg():
+            base = organize_tv_episode(self._src(tmp_path, "a.mkv"), "Show", "S01E01", lib)
+            var = organize_tv_episode(
+                self._src(tmp_path, "b.mkv"), "Show", "S01E01", lib, variant="Commentary"
+            )
+        assert base["success"] and var["success"]
+        assert base["final_path"] != var["final_path"]
+        assert base["final_path"].exists() and var["final_path"].exists()
+
+    def test_same_variant_twice_is_still_a_conflict(self, tmp_path):
+        lib = tmp_path / "tv"
+        with self._patch_cfg():
+            organize_tv_episode(self._src(tmp_path, "a.mkv"), "Show", "S01E01", lib, variant="SE")
+            second = organize_tv_episode(
+                self._src(tmp_path, "b.mkv"), "Show", "S01E01", lib, variant="SE"
+            )
+        assert second["error_code"] == "FILE_EXISTS"
+
+    def test_variant_on_other_container_is_same_slot(self, tmp_path):
+        lib = tmp_path / "tv"
+        with self._patch_cfg():
+            organize_tv_episode(self._src(tmp_path, "a.mkv"), "Show", "S01E01", lib, variant="SE")
+            second = organize_tv_episode(
+                self._src(tmp_path, "b.mp4"), "Show", "S01E01", lib, variant="SE"
+            )
+        assert second["error_code"] == "FILE_EXISTS"
+
+    def test_tv_organizer_forwards_variant(self, tmp_path):
+        from app.core.organizer import tv_organizer
+
+        lib = tmp_path / "tv"
+        with self._patch_cfg(library_tv_path=str(lib)):
+            r = tv_organizer.organize(self._src(tmp_path), "Show", "S01E01", variant="pt2")
+        assert r["final_path"].name == "Show - S01E01 - pt2.mkv"
