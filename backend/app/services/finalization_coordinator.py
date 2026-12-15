@@ -2136,7 +2136,7 @@ class FinalizationCoordinator:
                 # The file has already moved, so say where: a retry would find no
                 # rip to file, and this line is how the reviewer finds the copy.
                 logger.error(
-                    f"Job {job_id}: filed version '{sanitize_log_value(edition)}' to "
+                    f"Job {sanitize_log_value(job_id)}: filed version '{sanitize_log_value(edition)}' to "
                     f"{sanitize_log_value(title.organized_to)} but could not record it: "
                     f"{sanitize_log_value(str(e))}",
                     exc_info=True,
