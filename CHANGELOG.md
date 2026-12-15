@@ -4,9 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
-### Changed
+## [0.48.0] - 2026-12-15
 
-- Matching starts as soon as a title has finished ripping, without the 15-second wait for the file to stop growing. A Blu-ray's duplicate listings that are skipped before the rip still count toward the disc's episode length, so short extras are skipped as before.
+_Highlights: keep several versions of one episode or movie (special editions, commentary cuts, 4:3 and 16:9), matching starts as soon as a title is ripped, the Import dialog reopens where you left off, and TheDiscDB's episode assignments now apply to discs it recognizes by name._
+
 ### Added
 
 - You can keep several versions of one TV episode or movie. On the review page, two titles on
@@ -17,7 +18,16 @@ All notable changes to Engram will be documented in this file.
   naming until Engram can detect such halves itself. For a movie with two cuts (4:3 and
   16:9, theatrical and extended), type an edition tag and press **Keep as version** to file
   that cut beside the movie with its edition tag, then Select the main one as usual. Nothing
-  changes for discs where you never add a label (#966, #975).
+  changes for discs where you never add a label (#966, #975, #991).
+
+### Changed
+
+- Matching starts as soon as a title has finished ripping, without the 15-second wait for the file to stop growing. A Blu-ray's duplicate listings that are skipped before the rip still count toward the disc's episode length, so short extras are skipped as before (#989, thanks @mkronenfeld!).
+
+### Fixed
+
+- The Import dialog reopens in the folder your last import was picked from, with that import marked, instead of inside the imported folder. After a single-file import (an `.iso` or one video) it no longer opens with "Not a directory", and an unreachable folder (such as an unmounted drive) falls back to the list of locations with a notice (#986, thanks @mkronenfeld!).
+- A disc that TheDiscDB recognizes by name, with every title's length matching exactly, now gets TheDiscDB's episode assignments. A rounding error kept these matches just under the bar while the log reported 90%. Such a match is ignored when it points at a different TMDB show than the disc's own lookup, and a match on the show name alone no longer names the backup folder or the Discord disc label after an unrelated disc ("S01D01") (#990).
 
 ## [0.47.0] - 2026-12-12
 
@@ -35,7 +45,6 @@ _Highlights: the review page shows which disc a job came from, a Blu-ray that li
 
 ### Fixed
 
-- The Import dialog reopens in the folder your last import was picked from, with that import marked, instead of inside the imported folder. After a single-file import (an `.iso` or one video) it no longer opens with "Not a directory", and an unreachable folder (such as an unmounted drive) falls back to the list of locations with a notice.
 - Matching no longer stalls for minutes per track on discs whose audio fpcalc cannot decode
   (DTS-HD and similar). Each time a track was re-matched, which happens several times when
   two tracks land on the same episode, Engram fingerprinted the whole file again through a
