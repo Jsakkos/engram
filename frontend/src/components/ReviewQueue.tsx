@@ -5,7 +5,7 @@ import { Save, Package, Keyboard } from 'lucide-react';
 import { IcoDisc, IcoPlay, IcoRetry, IcoError } from '../app/components/icons';
 import type { CSSProperties, FocusEvent, ReactNode } from 'react';
 import { Job, DiscTitle, type SeasonAnswer } from '../types';
-import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, isHeldMovieExtra, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
+import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, isHeldMovieExtra, isKeptMovieVersion, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
 import { MovieExtrasOnlyAction } from './ReviewQueue/MovieExtrasOnlyAction';
 import { EPISODE_CONFIG, MATCHING_CONFIG } from '../config/constants';
 import { SvActionButton, SvAtmosphere, SvBadge, SvLabel, SvNotice, SvPageHeader, SvPanel, sv } from '../app/components/synapse';
@@ -20,7 +20,7 @@ import { TvdbAttribution } from './ReviewQueue/TvdbAttribution';
 import { TitleList } from './ReviewQueue/TitleList';
 import { Inspector } from './ReviewQueue/Inspector';
 import { llmErrorToFeedback, llmResultToFeedback, type LLMFeedback } from './ReviewQueue/llmFeedback';
-import { runLLMMatch, reassignEpisode, setShowOrdering, setEpisodeNamespace, dismissTvdbSuggestion, submitReviewBatch, rematchTitle, reIdentifyJob } from '../api/client';
+import { runLLMMatch, reassignEpisode, setShowOrdering, setEpisodeNamespace, dismissTvdbSuggestion, submitReviewBatch, keepMovieVersion, rematchTitle, reIdentifyJob } from '../api/client';
 import { IdentityGate } from './ReviewQueue/IdentityGate';
 import { ShortcutsOverlay } from './ReviewQueue/ShortcutsOverlay';
 import { useReviewShortcuts } from './ReviewQueue/useReviewShortcuts';
@@ -415,6 +415,14 @@ function ReviewQueue() {
                     : new Set<number>();
                 setSelectedEpisodes((current) => mergeEditedValues(episodes, current, editedIds));
                 setTitleActions((current) => mergeEditedValues(actions, current, editedIds));
+                // A saved edition (a movie's, or a TV title's variant label, #966)
+                // opens pre-filled so a re-save never silently drops it.
+                const editions: Record<number, string> = Object.fromEntries(
+                    (titlesData as DiscTitle[])
+                        .filter((title) => title.edition)
+                        .map((title) => [title.id, title.edition as string]),
+                );
+                setSelectedEditions((current) => mergeEditedValues(editions, current, editedIds));
                 if (!keepEdits) editedReviewIdsRef.current.clear();
             }
         } catch (err) {
@@ -446,6 +454,7 @@ function ReviewQueue() {
     };
 
     const handleEditionChange = (titleId: number, edition: string) => {
+        editedReviewIdsRef.current.add(titleId);
         setSelectedEditions(prev => ({ ...prev, [titleId]: edition }));
     };
 
@@ -621,12 +630,16 @@ function ReviewQueue() {
     // finalize pass keeps many extras from colliding on FILE_EXISTS.
     const submitPendingSelections = async () => {
         if (!jobId) return;
+        // A TV title's edition is its variant label (#966). It is always sent, so
+        // clearing the field takes the label off; a movie sends only a typed one.
+        const isTv = job?.content_type !== 'movie';
         const decisions = Object.entries(selectedEpisodes).map(([titleId, episodeCode]) => {
             const id = parseInt(titleId);
+            const edition = selectedEditions[id];
             return {
                 title_id: id,
                 episode_code: episodeCode,
-                ...(selectedEditions[id] ? { edition: selectedEditions[id] } : {}),
+                ...(isTv ? { edition: (edition ?? '').trim() } : edition ? { edition } : {}),
             };
         });
         if (decisions.length === 0) return;
@@ -766,6 +779,24 @@ function ReviewQueue() {
         }
     };
 
+    // File one movie title beside the feature as another version (#966). The job
+    // stays in review: the feature is still picked with Select afterwards.
+    const handleKeepVersion = async (titleId: number) => {
+        const edition = (selectedEditions[titleId] || '').trim();
+        if (!jobId || !edition) return;
+        setIsSaving(true);
+        setError(null);
+        try {
+            await keepMovieVersion(parseInt(jobId), titleId, edition);
+        } catch (err) {
+            console.error('Failed to keep version:', err);
+            setError(err instanceof Error ? err.message : 'Failed to keep this version');
+        } finally {
+            await fetchJobDetails();
+            setIsSaving(false);
+        }
+    };
+
     const handleSaveMovie = async (
         titleId: number,
         matchAction: 'save' | 'skip',
@@ -825,11 +856,15 @@ function ReviewQueue() {
         [titles],
     );
     const coverage = useMemo(
-        () => computeCoverage(selectedEpisodes, rosterEpisodes),
-        [selectedEpisodes, rosterEpisodes],
+        () => computeCoverage(selectedEpisodes, rosterEpisodes, selectedEditions),
+        [selectedEpisodes, rosterEpisodes, selectedEditions],
     );
     const holders = useMemo(() => assignmentsByCode(selectedEpisodes), [selectedEpisodes]);
-    const collisions = useMemo(() => collidingCodes(selectedEpisodes), [selectedEpisodes]);
+    // Two titles with different variant labels are versions, not a collision (#966).
+    const collisions = useMemo(
+        () => collidingCodes(selectedEpisodes, selectedEditions),
+        [selectedEpisodes, selectedEditions],
+    );
     const hasConflicts = collisions.size > 0;
 
     const activeTitles = titles.filter((t) => t.state !== 'completed' && t.state !== 'failed');
@@ -1106,6 +1141,11 @@ function ReviewQueue() {
                                                         Extra · kept unless discarded
                                                     </SvBadge>
                                                 )}
+                                                {isKeptMovieVersion(title) && (
+                                                    <SvBadge size="sm" tone={sv.green} dot={false}>
+                                                        Filed as version · {title.edition}
+                                                    </SvBadge>
+                                                )}
                                             </div>
                                             <div
                                                 style={{
@@ -1130,7 +1170,7 @@ function ReviewQueue() {
 
                                         {/* Edition input + Select: the feature's. A held
                                             extra is only kept or discarded (#773). */}
-                                        {!isHeldMovieExtra(title) && (
+                                        {!isHeldMovieExtra(title) && !isKeptMovieVersion(title) && (
                                             <div style={{ width: 192 }}>
                                                 <SvTextInput
                                                     value={selectedEditions[title.id] || ''}
@@ -1142,7 +1182,9 @@ function ReviewQueue() {
                                             </div>
                                         )}
 
-                                        {/* Actions */}
+                                        {/* Actions. A kept version is already in the
+                                            library and has nothing left to decide. */}
+                                        {!isKeptMovieVersion(title) && (
                                         <div style={{ display: 'flex', gap: 8 }}>
                                             {!isHeldMovieExtra(title) && (
                                                 <SvActionButton
@@ -1153,6 +1195,18 @@ function ReviewQueue() {
                                                     Select
                                                 </SvActionButton>
                                             )}
+                                            {/* Keep a second cut (4:3 beside 16:9) under its
+                                                own edition tag; Select still picks the feature (#966). */}
+                                            {!isHeldMovieExtra(title) && title.output_filename && (
+                                                <SvActionButton
+                                                    tone="cyan"
+                                                    onClick={() => handleKeepVersion(title.id)}
+                                                    disabled={isSaving || !(selectedEditions[title.id] || '').trim()}
+                                                    title="File this title beside the movie as another version. Type its edition tag first."
+                                                >
+                                                    Keep as version
+                                                </SvActionButton>
+                                            )}
                                             <SvActionButton
                                                 tone="red"
                                                 onClick={() => handleSaveMovie(title.id, 'skip')}
@@ -1161,6 +1215,7 @@ function ReviewQueue() {
                                                 Discard
                                             </SvActionButton>
                                         </div>
+                                        )}
                                     </div>
                                 </SvPanel>
                             </motion.div>
@@ -1272,7 +1327,7 @@ function ReviewQueue() {
                 )}
                 {hasConflicts && (
                     <SvNotice tone="warn">
-                        › {collisions.size} EPISODE CONFLICT{collisions.size > 1 ? 'S' : ''} — TWO TITLES SHARE AN EPISODE. RESOLVE BEFORE SAVING.
+                        › {collisions.size} EPISODE CONFLICT{collisions.size > 1 ? 'S' : ''}: TWO TITLES SHARE AN EPISODE. REASSIGN OR DISCARD ONE, OR GIVE ONE A VARIANT LABEL TO KEEP BOTH VERSIONS.
                     </SvNotice>
                 )}
                 {rosterError && (
@@ -1587,6 +1642,9 @@ function ReviewQueue() {
                                 onDeepRematch={handleRematchConflict}
                                 onTryLLMMatch={handleTryLLMMatch}
                                 onAcceptLLMSuggestion={handleAcceptLLMSuggestion}
+                                variant={selectedEditions[selectedTitle.id]}
+                                variants={selectedEditions}
+                                onVariantChange={(label) => handleEditionChange(selectedTitle.id, label)}
                             />
                             </>
                         ) : (

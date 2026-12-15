@@ -18,6 +18,7 @@ from app.core.episode_codes import canonical_assignment_code, normalize_episode_
 from app.core.languages import language_name
 from app.core.organizer import check_library_writable
 from app.core.security import sanitize_log_value
+from app.core.variants import is_kept_movie_version
 from app.database import async_session
 from app.matcher.subtitle_utils import AUDIO_LANGUAGE_ERROR_CODE, REFERENCES_UNREADABLE_ERROR_CODE
 from app.models import DiscJob, JobState
@@ -1859,16 +1860,20 @@ class FinalizationCoordinator:
                         # uses the same is_extra + REVIEW test, keep them in step.
                         kept_extras: list[DiscTitle] = []
                         if not _has_file_exists(title.match_details):
-                            # A COMPLETED title is already in the library: a
-                            # version kept beside the feature (#966). Its rip was
-                            # moved, and it must not be marked unselected.
                             cleanup_statement = select(DiscTitle).where(
                                 DiscTitle.job_id == job_id,
                                 DiscTitle.id != title_id,
                                 DiscTitle.output_filename.isnot(None),
-                                DiscTitle.state != TitleState.COMPLETED,
                             )
-                            others = (await session.execute(cleanup_statement)).scalars().all()
+                            # A version kept beside the feature (#966) is already in
+                            # the library; it is neither deleted nor marked
+                            # unselected. Keyed on its marker, not its state: on a
+                            # movie job COMPLETED also means "ripped".
+                            others = [
+                                t
+                                for t in (await session.execute(cleanup_statement)).scalars().all()
+                                if not is_kept_movie_version(t.match_details)
+                            ]
                             kept_extras = [
                                 t for t in others if t.is_extra and t.state == TitleState.REVIEW
                             ]
@@ -2072,7 +2077,10 @@ class FinalizationCoordinator:
             title = await session.get(DiscTitle, title_id)
             if not title or title.job_id != job_id:
                 raise ValueError("Title not found for this job")
-            if title.state in (TitleState.COMPLETED, TitleState.FAILED, TitleState.SKIPPED):
+            # COMPLETED is not "settled" here: on a movie job it also means ripped.
+            if is_kept_movie_version(title.match_details):
+                raise ValueError("This title is already filed as a version")
+            if title.state in (TitleState.FAILED, TitleState.SKIPPED) or title.organized_to:
                 raise ValueError("This title is already settled")
             if _is_unselected_by_cleanup(title):
                 raise ValueError("This title's file was removed when another title was selected")

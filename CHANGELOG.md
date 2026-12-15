@@ -7,6 +7,17 @@ All notable changes to Engram will be documented in this file.
 ### Changed
 
 - Matching starts as soon as a title has finished ripping, without the 15-second wait for the file to stop growing. A Blu-ray's duplicate listings that are skipped before the rip still count toward the disc's episode length, so short extras are skipped as before.
+### Added
+
+- You can keep several versions of one TV episode or movie. On the review page, two titles on
+  the same episode are no longer a dead end: give the second one a **Variant label** (such as
+  Special Edition or Commentary) and both are filed, the labelled one as
+  `Show - S01E01 - Special Edition.mkv`, which Plex and Jellyfin list as a second version.
+  Labelling the halves of a split episode `pt1` and `pt2` files them under Plex's multi-part
+  naming until Engram can detect such halves itself. For a movie with two cuts (4:3 and
+  16:9, theatrical and extended), type an edition tag and press **Keep as version** to file
+  that cut beside the movie with its edition tag, then Select the main one as usual. Nothing
+  changes for discs where you never add a label (#966, #975).
 
 ## [0.47.0] - 2026-12-12
 

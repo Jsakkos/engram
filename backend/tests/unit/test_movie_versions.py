@@ -22,13 +22,13 @@ FOLDER = "The Dark Knight (2008)"
 pytestmark = pytest.mark.usefixtures("cfg")
 
 
-async def _two_cuts(tmp_path, state=JobState.REVIEW_NEEDED):
+async def _two_cuts(tmp_path, state=JobState.REVIEW_NEEDED, title_state=TitleState.REVIEW):
     return await _seed(
         tmp_path,
         state=state,
         specs=[
-            (0, 152.0, 3000, TitleState.REVIEW, False, True),
-            (1, 152.0, 2900, TitleState.REVIEW, False, False),
+            (0, 152.0, 3000, title_state, False, True),
+            (1, 152.0, 2900, title_state, False, False),
         ],
     )
 
@@ -69,6 +69,39 @@ class TestKeepMovieVersion:
         assert (library / FOLDER / f"{FOLDER} {{edition-4x3}}.mkv").exists()
         assert not (library / FOLDER / "Extras").exists()
         assert (await _job(job_id)).state == JobState.COMPLETED
+
+    async def test_ripped_cuts_are_completed_and_still_work(self, tmp_path):
+        """On a movie job COMPLETED means "ripped": the version can still be kept,
+        and the Select cleanup still deletes a third cut nobody kept."""
+        job_id, ids = await _seed(
+            tmp_path,
+            state=JobState.REVIEW_NEEDED,
+            specs=[
+                (0, 152.0, 3000, TitleState.COMPLETED, False, True),
+                (1, 152.0, 2900, TitleState.COMPLETED, False, True),
+                (2, 150.0, 2800, TitleState.COMPLETED, False, True),
+            ],
+        )
+        library = tmp_path / "lib"
+        with _library_cfg(library):
+            coord = _make_coord()
+            await coord.keep_movie_version(job_id, ids[1], "4x3")
+            await coord.apply_review(job_id, ids[0])
+
+        main, version, dropped = await _titles(ids)
+        assert main.organized_to == str(library / FOLDER / f"{FOLDER}.mkv")
+        assert version.organized_to == str(library / FOLDER / f"{FOLDER} {{edition-4x3}}.mkv")
+        assert dropped.state == TitleState.FAILED
+        assert not (tmp_path / "BONUS_t02.mkv").exists()
+
+    async def test_a_kept_version_cannot_be_kept_twice(self, tmp_path):
+        job_id, ids = await _two_cuts(tmp_path)
+        library = tmp_path / "lib"
+        with _library_cfg(library):
+            coord = _make_coord()
+            await coord.keep_movie_version(job_id, ids[1], "4x3")
+            with pytest.raises(ValueError, match="already filed"):
+                await coord.keep_movie_version(job_id, ids[1], "16x9")
 
     async def test_edition_already_in_title_is_not_suppressed(self, tmp_path):
         # The Select path drops an edition the title already spells out; a version

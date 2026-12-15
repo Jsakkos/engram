@@ -102,6 +102,15 @@ export function isRemovedBySelect(title: DiscTitle): boolean {
  * whose file an earlier Select deleted are settled and would only offer a
  * misleading Select.
  */
+/**
+ * A movie title already filed beside the feature as another version of it
+ * (#966). It stays listed, but only as a record: it has nothing left to decide.
+ * Mirrors the backend's `is_kept_movie_version`.
+ */
+export function isKeptMovieVersion(title: DiscTitle): boolean {
+    return title.state === 'completed' && parseMatchDetails(title).kept_version === true;
+}
+
 export function movieReviewTitles(titles: DiscTitle[]): DiscTitle[] {
     return titles.filter(
         (t) =>
@@ -132,7 +141,7 @@ export function movieReviewNotice(titles: DiscTitle[]): MovieReviewNotice {
     if (titles.some((t) => t.state === 'review' && parseMatchDetails(t).error === 'file_exists')) {
         return 'conflict';
     }
-    if (!movieReviewTitles(titles).some((t) => !isHeldMovieExtra(t))) {
+    if (!movieReviewTitles(titles).some((t) => !isHeldMovieExtra(t) && !isKeptMovieVersion(t))) {
         return 'nothing_selectable';
     }
     return titles.some(isHeldMovieExtra) ? 'held_extras' : 'pick_version';

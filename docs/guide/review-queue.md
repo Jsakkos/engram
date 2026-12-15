@@ -66,6 +66,19 @@ For each title, you can choose one of four actions:
 - **Discard** -- skip this title entirely; it will not be organized.
 - **Skip** -- leave the title unresolved for now.
 
+### Keeping two versions of one episode
+
+Two titles on the same episode count as a conflict, and **SAVE ASSIGNMENTS** stays disabled
+until it is resolved. When both are real versions you want to keep (a special edition beside
+the broadcast cut, a commentary cut), give one of them a **Variant label** in the inspector
+instead of reassigning or discarding it. The labelled title is filed beside the other as
+`Show - S01E01 - Special Edition.mkv`, which Plex and Jellyfin list as a second version of the
+episode. Two titles with the same label still conflict. Clearing the field takes the label off.
+
+For an episode split into two files, label the halves `pt1` and `pt2`: they are filed as
+`Show - S01E01 - pt1.mkv` and `Show - S01E01 - pt2.mkv`, Plex's naming for a multi-part
+episode.
+
 ### Submitting TV Review
 
 The header provides three action buttons:
@@ -97,9 +110,10 @@ Each title is displayed as a card showing:
     - Unrated
     - IMAX
 
-For each title, two buttons are available:
+For each title, these buttons are available:
 
 - **SELECT** -- keep this title and organize it to the library. The edition tag (if entered) is included in the output path.
+- **KEEP AS VERSION** -- file this title beside the movie as another version of it, under the edition tag you typed (required), for example a 4:3 cut beside the 16:9 one. The job stays in review; the title is listed as filed, and you still SELECT the main version, which leaves the kept version in place.
 - **DISCARD** -- skip this title.
 
 Selecting or discarding a title immediately submits the review and returns you to the dashboard, where the job resumes its pipeline. Selecting a title deletes the other ripped versions; those are then no longer listed.
@@ -117,7 +131,7 @@ When you submit a review (TV or movie), the following happens:
 3. The job state machine transitions from `REVIEW_NEEDED` back into the active pipeline -- either to `RIPPING` (if the disc has not been ripped yet) or to `ORGANIZING` (if ripping is already complete).
 4. The Organizer picks up the resolved titles and moves them to the library using the appropriate naming convention:
     - **Movies**: `Movies/Name (Year)/Name (Year) - Edition.mkv`
-    - **TV**: `TV/Show/Season XX/Show - SXXEXX.mkv`
+    - **TV**: `TV/Show/Season XX/Show - SXXEXX.mkv` (a title with a variant label: `Show - SXXEXX - Label.mkv`)
 5. The dashboard card updates in real time as organization proceeds, and the job moves to `COMPLETED` when finished.
 
 ## AI Suggestion Row

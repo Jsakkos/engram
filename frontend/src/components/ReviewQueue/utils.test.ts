@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { DiscTitle } from '../../types';
-import { buildInitialSelections, mergeEditedValues, isHeldMovieExtra, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, orderingSelectorHeading } from './utils';
+import { buildInitialSelections, mergeEditedValues, isHeldMovieExtra, isKeptMovieVersion, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, orderingSelectorHeading } from './utils';
 import type { OrderingOption } from './types';
 
 describe('mergeEditedValues', () => {
@@ -151,5 +151,24 @@ describe('buildInitialSelections', () => {
         const { episodes, actions } = buildInitialSelections([t(3, null)]);
         expect(episodes[3]).toBeUndefined();
         expect(actions[3]).toBeUndefined();
+    });
+});
+
+describe('movie versions kept beside the feature (#966)', () => {
+    const title = (id: number, state: DiscTitle['state'], match_details?: string): DiscTitle =>
+        ({ id, state, is_extra: false, match_details } as DiscTitle);
+    const kept = '{"kept_version": true}';
+
+    it('recognises a filed version only once it is completed', () => {
+        expect(isKeptMovieVersion(title(1, 'completed', kept))).toBe(true);
+        expect(isKeptMovieVersion(title(2, 'review', kept))).toBe(false);
+        expect(isKeptMovieVersion(title(3, 'completed'))).toBe(false);
+    });
+
+    it('keeps the version listed but does not count it as selectable', () => {
+        const titles = [title(1, 'completed', kept)];
+        expect(movieReviewTitles(titles)).toHaveLength(1);
+        expect(movieReviewNotice(titles)).toBe('nothing_selectable');
+        expect(movieReviewNotice([...titles, title(2, 'matched')])).toBe('pick_version');
     });
 });

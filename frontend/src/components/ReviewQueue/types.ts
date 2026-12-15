@@ -13,6 +13,8 @@ export interface LLMSuggestion {
 }
 
 export interface MatchDetails {
+    /** Set on a movie title filed beside the feature as another version (#966). */
+    kept_version?: boolean;
     vote_count?: number;
     target_votes?: number;
     file_cov?: number;

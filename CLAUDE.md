@@ -254,6 +254,16 @@ Separate `uv` project (never imports `backend/`), deployed with Docker from `dep
   scan's TINFO attr 27 is stored as `DiscTitle.suggested_filename`; anything that maps a
   staging file to a title goes through `ripping_helpers.title_owns_output` /
   `find_title_output`, never a `*_t{NN}.mkv` glob.
+- **A TV title's `edition` is its variant label (#966).** Two titles may share an episode
+  when their labels differ: `organize_tv_episode(variant=...)` files the labelled one as
+  `<stem> - <label>`, and "do these collide" goes through `app/core/variants.py`
+  (`variant_key` / `labels_collide`, mirrored by the frontend's `variantKey`). Every TV
+  organize site passes `variant=title.edition` (`tests/unit/test_variant_call_sites.py`).
+  A movie's second cut is filed by `keep_movie_version` and marked `kept_version` in
+  `match_details` (`is_kept_movie_version`); key on that marker, never on
+  `TitleState.COMPLETED`, which on a movie job also just means "ripped". Variants are
+  sent to the disc-layout network as `discarded`. Spec:
+  `docs/superpowers/specs/2026-12-14-episode-and-movie-variants-design.md`.
 - **Episode codes are multi-episode capable**: `app/core/episode_codes.py` owns parsing and
   canonicalization. One track can hold several TMDB episodes (`S01E01-E03`) — real for
   segment-format shows, where TMDB numbers ~7min segments and the DVD carries the assembled

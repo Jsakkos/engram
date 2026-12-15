@@ -439,3 +439,74 @@ describe('Inspector: manual multi-episode assignment (#830)', () => {
         expect(alsoCovers()).toHaveDisplayValue(/S01E01E03/);
     });
 });
+
+describe('Inspector: variant label (#966)', () => {
+    function renderVariant(props: {
+        variant?: string;
+        variants?: Record<number, string>;
+        holders?: Map<string, number[]>;
+        onVariantChange?: (label: string) => void;
+        selection?: string;
+    }) {
+        return render(
+            <Inspector
+                title={makeTitle()}
+                candidates={[]}
+                suggestion={null}
+                selection={props.selection ?? 'S01E01'}
+                action={undefined}
+                episodes={[]}
+                season={1}
+                coverage={{}}
+                holders={props.holders ?? new Map([['S01E01', [1, 2]]])}
+                titleIndexById={{ 1: 1, 2: 2 }}
+                isRematching={false}
+                aiEpisodeMatchingEnabled={false}
+                aiProviderConfigured={false}
+                llmFeedback={null}
+                isLlmMatching={false}
+                onAssign={vi.fn()}
+                onAction={vi.fn()}
+                onRematch={vi.fn()}
+                onDeepRematch={vi.fn()}
+                onTryLLMMatch={vi.fn()}
+                onAcceptLLMSuggestion={vi.fn()}
+                variant={props.variant}
+                variants={props.variants ?? {}}
+                onVariantChange={props.onVariantChange}
+            />,
+        );
+    }
+
+    it('flags two unlabelled copies of one episode as a conflict', () => {
+        renderVariant({ onVariantChange: vi.fn() });
+        expect(screen.getByText(/also claimed by #2/)).toBeInTheDocument();
+        expect(screen.getByText(/give this one a variant label/)).toBeInTheDocument();
+    });
+
+    it('a different label on this title clears the conflict', () => {
+        renderVariant({ variant: 'Commentary', variants: { 1: 'Commentary' }, onVariantChange: vi.fn() });
+        expect(screen.queryByText(/also claimed by/)).not.toBeInTheDocument();
+        expect(screen.getByText(/Filed as a separate version: “S01E01 - Commentary”/)).toBeInTheDocument();
+    });
+
+    it('the same label on both copies is still a conflict', () => {
+        renderVariant({ variant: 'SE', variants: { 1: 'SE', 2: 'se' }, onVariantChange: vi.fn() });
+        expect(screen.getByText(/also claimed by #2/)).toBeInTheDocument();
+    });
+
+    it('typing a label reports it', () => {
+        const onVariantChange = vi.fn();
+        renderVariant({ onVariantChange });
+        fireEvent.change(screen.getByLabelText('Variant label'), { target: { value: 'pt1' } });
+        expect(onVariantChange).toHaveBeenCalledWith('pt1');
+    });
+
+    it('has no variant field without a handler or an episode pick', () => {
+        const { unmount } = renderVariant({});
+        expect(screen.queryByLabelText('Variant label')).not.toBeInTheDocument();
+        unmount();
+        renderVariant({ onVariantChange: vi.fn(), selection: 'extra' });
+        expect(screen.queryByLabelText('Variant label')).not.toBeInTheDocument();
+    });
+});

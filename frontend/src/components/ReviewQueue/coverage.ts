@@ -131,14 +131,47 @@ export function assignmentsByCode(selections: Record<number, string>): Map<strin
     return map;
 }
 
+/** Longest variant label kept in a filename (the organizer's VARIANT_LABEL_MAX_LENGTH). */
+export const VARIANT_LABEL_MAX_LENGTH = 64;
+
+/**
+ * The library slot a variant label names (#966): its filename form, case-folded,
+ * "" for the plain copy. Mirrors the backend's `variant_key`, so two titles on one
+ * episode collide here exactly when the organizer would file them onto one path.
+ */
+export function variantKey(label: string | null | undefined): string {
+    if (!label) return '';
+    const cleaned = label
+        .replace(/[{}<>:"/\\|?*]/g, '')
+        .replace(/\s+/g, ' ')
+        .replace(/^[. ]+|[. ]+$/g, '')
+        .slice(0, VARIANT_LABEL_MAX_LENGTH)
+        .replace(/^[. ]+|[. ]+$/g, '');
+    return cleaned.toLowerCase();
+}
+
+/** Whether any two of the claimants would be filed onto one path. */
+function claimantsCollide(ids: number[], variants: Record<number, string>): boolean {
+    const seen = new Set<string>();
+    for (const id of ids) {
+        const key = variantKey(variants[id]);
+        if (seen.has(key)) return true;
+        seen.add(key);
+    }
+    return false;
+}
+
 /**
  * Per-episode coverage keyed by episode code. "missing" applies only inside the
  * covered range [min..max] of assigned episodes — episodes outside that range
  * are "off" (i.e. on another disc), matching the server's snapshot logic.
+ * `variants` holds each title's variant label: an episode claimed by a plain copy
+ * and a labelled one is two versions, "assigned", not a "duplicate" (#966).
  */
 export function computeCoverage(
     selections: Record<number, string>,
     episodes: RosterEpisode[],
+    variants: Record<number, string> = {},
 ): Record<string, CoverageEntry> {
     const byCode = assignmentsByCode(selections);
 
@@ -154,8 +187,8 @@ export function computeCoverage(
     for (const ep of episodes) {
         const ids = byCode.get(ep.episode_code) ?? [];
         let status: EpisodeStatus;
-        if (ids.length > 1) status = 'duplicate';
-        else if (ids.length === 1) status = 'assigned';
+        if (claimantsCollide(ids, variants)) status = 'duplicate';
+        else if (ids.length >= 1) status = 'assigned';
         else if (ep.episode_number >= lo && ep.episode_number <= hi) status = 'missing';
         else status = 'off';
         out[ep.episode_code] = { status, titleIds: ids };
@@ -175,11 +208,18 @@ export function suggestGapCode(
     return gaps.length ? gaps[0].episode_code : null;
 }
 
-/** Episode codes claimed by more than one title — the collisions to resolve. */
-export function collidingCodes(selections: Record<number, string>): Set<string> {
+/**
+ * Episode codes claimed by two titles that would be filed onto one path: the
+ * collisions to resolve. Titles with different variant labels are versions of the
+ * episode and do not collide (#966).
+ */
+export function collidingCodes(
+    selections: Record<number, string>,
+    variants: Record<number, string> = {},
+): Set<string> {
     const set = new Set<string>();
     for (const [code, ids] of assignmentsByCode(selections)) {
-        if (ids.length > 1) set.add(code);
+        if (claimantsCollide(ids, variants)) set.add(code);
     }
     return set;
 }

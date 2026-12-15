@@ -12,6 +12,7 @@ import {
     normalizeEpisodeCode,
     parseEpisodeCode,
     selectionCollides,
+    variantKey,
     type RosterEpisode,
 } from './coverage';
 
@@ -215,5 +216,41 @@ describe('formatEpisodeCode', () => {
         for (const eps of [[7], [1, 2, 3], [1, 3]]) {
             expect(parseEpisodeCode(formatEpisodeCode(12, eps))).toEqual({ season: 12, episodes: eps });
         }
+    });
+});
+
+describe('variant labels (#966)', () => {
+    it('variantKey mirrors the filename form, case-folded', () => {
+        expect(variantKey(undefined)).toBe('');
+        expect(variantKey('   ')).toBe('');
+        expect(variantKey('Special  Edition')).toBe(variantKey('special edition'));
+        expect(variantKey('{4:3}')).toBe('43');
+        expect(variantKey('pt1')).not.toBe(variantKey('pt2'));
+    });
+
+    it('a labelled second copy is a version, not a collision', () => {
+        const sel = { 10: 'S03E01', 11: 'S03E01' };
+        expect(collidingCodes(sel, { 11: 'Special Edition' }).size).toBe(0);
+        const cov = computeCoverage(sel, episodes, { 11: 'Special Edition' });
+        expect(cov['S03E01'].status).toBe('assigned');
+        expect([...cov['S03E01'].titleIds].sort()).toEqual([10, 11]);
+    });
+
+    it('two copies with the same label still collide', () => {
+        const sel = { 10: 'S03E01', 11: 'S03E01' };
+        expect(collidingCodes(sel, { 10: 'Commentary', 11: 'commentary ' })).toEqual(
+            new Set(['S03E01']),
+        );
+        expect(computeCoverage(sel, episodes, { 10: 'SE', 11: 'SE' })['S03E01'].status).toBe(
+            'duplicate',
+        );
+    });
+
+    it('hand-labelled halves do not collide', () => {
+        expect(collidingCodes({ 10: 'S03E01', 11: 'S03E01' }, { 10: 'pt1', 11: 'pt2' }).size).toBe(0);
+    });
+
+    it('without labels nothing changes', () => {
+        expect(collidingCodes({ 10: 'S03E01', 11: 'S03E01' }, {})).toEqual(new Set(['S03E01']));
     });
 });

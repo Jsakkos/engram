@@ -282,6 +282,19 @@ export interface ReviewDecisionPayload {
  * applies them all and finalizes once, which keeps bulk "mark as extra" from
  * colliding on FILE_EXISTS the way repeated single-title saves can.
  */
+/** File a movie title beside the feature as another version of it (#966). */
+export async function keepMovieVersion(
+  jobId: number,
+  titleId: number,
+  edition: string,
+): Promise<void> {
+  return apiFetchVoid(`/api/jobs/${jobId}/review/keep-version`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title_id: titleId, edition }),
+  });
+}
+
 export async function submitReviewBatch(
   jobId: number,
   decisions: ReviewDecisionPayload[],
