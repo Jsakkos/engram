@@ -212,3 +212,37 @@ class TestDuplicatesStillShapeTheShortFilter:
 
         rows = await _job_titles(job_id)
         assert sorted(t.title_index for t in rows if t.is_selected) == [1, 3]
+
+    async def test_a_short_duplicate_keeps_its_duplicate_reason(
+        self,
+        gate_env,  # noqa: F811
+        monkeypatch,
+    ):
+        # A featurette listed twice: the bare copy is skipped as a duplicate and
+        # is also short. The short-track pass must not overwrite why it was
+        # skipped (its duplicate_of link) with a short-track reason.
+        cfg = SimpleNamespace(extras_policy="skip", backup_before_rip=False, backup_path=None)
+
+        async def fake_get_config():
+            return cfg
+
+        monkeypatch.setattr(config_service, "get_config", fake_get_config)
+        monkeypatch.setattr(
+            tmdb_client,
+            "fetch_season_episode_runtimes",
+            Mock(return_value=[59, 53, 57, 56, 54, 51, 52, 53, 51, 66]),
+        )
+        titles = [*got_s4_disc1(), _t(18, 245, 137465856, 0, "00018.m2ts", "18")]
+        label = "GAMEOFTHRONES_S4_DISC1"
+        analysis = _make_analysis(ContentType.TV, "Game of Thrones", season=4, tmdb_id=1399)
+        job_id = await _seed_identifying_job(label)
+        coord = _bare_coord(analysis, titles, label)
+        coord._run_ripping = AsyncMock()
+
+        await coord.identify_disc(job_id)
+
+        rows = {t.title_index: t for t in await _job_titles(job_id)}
+        assert sorted(i for i, t in rows.items() if t.is_selected) == [1, 3]
+        dupe = rows[18]
+        assert dupe.state == TitleState.SKIPPED
+        assert json.loads(dupe.match_details)["duplicate_of"] == 0

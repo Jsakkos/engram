@@ -606,11 +606,18 @@ class IdentificationCoordinator:
             if (t.state != TitleState.PENDING or not t.is_selected or t.is_extra)
             and not _is_duplicate_listing(t)
         }
-        short = find_short_titles(
-            [(t.title_index, t.duration_seconds or 0) for t in db_titles],
-            runtimes,
-            exclude=decided,
-        )
+        # A duplicate listing only shapes the episode length: it is already
+        # skipped, and re-marking it would replace its duplicate_of reason.
+        duplicates = {t.title_index for t in db_titles if _is_duplicate_listing(t)}
+        short = [
+            s
+            for s in find_short_titles(
+                [(t.title_index, t.duration_seconds or 0) for t in db_titles],
+                runtimes,
+                exclude=decided,
+            )
+            if s.index not in duplicates
+        ]
         if not short:
             return
 
