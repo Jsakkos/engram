@@ -5,7 +5,7 @@ import { SvActionButton, SvBadge, SvLabel, SvNotice, SvPanel, sv } from '../../a
 import { FEATURES, EPISODE_CONFIG } from '../../config/constants';
 import type { DiscTitle } from '../../types';
 import { PlayerControls } from './PlayerControls';
-import { displayEpisodeCode, episodeParts, formatEpisodeCode, isRealCode, parseEpisodeCode } from './coverage';
+import { displayEpisodeCode, episodeParts, formatEpisodeCode, isRealCode, parseEpisodeCode, variantKey, VARIANT_LABEL_MAX_LENGTH } from './coverage';
 import type { Candidate, CoverageEntry } from './coverage';
 import type { LLMSuggestion, RosterEpisode } from './types';
 import type { LLMFeedback } from './llmFeedback';
@@ -63,6 +63,9 @@ export function Inspector({
     onDeepRematch,
     onTryLLMMatch,
     onAcceptLLMSuggestion,
+    variant,
+    variants = {},
+    onVariantChange,
 }: {
     title: DiscTitle;
     candidates: Candidate[];
@@ -87,6 +90,12 @@ export function Inspector({
     onDeepRematch: (episodeCode: string) => void;
     onTryLLMMatch: (titleId: number, force?: boolean) => void;
     onAcceptLLMSuggestion: (titleId: number, episodeNumber: number) => void;
+    /** This title's variant label (#966): a second version of its episode. */
+    variant?: string;
+    /** Every title's variant label, so a labelled copy is not read as a conflict. */
+    variants?: Record<number, string>;
+    /** Absent hides the variant field (TV review only). */
+    onVariantChange?: (label: string) => void;
 }) {
     const details = parseMatchDetails(title);
     const fileExists = details.error === 'file_exists';
@@ -119,8 +128,13 @@ export function Inspector({
     // The set of episode codes held by OTHER titles → conflict source. Derived
     // from live selections (not the roster) so collisions surface even when the
     // season roster is unavailable.
+    // A title with a different variant label is another version of the episode,
+    // filed beside this one, so it does not take the code from it (#966).
+    const ownVariant = variantKey(variant);
     const takenByOther = (code: string): number[] =>
-        (holders.get(code) ?? []).filter((id) => id !== title.id);
+        (holders.get(code) ?? []).filter(
+            (id) => id !== title.id && variantKey(variants[id]) === ownVariant,
+        );
 
     // This title's current pick collides with another title's pick. A combined
     // track ("S01E01-E02-E03") is checked episode by episode: it collides if ANY
@@ -234,6 +248,7 @@ export function Inspector({
                             </div>
                             <div style={{ ...monoFaint, marginTop: 2, fontSize: 10.5 }}>
                                 Deep re-match re-runs every claiming title with denser sampling + stricter votes to break the tie.
+                                {onVariantChange && ' If both are real versions (special edition, commentary cut), give this one a variant label below to keep both.'}
                             </div>
                         </div>
                         <SvActionButton
@@ -245,6 +260,42 @@ export function Inspector({
                             <IcoRetry size={11} className={isMatching ? 'animate-spin' : ''} />
                             {isMatching ? 'Re-matching…' : 'Deep re-match'}
                         </SvActionButton>
+                    </div>
+                )}
+
+                {/* Variant label (#966): keep a second version of this episode */}
+                {onVariantChange && selectionIsCode && (
+                    <div style={{ marginBottom: 14 }}>
+                        <SvLabel>Variant label</SvLabel>
+                        <input
+                            type="text"
+                            aria-label="Variant label"
+                            list="variant-suggestions"
+                            value={variant ?? ''}
+                            maxLength={VARIANT_LABEL_MAX_LENGTH}
+                            placeholder="Blank for the normal copy"
+                            onChange={(e) => onVariantChange(e.target.value)}
+                            style={{
+                                marginTop: 8,
+                                width: '100%',
+                                padding: '7px 10px',
+                                background: sv.bg0,
+                                border: `1px solid ${sv.lineMid}`,
+                                color: sv.ink,
+                                fontFamily: sv.mono,
+                                fontSize: 12,
+                            }}
+                        />
+                        <datalist id="variant-suggestions">
+                            {['Special Edition', 'Extended', 'Commentary', 'Uncut', 'pt1', 'pt2'].map((v) => (
+                                <option key={v} value={v} />
+                            ))}
+                        </datalist>
+                        <div style={{ ...monoFaint, marginTop: 4, fontSize: 10.5 }}>
+                            {ownVariant
+                                ? `Filed as a separate version: “${displayEpisodeCode(selection as string)} - ${variant?.trim()}”.`
+                                : 'Label a second copy of this episode to keep both, e.g. Special Edition, or pt1 / pt2 for halves.'}
+                        </div>
                     </div>
                 )}
 

@@ -76,6 +76,17 @@ def _derive_assignment(job: DiscJob, title: DiscTitle) -> tuple[str, int | None,
     if title.is_extra:
         return "extra", None, None
 
+    # A second version of an episode or film (#966) is not sent as the item: the
+    # network has no label field, so a second "episode 1" row would turn every
+    # later reader of this disc into a collision, and a hand-labelled ``pt1``
+    # half is not the episode at all. The unlabelled copy still contributes.
+    from app.core.variants import is_kept_movie_version, variant_key
+
+    if is_kept_movie_version(getattr(title, "match_details", None)) or (
+        job.content_type != ContentType.MOVIE and variant_key(getattr(title, "edition", None))
+    ):
+        return "discarded", None, None
+
     # The network keys TMDB numbering. A TheTVDB job's code is translated; one
     # with no 1:1 TMDB equivalent (a split part) is sent as "discarded" so the
     # shared network never receives a TVDB-numbered key (spec 2026-10-08).

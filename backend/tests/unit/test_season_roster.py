@@ -64,7 +64,9 @@ async def _seed_tv_job(**kwargs) -> DiscJob:
         return job
 
 
-async def _seed_title(job_id: int, index: int, matched_episode: str | None) -> DiscTitle:
+async def _seed_title(
+    job_id: int, index: int, matched_episode: str | None, edition: str | None = None
+) -> DiscTitle:
     async with _unit_session_factory() as session:
         title = DiscTitle(
             job_id=job_id,
@@ -72,6 +74,7 @@ async def _seed_title(job_id: int, index: int, matched_episode: str | None) -> D
             duration_seconds=3400,
             file_size_bytes=4_000_000_000,
             matched_episode=matched_episode,
+            edition=edition,
             state=TitleState.MATCHED if matched_episode else TitleState.REVIEW,
         )
         session.add(title)
@@ -109,6 +112,24 @@ def _no_episode_groups(monkeypatch):
 
 @pytest.mark.unit
 class TestSeasonRoster:
+    async def test_labelled_variant_is_not_a_duplicate(self, client):
+        """Two titles on one episode with different variant labels are two
+        versions, not a collision (#966); a third, unlabelled copy is."""
+        await _seed_config()
+        job = await _seed_tv_job()
+        base = await _seed_title(job.id, 0, "S03E01")
+        variant = await _seed_title(job.id, 1, "S03E01", edition="Special Edition")
+        await _seed_title(job.id, 2, "S03E02")
+        await _seed_title(job.id, 3, "S03E02")
+
+        with patch("app.matcher.tmdb_client.fetch_season_episodes", return_value=_FAKE_EPISODES):
+            response = await client.get(f"/api/jobs/{job.id}/season-roster")
+
+        episodes = {ep["episode_code"]: ep for ep in response.json()["episodes"]}
+        assert episodes["S03E01"]["status"] == "assigned"
+        assert sorted(episodes["S03E01"]["assigned_title_ids"]) == sorted([base.id, variant.id])
+        assert episodes["S03E02"]["status"] == "duplicate"
+
     async def test_roster_returns_episode_names_and_coverage(self, client):
         """Roster lists season episodes with names and per-episode status.
 

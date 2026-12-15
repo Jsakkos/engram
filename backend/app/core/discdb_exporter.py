@@ -141,6 +141,13 @@ def _derive_title_type(
         return "Episode"
     if content_type == ContentType.MOVIE and title.is_selected:
         return "MainMovie"
+    # A version kept beside the feature (#966) is the film too; its ``edition``
+    # rides in the same entry and tells the two apart.
+    if content_type == ContentType.MOVIE:
+        from app.core.variants import is_kept_movie_version
+
+        if is_kept_movie_version(getattr(title, "match_details", None)):
+            return "MainMovie"
     return None
 
 

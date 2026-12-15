@@ -2662,6 +2662,12 @@ class JobManager:
             await self._prewarmer.cancel_and_wait(job_id)
             return await self._finalization.file_movie_as_extras(job_id)
 
+    async def keep_movie_version(self, job_id: int, title_id: int, edition: str) -> str:
+        """File one movie title as another version of the feature (#966)."""
+        with job_log_context(job_id):  # see apply_review (#563)
+            await self._prewarmer.cancel_and_wait(job_id)
+            return await self._finalization.keep_movie_version(job_id, title_id, edition)
+
     async def apply_review_batch(self, job_id: int, decisions: list[dict]) -> None:
         """Apply several review decisions for a job in one atomic pass."""
         with job_log_context(job_id):  # see apply_review (#563)
@@ -2788,6 +2794,8 @@ class JobManager:
                     ordering=title.episode_ordering or "aired",
                     episode_group_id=title.episode_group_id,
                     episode_namespace=job.episode_namespace,
+                    # A kept variant stays a variant when it moves episode (#966).
+                    variant=title.edition,
                 )
                 if not result.get("success"):
                     raise ValueError(result.get("error") or "Organize failed")
