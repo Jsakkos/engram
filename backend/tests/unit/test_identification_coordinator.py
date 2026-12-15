@@ -745,3 +745,18 @@ class TestDiscDbNameMatchOverrideGuard:
 
         assert job.discdb_slug == "bluey"
         assert job.discdb_disc_slug is None
+
+    async def test_rejected_name_match_does_not_back_fill_or_stash(self, monkeypatch):
+        signal = self._signal(tmdb_id=999)
+        signal.confidence = 0.50
+        signal.matched_title = "Some Other Show"
+        coord = self._setup(monkeypatch, signal, tmdb_id=82728)
+        coord._analyst.analyze.return_value = _analysis(
+            content_type=ContentType.TV, detected_name=None, confidence=0.6
+        )
+        job = _job_with_hash("BLUEY_S2")
+
+        analysis = await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert analysis.detected_name is None
+        assert analysis._discdb_signal is None

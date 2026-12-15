@@ -2505,6 +2505,9 @@ class IdentificationCoordinator:
                     # any confidence: they would name a different title's disc.
                     job.discdb_slug = None
                     job.discdb_disc_slug = None
+                # Drop it entirely: a rejected hit must not back-fill the name
+                # below or be stashed as ``_discdb_signal`` for later gates.
+                discdb_signal = None
 
         from app.core.ai_client import ai_is_configured
 
