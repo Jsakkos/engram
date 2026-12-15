@@ -422,3 +422,69 @@ async def test_legacy_truthy_result_proceeds(monkeypatch):
     coord._check_job_completion = AsyncMock()
     handled = await coord._handle_file_wait_result(True, job_id, title_id, Path("t02.mkv"))
     assert handled is False
+
+
+@pytest.mark.asyncio
+async def test_rip_complete_file_is_ready_without_polling(tmp_path, monkeypatch):
+    monkeypatch.setattr(ws_manager, "broadcast_title_update", AsyncMock())
+    _patch_config(monkeypatch, poll=30.0, stable=3)
+    title_id = await _seed_title(expected_bytes=1000)
+    f = tmp_path / "t.mkv"
+    f.write_bytes(b"x" * 1000)
+    coord = _make_coord()
+    coord.note_rip_output_complete(1, f)
+    result = await coord._wait_for_file_ready(f, title_id, job_id=1, timeout=1.0)
+    assert result == FileWaitResult.READY
+
+
+@pytest.mark.asyncio
+async def test_second_wait_on_an_unchanged_file_is_immediate(tmp_path, monkeypatch):
+    monkeypatch.setattr(ws_manager, "broadcast_title_update", AsyncMock())
+    _patch_config(monkeypatch)
+    title_id = await _seed_title(expected_bytes=1000)
+    f = tmp_path / "t.mkv"
+    f.write_bytes(b"x" * 1000)
+    coord = _make_coord()
+    assert await coord._wait_for_file_ready(f, title_id, job_id=1) == FileWaitResult.READY
+
+    _patch_config(monkeypatch, poll=30.0, stable=3)
+    result = await coord._wait_for_file_ready(f, title_id, job_id=1, timeout=1.0)
+    assert result == FileWaitResult.READY
+
+
+@pytest.mark.asyncio
+async def test_rewritten_file_is_polled_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(ws_manager, "broadcast_title_update", AsyncMock())
+    _patch_config(monkeypatch, poll=0.01, stable=1000)
+    title_id = await _seed_title(expected_bytes=1000)
+    f = tmp_path / "t.mkv"
+    f.write_bytes(b"x" * 1000)
+    coord = _make_coord()
+    coord.note_rip_output_complete(1, f)
+    f.write_bytes(b"x" * 900)
+    result = await coord._wait_for_file_ready(f, title_id, job_id=1, timeout=0.05)
+    assert result == FileWaitResult.TIMEOUT
+
+
+@pytest.mark.asyncio
+async def test_rip_complete_but_truncated_file_is_still_caught(tmp_path, monkeypatch):
+    monkeypatch.setattr(ws_manager, "broadcast_title_update", AsyncMock())
+    monkeypatch.setattr(mc, "TRUNCATED_STABLE_GRACE_SECONDS", 0.05)
+    _patch_config(monkeypatch)
+    title_id = await _seed_title(expected_bytes=1000)
+    f = tmp_path / "t.mkv"
+    f.write_bytes(b"x" * 100)
+    coord = _make_coord()
+    coord.note_rip_output_complete(1, f)
+    result = await coord._wait_for_file_ready(f, title_id, job_id=1, timeout=5.0)
+    assert result == FileWaitResult.TRUNCATED
+
+
+@pytest.mark.asyncio
+async def test_clear_job_caches_forgets_settled_files(tmp_path):
+    f = tmp_path / "t.mkv"
+    f.write_bytes(b"x")
+    coord = _make_coord()
+    coord.note_rip_output_complete(7, f)
+    await coord.clear_job_caches(7, None)
+    assert coord._settled_file_state(7, f) is None

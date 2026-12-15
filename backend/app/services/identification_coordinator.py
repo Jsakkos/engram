@@ -247,6 +247,21 @@ async def _disc_already_ripped(session, job) -> bool:
     return any_title_ripped(titles.scalars())
 
 
+def _is_duplicate_listing(title: DiscTitle) -> bool:
+    """A title skipped before the rip because it repeats another title's video (#975).
+
+    It is not ripped, but it is still an episode-length listing on the disc, so it
+    keeps counting toward the disc's episode length in the short-track filter.
+    """
+    if title.is_selected or title.state != TitleState.SKIPPED or not title.match_details:
+        return False
+    try:
+        details = json.loads(title.match_details)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(details, dict) and details.get("duplicate_of") is not None
+
+
 def _is_unripped_play_all(title: DiscTitle) -> bool:
     """A title the TV pass settled as a Play All concatenation, never ripped."""
     if title.state != TitleState.COMPLETED or title.output_filename or title.organized_to:
@@ -588,13 +603,21 @@ class IdentificationCoordinator:
         decided = {
             t.title_index
             for t in db_titles
-            if t.state != TitleState.PENDING or not t.is_selected or t.is_extra
+            if (t.state != TitleState.PENDING or not t.is_selected or t.is_extra)
+            and not _is_duplicate_listing(t)
         }
-        short = find_short_titles(
-            [(t.title_index, t.duration_seconds or 0) for t in db_titles],
-            runtimes,
-            exclude=decided,
-        )
+        # A duplicate listing only shapes the episode length: it is already
+        # skipped, and re-marking it would replace its duplicate_of reason.
+        duplicates = {t.title_index for t in db_titles if _is_duplicate_listing(t)}
+        short = [
+            s
+            for s in find_short_titles(
+                [(t.title_index, t.duration_seconds or 0) for t in db_titles],
+                runtimes,
+                exclude=decided,
+            )
+            if s.index not in duplicates
+        ]
         if not short:
             return
 

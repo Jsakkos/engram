@@ -9,7 +9,7 @@ exact size. Titles that differ in clips (commentary cuts) are not duplicates.
 
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -161,3 +161,88 @@ class TestDuplicatesSkippedBeforeRip:
 
         rows = await _job_titles(job_id)
         assert all(t.is_selected for t in rows)
+
+
+def got_s4_disc1() -> list[TitleInfo]:
+    """Two episodes, each listed as a playlist and as its bare clip, among short extras."""
+    return [
+        _t(0, 245, 137465856, 35, "00009.mpls", "18"),
+        _t(1, 3493, 15238545408, 10, "00800.mpls", "45"),
+        _t(2, 1502, 4138297344, 3, "00270.mpls", "69"),
+        _t(3, 3154, 13848606720, 8, "00801.mpls", "74"),
+        _t(4, 259, 145121280, 37, "00053.mpls", "17,18"),
+        _t(5, 222, 460535808, 4, "00020.mpls", "48,49"),
+        _t(6, 3493, 15238545408, 0, "00045.m2ts", "45"),
+        _t(7, 436, 1203787776, 0, "00070.m2ts", "70"),
+        _t(8, 459, 1264023552, 0, "00071.m2ts", "71"),
+        _t(9, 3154, 13848606720, 0, "00074.m2ts", "74"),
+        _t(10, 234, 492699648, 0, "00088.m2ts", "88"),
+        _t(11, 127, 268517376, 0, "00089.m2ts", "89"),
+        _t(12, 155, 328814592, 0, "00090.m2ts", "90"),
+        _t(13, 243, 512385024, 0, "00091.m2ts", "91"),
+        _t(14, 216, 456302592, 0, "00092.m2ts", "92"),
+        _t(15, 148, 311900160, 0, "00093.m2ts", "93"),
+        _t(16, 182, 383250432, 0, "00094.m2ts", "94"),
+        _t(17, 122, 256831488, 0, "00068.m2ts", "68"),
+    ]
+
+
+@pytest.mark.unit
+class TestDuplicatesStillShapeTheShortFilter:
+    async def test_only_the_two_episodes_rip(self, gate_env, monkeypatch):  # noqa: F811
+        cfg = SimpleNamespace(extras_policy="skip", backup_before_rip=False, backup_path=None)
+
+        async def fake_get_config():
+            return cfg
+
+        monkeypatch.setattr(config_service, "get_config", fake_get_config)
+        monkeypatch.setattr(
+            tmdb_client,
+            "fetch_season_episode_runtimes",
+            Mock(return_value=[59, 53, 57, 56, 54, 51, 52, 53, 51, 66]),
+        )
+        titles = got_s4_disc1()
+        label = "GAMEOFTHRONES_S4_DISC1"
+        analysis = _make_analysis(ContentType.TV, "Game of Thrones", season=4, tmdb_id=1399)
+        job_id = await _seed_identifying_job(label)
+        coord = _bare_coord(analysis, titles, label)
+        coord._run_ripping = AsyncMock()
+
+        await coord.identify_disc(job_id)
+
+        rows = await _job_titles(job_id)
+        assert sorted(t.title_index for t in rows if t.is_selected) == [1, 3]
+
+    async def test_a_short_duplicate_keeps_its_duplicate_reason(
+        self,
+        gate_env,  # noqa: F811
+        monkeypatch,
+    ):
+        # A featurette listed twice: the bare copy is skipped as a duplicate and
+        # is also short. The short-track pass must not overwrite why it was
+        # skipped (its duplicate_of link) with a short-track reason.
+        cfg = SimpleNamespace(extras_policy="skip", backup_before_rip=False, backup_path=None)
+
+        async def fake_get_config():
+            return cfg
+
+        monkeypatch.setattr(config_service, "get_config", fake_get_config)
+        monkeypatch.setattr(
+            tmdb_client,
+            "fetch_season_episode_runtimes",
+            Mock(return_value=[59, 53, 57, 56, 54, 51, 52, 53, 51, 66]),
+        )
+        titles = [*got_s4_disc1(), _t(18, 245, 137465856, 0, "00018.m2ts", "18")]
+        label = "GAMEOFTHRONES_S4_DISC1"
+        analysis = _make_analysis(ContentType.TV, "Game of Thrones", season=4, tmdb_id=1399)
+        job_id = await _seed_identifying_job(label)
+        coord = _bare_coord(analysis, titles, label)
+        coord._run_ripping = AsyncMock()
+
+        await coord.identify_disc(job_id)
+
+        rows = {t.title_index: t for t in await _job_titles(job_id)}
+        assert sorted(i for i, t in rows.items() if t.is_selected) == [1, 3]
+        dupe = rows[18]
+        assert dupe.state == TitleState.SKIPPED
+        assert json.loads(dupe.match_details)["duplicate_of"] == 0

@@ -973,6 +973,7 @@ class MatchingCoordinator:
         # so constructing it here (no running loop) is safe.
         self._episode_runtimes_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._subtitle_ready: dict[int, asyncio.Event] = {}
+        self._settled_files: defaultdict[int, dict[str, tuple[int, int, bool]]] = defaultdict(dict)
         self._subtitle_tasks: dict[int, asyncio.Task] = {}
         self._match_semaphore: asyncio.Semaphore | None = None
         # Match coroutines built per title id (see has_live_match). A QUEUED
@@ -1005,6 +1006,7 @@ class MatchingCoordinator:
         self._episode_runtimes_locks.pop(job_id, None)
         self._discdb_mappings.pop(job_id, None)
         self._subtitle_ready.pop(job_id, None)
+        self._settled_files.pop(job_id, None)
         task = self._subtitle_tasks.pop(job_id, None)
         if task is not None and not task.done():
             task.cancel()
@@ -2844,6 +2846,30 @@ class MatchingCoordinator:
 
         return False
 
+    def note_rip_output_complete(self, job_id: int, file_path: Path) -> None:
+        self._remember_settled(job_id, file_path, was_ready=False)
+
+    def _remember_settled(self, job_id: int, file_path: Path, *, was_ready: bool) -> None:
+        try:
+            st = file_path.stat()
+        except OSError:
+            return
+        self._settled_files[job_id][str(file_path)] = (st.st_size, st.st_mtime_ns, was_ready)
+
+    def _settled_file_state(self, job_id: int, file_path: Path) -> tuple[int, bool] | None:
+        entry = self._settled_files.get(job_id, {}).get(str(file_path))
+        if entry is None:
+            return None
+        size, mtime_ns, was_ready = entry
+        try:
+            st = file_path.stat()
+        except OSError:
+            st = None
+        if st is None or st.st_size != size or st.st_mtime_ns != mtime_ns or size <= 0:
+            self._settled_files[job_id].pop(str(file_path), None)
+            return None
+        return size, was_ready
+
     async def _wait_for_file_ready(
         self,
         file_path: Path,
@@ -2933,6 +2959,25 @@ class MatchingCoordinator:
                 actual_size_bytes=actual,
             )
 
+        settled = self._settled_file_state(job_id, file_path)
+        if settled is not None:
+            settled_size, was_ready = settled
+            settled_ratio = settled_size / expected_size if expected_size > 0 else 1.0
+            if (
+                was_ready
+                or settled_ratio >= READY_SIZE_RATIO
+                or await _plays_full_length(settled_size) is True
+            ) and await asyncio.to_thread(_readable):
+                logger.info(
+                    "[MATCH] Title %s (Job %s): file ready (%.0f MB, writer finished): %s",
+                    sanitize_log_value(title_id),
+                    sanitize_log_value(job_id),
+                    settled_size / 1024 / 1024,
+                    sanitize_log_value(file_path.name),
+                )
+                self._remember_settled(job_id, file_path, was_ready=True)
+                return FileWaitResult.READY
+
         while time.monotonic() - start < timeout:
             if not file_path.exists():
                 logger.debug(
@@ -2979,6 +3024,7 @@ class MatchingCoordinator:
                             f"({current_size / 1024 / 1024:.0f} MB, stable for "
                             f"{stable_count * check_interval:.0f}s): {file_path.name}"
                         )
+                        self._remember_settled(job_id, file_path, was_ready=True)
                         return FileWaitResult.READY
                     stable_count = 0
 
@@ -3005,6 +3051,7 @@ class MatchingCoordinator:
                             expected_duration,
                             sanitize_log_value(file_path.name),
                         )
+                        self._remember_settled(job_id, file_path, was_ready=True)
                         return FileWaitResult.READY
                     stable_count = 0
 
@@ -3044,6 +3091,7 @@ class MatchingCoordinator:
                             + f"{elapsed_idle:.0f}s since last write — proceeding "
                             f"with match: {file_path.name}"
                         )
+                        self._remember_settled(job_id, file_path, was_ready=True)
                         return FileWaitResult.READY
                     # File still locked; last_growth_time unchanged — just wait for
                     # the lock to clear without restarting the grace window.

@@ -5181,6 +5181,7 @@ class JobManager:
                 return
 
             title.output_filename = str(path)
+            self._matching.note_rip_output_complete(job_id, path)
 
             job = await session.get(DiscJob, job_id)
             is_tv = job is not None and job.content_type == ContentType.TV
