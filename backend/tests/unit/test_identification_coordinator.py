@@ -634,6 +634,7 @@ class TestRunClassificationNetworkDisc:
         assert analysis.classification_source != "fingerprint_network"
         coord._set_discdb_mappings.assert_not_called()
 
+
 @pytest.mark.unit
 class TestDiscDbFallback:
     """When the raw volume label misses on TheDiscDB, retry with the parsed
