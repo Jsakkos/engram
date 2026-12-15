@@ -1,6 +1,7 @@
 """Endpoint tests for manual import: browse, preview, start."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,88 @@ async def test_browse_lists_and_counts_every_importable_container(client, tmp_pa
     assert names["loose.m4v"]["type"] == "mkv"
     assert names["clip.M2TS"]["type"] == "mkv"
     assert "notes.txt" not in names
+
+
+async def test_browse_containing_lists_the_folder_holding_a_directory(client, tmp_path: Path):
+    _mkv(tmp_path / "backup" / "SOME_DISC" / "a.mkv")
+
+    res = await client.get(
+        "/api/import/browse",
+        params={"path": str(tmp_path / "backup" / "SOME_DISC"), "containing": "true"},
+    )
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["cwd"] == str((tmp_path / "backup").resolve())
+    assert [e["name"] for e in data["entries"]] == ["SOME_DISC"]
+
+
+async def test_browse_containing_lists_the_folder_holding_a_file(client, tmp_path: Path):
+    _mkv(tmp_path / "isos" / "film.mkv")
+    picked = str(tmp_path / "isos" / "film.mkv")
+
+    assert (await client.get("/api/import/browse", params={"path": picked})).status_code == 400
+    res = await client.get("/api/import/browse", params={"path": picked, "containing": "true"})
+
+    assert res.status_code == 200
+    assert res.json()["cwd"] == str((tmp_path / "isos").resolve())
+
+
+async def test_browse_containing_works_when_the_path_itself_is_gone(client, tmp_path: Path):
+    (tmp_path / "backup").mkdir()
+
+    res = await client.get(
+        "/api/import/browse",
+        params={"path": str(tmp_path / "backup" / "MOVED_AWAY"), "containing": "true"},
+    )
+
+    assert res.status_code == 200
+    assert res.json()["cwd"] == str((tmp_path / "backup").resolve())
+
+
+async def test_browse_containing_ignores_a_trailing_separator(client, tmp_path: Path):
+    (tmp_path / "backup" / "SOME_DISC").mkdir(parents=True)
+
+    res = await client.get(
+        "/api/import/browse",
+        params={"path": str(tmp_path / "backup" / "SOME_DISC") + os.sep, "containing": "true"},
+    )
+
+    assert res.json()["cwd"] == str((tmp_path / "backup").resolve())
+
+
+async def test_browse_containing_takes_the_folder_a_symlink_is_listed_in(client, tmp_path: Path):
+    (tmp_path / "elsewhere" / "REAL_DISC").mkdir(parents=True)
+    (tmp_path / "backup").mkdir()
+    link = tmp_path / "backup" / "LINKED_DISC"
+    try:
+        link.symlink_to(tmp_path / "elsewhere" / "REAL_DISC", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not available here")
+
+    res = await client.get("/api/import/browse", params={"path": str(link), "containing": "true"})
+
+    assert res.json()["cwd"] == str((tmp_path / "backup").resolve())
+
+
+async def test_browse_containing_a_root_lists_the_root(client):
+    root = Path(Path.cwd().anchor)
+
+    res = await client.get("/api/import/browse", params={"path": str(root), "containing": "true"})
+
+    assert res.status_code == 200
+    assert res.json()["cwd"] == str(root.resolve())
+    assert res.json()["parent"] is None
+
+
+async def test_browse_containing_is_400_when_the_folder_is_gone_too(client, tmp_path: Path):
+    res = await client.get(
+        "/api/import/browse",
+        params={"path": str(tmp_path / "unmounted" / "DISC"), "containing": "true"},
+    )
+
+    assert res.status_code == 400
+    assert str((tmp_path / "unmounted").resolve()) in res.json()["detail"]
 
 
 async def test_browse_empty_path_returns_roots(client):
@@ -247,6 +330,25 @@ async def test_start_reports_completed_units_as_blocked(client, tmp_path: Path):
     assert blocked["job_ids"] == [prior_id]
     assert blocked["season"] == 1
     assert blocked["unit_key"]
+
+
+async def test_start_remembers_the_pick_itself_even_when_everything_was_blocked(
+    client, tmp_path: Path
+):
+    """Not the containing folder: the cleanup guard and media roots read this column."""
+    from app.models import JobState
+    from app.services.config_service import get_config
+
+    season = tmp_path / "Sopranos" / "Season 1"
+    _mkv(season / "e1.mkv")
+    await _seed_job(season, JobState.COMPLETED)
+
+    res = await client.post(
+        "/api/import/start", json={"path": str(season), "destination_mode": "library"}
+    )
+
+    assert res.json()["job_ids"] == []
+    assert (await get_config()).import_watch_path == str(season)
 
 
 async def test_start_force_keys_reimports_a_completed_unit(client, tmp_path: Path):

@@ -481,9 +481,10 @@ export interface PreviewResult {
   truncated: boolean;
 }
 
-/** List a server directory for the import picker. Empty path returns roots. */
-export async function browseDir(path: string): Promise<BrowseResult> {
-  return apiFetch<BrowseResult>(`/api/import/browse?path=${encodeURIComponent(path)}`);
+/** List a server directory for the import picker; `containing` lists the folder holding `path`. Empty path returns roots. */
+export async function browseDir(path: string, containing = false): Promise<BrowseResult> {
+  const query = `path=${encodeURIComponent(path)}${containing ? "&containing=true" : ""}`;
+  return apiFetch<BrowseResult>(`/api/import/browse?${query}`);
 }
 
 /** Scan a path and return the import units + totals (no job is created). */

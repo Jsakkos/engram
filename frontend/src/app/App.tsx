@@ -68,8 +68,10 @@ function MainDashboard() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [namePromptJob, setNamePromptJob] = useState<Job | null>(null);
   const [showImport, setShowImport] = useState(false);
-  const [importDefaultPath, setImportDefaultPath] = useState("");
-  const [importDefaultMode, setImportDefaultMode] = useState<"library" | "in_place">("library");
+  const [importDefaults, setImportDefaults] = useState<{
+    lastPick: string;
+    mode: "library" | "in_place";
+  } | null>(null);
   const [seasonPromptJob, setSeasonPromptJob] = useState<Job | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("expanded");
   const [platform, setPlatform] = useState<string | null>(null);
@@ -148,15 +150,27 @@ function MainDashboard() {
     // (the import-start endpoint persists them). Gate on open so closing the
     // modal doesn't fire a wasted request, and route through apiFetch for
     // uniform error handling.
-    if (!showImport) return;
+    if (!showImport) {
+      setImportDefaults(null);
+      return;
+    }
+    let stale = false;
     import("../api/client").then(({ apiFetch }) =>
       apiFetch<{ import_watch_path?: string; import_destination_mode?: string }>("/api/config")
         .then((cfg) => {
-          setImportDefaultPath(cfg.import_watch_path || "");
-          setImportDefaultMode(cfg.import_destination_mode === "in_place" ? "in_place" : "library");
+          if (stale) return;
+          setImportDefaults({
+            lastPick: cfg.import_watch_path || "",
+            mode: cfg.import_destination_mode === "in_place" ? "in_place" : "library",
+          });
         })
-        .catch(() => {}),
+        .catch(() => {
+          if (!stale) setImportDefaults({ lastPick: "", mode: "library" });
+        }),
     );
+    return () => {
+      stale = true;
+    };
   }, [showImport]);
 
   // Job management with WebSocket
@@ -900,11 +914,11 @@ function MainDashboard() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {showImport && (
+        {showImport && importDefaults && (
           <ImportModal
             onClose={() => setShowImport(false)}
-            defaultPath={importDefaultPath}
-            defaultDestinationMode={importDefaultMode}
+            lastPick={importDefaults.lastPick}
+            defaultDestinationMode={importDefaults.mode}
           />
         )}
       </AnimatePresence>

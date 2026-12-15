@@ -10,6 +10,7 @@ import {
   startImport,
   type BlockedUnit,
   type BrowseEntry,
+  type BrowseResult,
   type PreviewDiscImage,
   type ImportStartResult,
   type PreviewResult,
@@ -17,11 +18,11 @@ import {
 
 interface Props {
   onClose: () => void;
-  defaultPath: string;
+  lastPick: string;
   defaultDestinationMode: "library" | "in_place";
 }
 
-export default function ImportModal({ onClose, defaultPath, defaultDestinationMode }: Props) {
+export default function ImportModal({ onClose, lastPick, defaultDestinationMode }: Props) {
   const [cwd, setCwd] = useState<string | null>(null);
   const [parent, setParent] = useState<string | null>(null);
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
@@ -34,8 +35,9 @@ export default function ImportModal({ onClose, defaultPath, defaultDestinationMo
   // Set when a start attempt came back with blocked units. Holds the modal open
   // so the user can act on them instead of the modal closing on a silent skip.
   const [conflict, setConflict] = useState<ImportStartResult | null>(null);
-  const [pathInput, setPathInput] = useState(defaultPath || "");
+  const [pathInput, setPathInput] = useState("");
   const [landmark, setLandmark] = useState<string | null>(null);
+  const [unreachableStart, setUnreachableStart] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const cwdRef = useRef<string | null>(null);
   // Job ids started by this modal session (across possibly multiple
@@ -54,7 +56,7 @@ export default function ImportModal({ onClose, defaultPath, defaultDestinationMo
   // Returns false when the browse failed OR was superseded by a newer navigation.
   // Only the failure case surfaces an error notice; callers must not chain a
   // preview off a false return either way.
-  const navigate = useCallback(async (path: string): Promise<boolean> => {
+  const navigate = useCallback(async (path: string, startAt = false): Promise<boolean> => {
     const seq = ++navSeq.current;
     setError(null);
     // Any navigation (a row click, .., a typed submit) is a fresh location
@@ -62,28 +64,44 @@ export default function ImportModal({ onClose, defaultPath, defaultDestinationMo
     // typing before the browse resolves, onChange re-dirties it and their text
     // is preserved.
     pathDirty.current = false;
-    try {
-      const res = await browseDir(path);
-      if (seq !== navSeq.current) return false; // a newer navigation superseded this one
-      const prev = cwdRef.current;
+    const show = (res: BrowseResult, mark: string | null) => {
       cwdRef.current = res.cwd;
-      setLandmark(prev && res.entries.some((e) => e.path === prev) ? prev : null);
+      setLandmark(mark && res.entries.some((e) => e.path === mark) ? mark : null);
       setCwd(res.cwd);
       setParent(res.parent);
       setEntries(res.entries);
       setRoots(res.roots);
+    };
+    try {
+      const res = startAt ? await browseDir(path, true) : await browseDir(path);
+      if (seq !== navSeq.current) return false; // a newer navigation superseded this one
+      show(res, startAt ? path : cwdRef.current);
+      setUnreachableStart(null);
       return true;
+    } catch (e) {
+      if (seq !== navSeq.current) return false;
+      if (!startAt) {
+        setError(e instanceof Error ? e.message : "Could not read directory");
+        return false;
+      }
+    }
+    try {
+      const res = await browseDir("");
+      if (seq !== navSeq.current) return false;
+      show(res, null);
+      setUnreachableStart(path);
     } catch (e) {
       if (seq === navSeq.current) {
         setError(e instanceof Error ? e.message : "Could not read directory");
       }
-      return false;
     }
+    return false;
   }, []);
 
   useEffect(() => {
-    navigate(defaultPath || "");
-  }, [navigate, defaultPath]);
+    if (lastPick) void navigate(lastPick, true);
+    else void navigate("");
+  }, [navigate, lastPick]);
 
   useEffect(() => {
     dialogRef.current?.focus();
@@ -483,6 +501,11 @@ export default function ImportModal({ onClose, defaultPath, defaultDestinationMo
                 )}
                 {preview?.truncated && (
                   <Notice text="This folder is very large; only part of it was scanned." />
+                )}
+                {unreachableStart && (
+                  <Notice
+                    text={`The folder of your last import is not reachable: ${unreachableStart}. Pick a location to browse.`}
+                  />
                 )}
                 {error && <Notice text={error} tone="error" />}
                 {conflict && (

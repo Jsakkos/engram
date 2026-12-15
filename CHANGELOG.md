@@ -24,6 +24,7 @@ _Highlights: the review page shows which disc a job came from, a Blu-ray that li
 
 ### Fixed
 
+- The Import dialog reopens in the folder your last import was picked from, with that import marked, instead of inside the imported folder. After a single-file import (an `.iso` or one video) it no longer opens with "Not a directory", and an unreachable folder (such as an unmounted drive) falls back to the list of locations with a notice.
 - Matching no longer stalls for minutes per track on discs whose audio fpcalc cannot decode
   (DTS-HD and similar). Each time a track was re-matched, which happens several times when
   two tracks land on the same episode, Engram fingerprinted the whole file again through a
