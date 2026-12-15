@@ -2136,8 +2136,9 @@ class FinalizationCoordinator:
                 # The file has already moved, so say where: a retry would find no
                 # rip to file, and this line is how the reviewer finds the copy.
                 logger.error(
-                    f"Job {job_id}: filed version '{edition}' to {title.organized_to} "
-                    f"but could not record it: {e}",
+                    f"Job {job_id}: filed version '{sanitize_log_value(edition)}' to "
+                    f"{sanitize_log_value(title.organized_to)} but could not record it: "
+                    f"{sanitize_log_value(str(e))}",
                     exc_info=True,
                 )
                 raise OrganizationError(
@@ -2153,7 +2154,10 @@ class FinalizationCoordinator:
                 is_extra=False,
                 match_details=title.match_details,
             )
-            logger.info(f"Kept movie version '{edition}': {title.organized_to}")
+            logger.info(
+                f"Kept movie version '{sanitize_log_value(edition)}': "
+                f"{sanitize_log_value(title.organized_to)}"
+            )
             return title.organized_to
 
     async def file_movie_as_extras(self, job_id: int) -> int:
