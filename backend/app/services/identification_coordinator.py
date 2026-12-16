@@ -2348,11 +2348,13 @@ class IdentificationCoordinator:
                     if content_hash:
                         job.content_hash = content_hash
 
-                discdb_signal = classify_from_discdb(
-                    job.volume_label, titles, content_hash=content_hash
+                discdb_signal = await asyncio.to_thread(
+                    classify_from_discdb, job.volume_label, titles, content_hash=content_hash
                 )
                 if not discdb_signal and detected_name and detected_name != job.volume_label:
-                    discdb_signal = classify_from_discdb(detected_name, titles, content_hash=None)
+                    discdb_signal = await asyncio.to_thread(
+                        classify_from_discdb, detected_name, titles, content_hash=None
+                    )
                 if discdb_signal:
                     logger.info(
                         f"Job {job_id}: TheDiscDB signal: "
@@ -2363,7 +2365,8 @@ class IdentificationCoordinator:
                     )
                     if not is_staging:
                         job.discdb_slug = discdb_signal.matched_title.lower().replace(" ", "-")
-                        job.discdb_disc_slug = discdb_signal.disc_slug
+                        if discdb_signal.title_mappings:
+                            job.discdb_disc_slug = discdb_signal.disc_slug
             except Exception as e:
                 logger.warning(f"Job {job_id}: TheDiscDB lookup failed: {e}", exc_info=True)
 
@@ -2463,9 +2466,21 @@ class IdentificationCoordinator:
             try:
                 from app.core.discdb_classifier import classify_from_discdb
 
-                discdb_signal = classify_from_discdb(
-                    tmdb_signal.tmdb_name, titles, content_hash=None
+                candidate = await asyncio.to_thread(
+                    classify_from_discdb, tmdb_signal.tmdb_name, titles, content_hash=None
                 )
+                if (
+                    candidate
+                    and candidate.tmdb_id
+                    and tmdb_signal.tmdb_id
+                    and candidate.tmdb_id != tmdb_signal.tmdb_id
+                ):
+                    logger.info(
+                        f"Job {job_id}: skipping TheDiscDB TMDB-fallback hit '{candidate.matched_title}' "
+                        f"(tmdb_id={candidate.tmdb_id} != {tmdb_signal.tmdb_id})"
+                    )
+                    candidate = None
+                discdb_signal = candidate
                 if discdb_signal:
                     logger.info(
                         f"Job {job_id}: TheDiscDB TMDB-fallback signal: "
@@ -2476,7 +2491,8 @@ class IdentificationCoordinator:
                     )
                     if not is_staging:
                         job.discdb_slug = discdb_signal.matched_title.lower().replace(" ", "-")
-                        job.discdb_disc_slug = discdb_signal.disc_slug
+                        if discdb_signal.title_mappings:
+                            job.discdb_disc_slug = discdb_signal.disc_slug
             except Exception as e:
                 logger.warning(f"Job {job_id}: TheDiscDB TMDB-fallback lookup failed: {e}")
         from app.core.ai_client import ai_is_configured

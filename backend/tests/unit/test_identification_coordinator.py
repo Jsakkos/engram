@@ -690,3 +690,114 @@ class TestDiscDbFallback:
             "Star Trek Tng",
             "Star Trek: The Next Generation",
         ]
+
+    async def test_sets_disc_slug_only_when_title_mappings_present(self, monkeypatch):
+        from app.core.discdb_classifier import DiscDbSignal, DiscDbTitleMapping
+
+        analyst = MagicMock()
+        analyst.analyze.return_value = _analysis(
+            content_type=ContentType.TV,
+            detected_name="Star Trek: The Next Generation",
+            confidence=0.95,
+        )
+        coord = _make_coord(analyst)
+        _patch_config(
+            monkeypatch,
+            _config(discdb_enabled=True, tmdb_api_key="fake-key"),
+        )
+        monkeypatch.setattr("app.core.features.DISCDB_LOOKUP_ENABLED", True)
+
+        tmdb_hit = TmdbSignal(
+            content_type=ContentType.TV,
+            confidence=0.85,
+            tmdb_id=655,
+            tmdb_name="Star Trek: The Next Generation",
+        )
+        monkeypatch.setattr(
+            "app.core.tmdb_classifier.classify_from_tmdb",
+            Mock(return_value=tmdb_hit),
+        )
+
+        # Name-only hit (no title_mappings) must NOT set discdb_disc_slug
+        name_only_hit = DiscDbSignal(
+            content_type=ContentType.TV,
+            confidence=0.70,
+            matched_title="Star Trek: The Next Generation",
+            source="name_search",
+            disc_slug="S01D01",
+            tmdb_id=655,
+            title_mappings=[],
+        )
+        monkeypatch.setattr(
+            "app.core.discdb_classifier.classify_from_discdb",
+            Mock(side_effect=[None, None, name_only_hit]),
+        )
+        job_name_only = _job_with_hash(volume_label="STAR_TREK_TNG_SEASON_7_DISC_5")
+        await coord._run_classification(job_name_only, 1, [], None, is_staging=False)
+        assert job_name_only.discdb_slug == "star-trek:-the-next-generation"
+        assert job_name_only.discdb_disc_slug is None
+
+        # Duration-fingerprint hit (with title_mappings) MUST set discdb_disc_slug
+        fingerprint_hit = DiscDbSignal(
+            content_type=ContentType.TV,
+            confidence=0.90,
+            matched_title="Star Trek: The Next Generation",
+            source="name_search",
+            disc_slug="S07D05",
+            tmdb_id=655,
+            title_mappings=[DiscDbTitleMapping(index=0, title_type="Episode", season=7, episode=1)],
+        )
+        monkeypatch.setattr(
+            "app.core.discdb_classifier.classify_from_discdb",
+            Mock(side_effect=[None, None, fingerprint_hit]),
+        )
+        job_fp = _job_with_hash(volume_label="STAR_TREK_TNG_SEASON_7_DISC_5")
+        await coord._run_classification(job_fp, 1, [], None, is_staging=False)
+        assert job_fp.discdb_disc_slug == "S07D05"
+
+    async def test_skips_tmdb_fallback_hit_with_mismatched_tmdb_id(self, monkeypatch):
+        from app.core.discdb_classifier import DiscDbSignal, DiscDbTitleMapping
+
+        analyst = MagicMock()
+        analyst.analyze.return_value = _analysis(
+            content_type=ContentType.TV,
+            detected_name="Frasier",
+            confidence=0.95,
+        )
+        coord = _make_coord(analyst)
+        _patch_config(
+            monkeypatch,
+            _config(discdb_enabled=True, tmdb_api_key="fake-key"),
+        )
+        monkeypatch.setattr("app.core.features.DISCDB_LOOKUP_ENABLED", True)
+
+        tmdb_hit = TmdbSignal(
+            content_type=ContentType.TV,
+            confidence=0.85,
+            tmdb_id=195241,
+            tmdb_name="Frasier",
+        )
+        wrong_discdb_hit = DiscDbSignal(
+            content_type=ContentType.TV,
+            confidence=0.90,
+            matched_title="Frasier",
+            source="name_search",
+            disc_slug="S01D01",
+            tmdb_id=3452,
+            title_mappings=[DiscDbTitleMapping(index=0, title_type="Episode", season=1, episode=1)],
+        )
+
+        monkeypatch.setattr(
+            "app.core.tmdb_classifier.classify_from_tmdb",
+            Mock(return_value=tmdb_hit),
+        )
+        monkeypatch.setattr(
+            "app.core.discdb_classifier.classify_from_discdb",
+            Mock(side_effect=[None, None, wrong_discdb_hit]),
+        )
+
+        job = _job_with_hash(volume_label="FRASIER_2023_S1D1")
+        analysis = await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert analysis._discdb_signal is None
+        assert job.discdb_disc_slug is None
