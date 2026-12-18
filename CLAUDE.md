@@ -407,7 +407,7 @@ Separate `uv` project (never imports `backend/`), deployed with Docker from `dep
 
 ## TMDB Configuration
 
-The TMDB setting (`tmdb_api_key` in config) accepts a **TMDB Read Access Token** (v4 auth), not the shorter "API Key" (v3 auth). The Read Access Token is a long JWT string starting with `eyJ...`. The env variable name stays `TMDB_API_KEY` for backwards compatibility.
+The TMDB setting (`tmdb_api_key` in config) accepts a **TMDB Read Access Token** (v4 auth), not the shorter "API Key" (v3 auth). The Read Access Token is a long JWT string starting with `eyJ...`. To pin it across database resets, set `TMDB_API_KEY` in a `.env` (see Configuration Sources).
 
 ## Error Handling Patterns
 
@@ -485,8 +485,9 @@ No client messages currently supported (WebSocket is server-push only).
 
 ### Configuration Sources (Priority Order)
 
-1. **Database** (`app_config` table) — Runtime configuration, editable via API
-2. **Environment variables** (or optional `.env` file) — Server-level settings (DEBUG, HOST, PORT, DATABASE_URL, DB_ECHO). `DB_ECHO=true` enables verbose SQLAlchemy SQL tracing (default off; decoupled from DEBUG so the E2E backend can run with DEBUG=true without flooding logs)
+0. **`.env` pins** (`app/core/env_overrides.py`) — any `ConfigUpdate` field except per-install state (`exportable_fields()`), keyed by its export name in upper case (`TMDB_API_KEY=`, prefix `ENGRAM_` optional; lower-case keys and near-miss typos are warned and ignored), from `ENGRAM_ENV_FILE`, else `~/.engram/.env` (frozen) or `<repo>/.env` then `backend/.env`; process-env `ENGRAM_<NAME>` (prefix required, bare `TVDB_API_KEY` is the built-in key) beats the file. `.env.example` lists every field with its default in the Settings screens' sections and field order (screen-shown fields only; test checks no field is listed twice or unknown and that headings match `SETTINGS_SECTIONS`; keep field order in step when moving a control). `apply_env_overrides()` runs in the lifespan right after `init_db()` and WRITES them into `app_config` through `update_config` (only values that differ), so every reader agrees and a lost row heals at the next start. Validated per key like a settings import; bad keys are skipped, never fatal; only names are logged. `ConfigResponse.env_overridden_fields` and the PUT's `env_overridden` drive the Settings-page notice. `ENGRAM_ENV_FILE=""` turns it off (the test suite does).
+1. **Database** (`app_config` table) — Runtime configuration, editable via API. Always read the row through `select_config_row()` (`ORDER BY id LIMIT 1`): extra rows exist in the wild (test pollution), and an unordered `limit(1)` once served a fixture TMDB token.
+2. **Environment variables** (or optional `.env` file) — Server-level settings (DEBUG, HOST, PORT, DATABASE_URL, DB_ECHO). `Settings` uses `extra="ignore"` so `ENGRAM_*` keys in `backend/.env` don't stop startup. `DB_ECHO=true` enables verbose SQLAlchemy SQL tracing (default off; decoupled from DEBUG so the E2E backend can run with DEBUG=true without flooding logs)
 3. **Defaults** — Hardcoded in `AppConfig` model
 
 ### Configuration Flow
@@ -590,6 +591,7 @@ async def setup_db():
 ```
 
 **Key patterns**:
+- `tests/conftest.py` points `DATABASE_URL` at a throwaway temp DB before `app` is imported (and a session guard asserts it), so the "real" `async_session` below is never `backend/engram.db`. Integration tests once filled the developer's DB with fixture `app_config` rows. Keep any new top-level `app` import below that redirect.
 - Use real `async_session` from app (not mocked)
 - Clean data between tests with autouse fixture
 - Use simulation endpoints (`POST /api/simulate/insert-disc`)

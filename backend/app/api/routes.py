@@ -430,6 +430,7 @@ class ConfigResponse(BaseModel):
     discord_notify_ripped: bool = False
     discord_mention_review: str = ""
     dashboard_base_url: str = ""
+    env_overridden_fields: list[str] = []
 
 
 # How a reviewer answers a "file already exists in library" conflict (#685).
@@ -2006,6 +2007,7 @@ async def get_config() -> ConfigResponse:
 
     Sensitive fields (API keys) are redacted for security.
     """
+    from app.core.env_overrides import env_overridden_fields
     from app.services.config_service import get_config as get_db_config
 
     config = await get_db_config()
@@ -2125,6 +2127,7 @@ async def get_config() -> ConfigResponse:
         discord_notify_ripped=config.discord_notify_ripped is True,
         discord_mention_review=config.discord_mention_review or "",
         dashboard_base_url=config.dashboard_base_url or "",
+        env_overridden_fields=env_overridden_fields(),
     )
 
 
@@ -2224,11 +2227,16 @@ async def update_config(config: ConfigUpdate) -> dict:
 
         await job_manager.resume_parked_discs()
 
+    from app.core.env_overrides import env_override_conflicts
+
+    env_overridden = env_override_conflicts(update_data)
+
     return {
         "status": "updated",
         "persisted": True,
         "restart_required": restart_required,
         "restart_required_labels": [RESTART_REQUIRED_FIELDS[f] for f in restart_required],
+        "env_overridden": env_overridden,
     }
 
 

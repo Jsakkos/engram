@@ -11,6 +11,15 @@ All notable changes to Engram will be documented in this file.
 ## [0.48.0] - 2026-12-20
 
 _Highlights: keep several versions of one episode or movie (special editions, commentary cuts, 4:3 and 16:9), matching starts as soon as a title is ripped, the Import dialog reopens where you left off, and TheDiscDB's episode assignments now apply to discs it recognizes by name._
+### Added
+
+- Settings you never want to type in again, such as the TMDB token or the MakeMKV key, can be kept in a `.env` file, with the names of a settings export in upper case (`TMDB_API_KEY=…`). Engram applies the file at every start, so the value survives an update or a reset database. The Settings page marks such settings, and warns when a change there will be replaced at the next start.
+
+### Fixed
+
+- The TMDB token and other settings could be replaced by test values after the developer test suite had run against the real database. The tests now use a throwaway database, and Engram always reads the same settings row when more than one exists.
+
+### Changed
 
 ### Added
 

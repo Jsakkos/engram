@@ -17,10 +17,9 @@ from __future__ import annotations
 import asyncio
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
 
 from app.core import episode_ordering
-from app.models.app_config import AppConfig
+from app.models.app_config import select_config_row
 from app.models.show_ordering import ShowOrderingPreference
 
 
@@ -36,7 +35,7 @@ async def resolve_show_ordering(
     if tmdb_id is None:
         return ("aired", None)
 
-    config = (await session.execute(select(AppConfig).limit(1))).scalar_one_or_none()
+    config = (await session.execute(select_config_row())).scalar_one_or_none()
     api_key = config.tmdb_api_key if config else ""
     global_default = (
         config.episode_ordering_preference if config else episode_ordering.ORDERING_AIRED

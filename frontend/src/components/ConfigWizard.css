@@ -1242,6 +1242,29 @@
     font-size: 0.9rem;
 }
 
+.env-pinned-notice {
+    margin: 0 1.5rem 0.75rem;
+    padding: 0.75rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    border: 1px solid rgba(252, 211, 77, 0.45);
+    background: rgba(252, 211, 77, 0.08);
+    color: var(--color-sv-ink-dim);
+}
+
+.env-pinned-notice strong {
+    color: var(--color-sv-amber);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+}
+
+.env-pinned-notice p {
+    margin: 0;
+    font-size: 0.9rem;
+}
+
 /* First-run Preferences (#726): two choices and a sentence, sized to fit the
    wizard body at 1366x768 without scrolling. The body already pads 2rem, so the
    step adds none and drops the 400px minimum height. */

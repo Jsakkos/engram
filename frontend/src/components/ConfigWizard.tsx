@@ -8,6 +8,7 @@ import { ConfirmModal } from '../app/components/DiscCard/ActionButtons';
 import { BootstrapLibraryFlow } from './BootstrapLibraryFlow';
 import GpuAccelerationSetting from './GpuAccelerationSetting';
 import SettingsTransferSection from './SettingsTransferSection';
+import { settingLabel } from './settings/settingsTransfer';
 import BackgroundEffectsSetting from './BackgroundEffectsSetting';
 import { PathStatusHint } from './PathStatusHint';
 import { requestTmdbValidation } from '../utils/tmdbValidation';
@@ -383,6 +384,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
     // Set after a save that changed a startup-only setting (#722); the backend
     // names them in the PUT response, so no list of such settings lives here.
     const [restartPrompt, setRestartPrompt] = useState<string[] | null>(null);
+    const [envPinned, setEnvPinned] = useState<string[]>([]);
     const [localModels, setLocalModels] = useState<{models: string[]; error: string | null}>({
         models: [],
         error: null,
@@ -495,6 +497,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                     throw new Error(`Failed to load config: ${response.status}`);
                 }
                 const data = await response.json();
+                setEnvPinned(Array.isArray(data.env_overridden_fields) ? data.env_overridden_fields : []);
                 // Track which sensitive keys are already saved in the database
                 setSavedKeys({
                     makemkv: data.makemkv_key === '***',
@@ -875,6 +878,13 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
             }
 
             const saved = await response.json().catch(() => ({}));
+            const envOverridden: string[] = Array.isArray(saved?.env_overridden) ? saved.env_overridden : [];
+            if (envOverridden.length > 0) {
+                toast.warning(
+                    `Saved, but the .env file sets ${envOverridden.map(settingLabel).join(', ')}: `
+                    + 'its value comes back at the next start. Change it in the .env file to keep it.',
+                );
+            }
             const restartLabels: string[] = Array.isArray(saved?.restart_required_labels)
                 ? saved.restart_required_labels
                 : [];
@@ -2818,6 +2828,17 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                             ))}
                         </nav>
                         {wizardBody}
+                    </div>
+                )}
+
+                {!isOnboarding && envPinned.length > 0 && (
+                    <div className="env-pinned-notice" role="note" data-testid="env-pinned-notice">
+                        <strong>Set by the .env file</strong>
+                        <p>
+                            {envPinned.map(settingLabel).join(', ')}{' '}
+                            {envPinned.length === 1 ? 'is' : 'are'} applied from the .env file at every start.
+                            A change saved here lasts only until Engram restarts.
+                        </p>
                     </div>
                 )}
 

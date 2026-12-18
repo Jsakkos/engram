@@ -197,12 +197,10 @@ class UpdateChecker:
     async def _load_skipped_version(self) -> str | None:
         """Load the skipped version preference from AppConfig."""
         try:
-            from sqlmodel import select
-
-            from app.models.app_config import AppConfig
+            from app.models.app_config import select_config_row
 
             async with async_session() as session:
-                result = await session.execute(select(AppConfig).limit(1))
+                result = await session.execute(select_config_row())
                 config = result.scalar_one_or_none()
                 return config.skipped_update_version if config else None
         except Exception as exc:
@@ -687,12 +685,10 @@ class UpdateChecker:
     async def skip_version(self, version: str) -> None:
         """Persist the user's skip preference and update in-memory state."""
         try:
-            from sqlmodel import select
-
-            from app.models.app_config import AppConfig
+            from app.models.app_config import select_config_row
 
             async with async_session() as session:
-                result = await session.execute(select(AppConfig).limit(1))
+                result = await session.execute(select_config_row())
                 config = result.scalar_one_or_none()
                 if config:
                     config.skipped_update_version = version
@@ -846,12 +842,10 @@ class UpdateChecker:
         if db_url.startswith("sqlite") and ":///" in db_url:
             paths.append(db_url.split(":///", 1)[1])
         try:
-            from sqlmodel import select
-
-            from app.models.app_config import AppConfig
+            from app.models.app_config import select_config_row
 
             async with async_session() as session:
-                result = await session.execute(select(AppConfig).limit(1))
+                result = await session.execute(select_config_row())
                 config = result.scalar_one_or_none()
         except (SQLAlchemyError, OSError) as exc:
             # The install dir's own contents are still checked; this only adds paths.

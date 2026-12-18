@@ -7,7 +7,7 @@ and can be modified via the UI.
 from datetime import datetime
 
 from sqlalchemy import text
-from sqlmodel import Field, SQLModel
+from sqlmodel import Field, SQLModel, select
 
 # Base origin of the fingerprint network — WITHOUT a /v1 suffix. The uploader
 # appends /v1/contribute and the forget endpoint appends /v1/forget, so a stored
@@ -310,3 +310,7 @@ class AppConfig(SQLModel, table=True):
     enable_fingerprint_identification: bool = Field(
         default=True, sa_column_kwargs={"server_default": text("1")}
     )
+
+
+def select_config_row():
+    return select(AppConfig).order_by(AppConfig.id).limit(1)

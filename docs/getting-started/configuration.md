@@ -60,6 +60,39 @@ PORT=8000
 !!! note
     The `.env` file is optional. All fields have sensible defaults. The file is included in `.gitignore` and should never be committed.
 
+## Pinning Settings in a `.env` File
+
+Any setting from the Settings page can also be written in a `.env` file. Engram applies the file **at every start**, after the database is opened and before anything reads the settings. A setting kept there therefore survives a lost or reset database: an update that goes wrong, a reinstall, a fresh worktree. Use it for the values you never want to type in again, typically the TMDB token and the MakeMKV key.
+
+Each key is a setting name from a [settings export](#moving-settings-to-another-install) in upper case, so the export's `tmdb_api_key` becomes `TMDB_API_KEY`:
+
+```ini
+TMDB_API_KEY=eyJhbGciOiJIUzI1NiJ9...
+MAKEMKV_KEY=T-...
+LIBRARY_TV_PATH=/Volumes/Media/TV
+ALWAYS_REVIEW=true
+```
+
+`.env.example` in the repository lists all of them with their defaults, in the sections and order of the Settings screens (Library Paths, Tools & License, ...), so an option sits where the Settings page shows it. The few settings no screen shows (they appear in an export) can be pinned the same way. Per-install state (`setup_complete`, `allow_lan_access`, the fingerprint disclosure) cannot be pinned. Values containing spaces or `{}` (the naming formats) go in double quotes. A lower-case key, or one that is close to a setting name but not one (a typo), is named in the log and ignored; `DEBUG`, `PORT` and other server variables in the same file are left alone.
+
+**Where Engram looks**, first match wins:
+
+| Install | File |
+|---------|------|
+| Any | The path in the `ENGRAM_ENV_FILE` environment variable |
+| Desktop / packaged build | `~/.engram/.env` (beside `engram.db`) |
+| Source checkout | `.env` in the repository root, then `backend/.env` |
+
+In the environment itself (for example in Docker), write the same names with an `ENGRAM_` prefix in capitals: `ENGRAM_TMDB_API_KEY`. They take precedence over the file. The prefix is required there because a bare `TVDB_API_KEY` already means the built-in TheTVDB key; in the file it is optional.
+
+**What to expect:**
+
+- Values are checked like a save on the Settings page. A value that fails the check is skipped with a warning in the log, and Engram starts anyway.
+- An empty value for a key or password (`TMDB_API_KEY=`) pins nothing; the stored value stays.
+- The Settings page marks pinned settings as **Set by the .env file**. You can still change one there, but the `.env` value comes back at the next start, so change it in the file.
+- The log names the settings that were applied, never their values.
+- The file holds credentials: keep it out of version control (the repository's `.gitignore` covers both locations) and readable only by you.
+
 ## LAN Access (Dashboard on Other Devices)
 
 By default Engram binds to `127.0.0.1` (localhost only), so the dashboard is only reachable on the machine running Engram. To monitor from a phone, tablet, or another computer on the same network:
@@ -96,9 +129,10 @@ published ports.
 
 Configuration is resolved in this priority order:
 
-1. **Database** (`app_config` table) -- runtime configuration, editable via API and Config Wizard
-2. **Environment variables** (or `.env` file) -- server-level settings only
-3. **Defaults** -- hardcoded in the `AppConfig` model
+1. **Pinned settings** in a `.env` file (export names in upper case) or `ENGRAM_*` environment variables -- written into the database at every start (see [Pinning Settings](#pinning-settings-in-a-env-file))
+2. **Database** (`app_config` table) -- runtime configuration, editable via API and Config Wizard
+3. **Environment variables** (or `.env` file) -- server-level settings (`DATABASE_URL`, `HOST`, `PORT`, `DEBUG`)
+4. **Defaults** -- hardcoded in the `AppConfig` model
 
 ## Moving Settings to Another Install
 
