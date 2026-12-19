@@ -1,0 +1,2532 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Disc ripping and media organization with a reactive web dashboard">
+      
+      
+      
+        <link rel="canonical" href="https://jsakkos.github.io/engram/superpowers/specs/2026-12-04-episode-movie-variants-design/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../engram.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+    
+    
+      
+        <title>Several versions of one episode or movie, filed with a variant tag (#966) - Engram</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="cyan" data-md-color-accent="pink">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#several-versions-of-one-episode-or-movie-filed-with-a-variant-tag-966" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="Engram" class="md-header__button md-logo" aria-label="Engram" data-md-component="logo">
+      
+  <img src="../../../engram.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Engram
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Several versions of one episode or movie, filed with a variant tag (#966)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Jsakkos/engram" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Jsakkos/engram
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="Engram" class="md-nav__button md-logo" aria-label="Engram" data-md-component="logo">
+      
+  <img src="../../../engram.svg" alt="logo">
+
+    </a>
+    Engram
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Jsakkos/engram" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Jsakkos/engram
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../getting-started/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../getting-started/simulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guide/dashboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guide/import-watch-folder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Import Watch Folder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guide/performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance & Hardware
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guide/linux-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux / macOS Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guide/review-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review Queue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guide/history/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Job History
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guide/contributing-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing Data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guide/llm-episode-matcher/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM Episode Matcher
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../getting-help/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Help
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Deployment
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../deployment/docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Docker (Linux)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../architecture/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../architecture/state-machine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    State Machine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../architecture/websocket/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WebSocket Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../api/rest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    REST Endpoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../api/models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../development/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../development/subtitle-cache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subtitle Cache Build
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../development/subtitle-cache-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subtitle Cache Server Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../development/brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Brand System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../development/fingerprint-privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fingerprint Network Privacy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-what-exists-today" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. What exists today
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. What exists today">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11-tv-a-second-title-on-a-claimed-episode-is-a-conflict-at-three-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 TV: a second title on a claimed episode is a conflict at three layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-movies-one-feature-the-rest-deleted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.2 Movies: one feature, the rest deleted
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13-plumbing-that-already-carries-a-per-title-label-for-tv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.3 Plumbing that already carries a per-title label for TV
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14-contribution-paths" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.4 Contribution paths
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#15-multi-episode-codes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.5 Multi-episode codes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#16-what-media-servers-do-with-two-versions-of-one-episode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.6 What media servers do with two versions of one episode
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#17-thediscdb-already-models-this-and-engram-already-trips-on-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.7 TheDiscDB already models this, and Engram already trips on it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Options
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Options">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#option-a-per-title-label-set-in-review-reuse-disctitleedition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Option A: per-title label set in review (reuse DiscTitle.edition)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#option-b-settings-only-template" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Option B: Settings-only template
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#option-c-recommended-a-with-the-placement-controlled-by-the-existing-episode-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Option C (recommended): A, with the placement controlled by the existing episode format
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-data-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Data model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-ui-sketch-tv-review-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. UI sketch: TV review page
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-ui-sketch-movie-review-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. UI sketch: movie review page
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-organizer-naming" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Organizer naming
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-places-that-must-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Places that must change
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-out-of-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Out of scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-recommendation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Recommendation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-open-questions-findings-and-recommendations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Open questions: findings and recommendations
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10. Open questions: findings and recommendations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#101-reuse-edition-or-add-a-variant-column" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.1 Reuse edition, or add a variant column?
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#102-separator-for-tv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.2 Separator for TV
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#103-must-one-title-stay-unlabelled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.3 Must one title stay unlabelled?
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#104-keep-v2-for-tv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.4 Keep (v2) for TV?
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#105-thediscdb-export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.5 TheDiscDB export
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#106-media-server-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.6 Media-server verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#107-disc-network-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.7 Disc-network schema
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#108-job-level-label" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.8 Job-level label
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sources
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#109-movie-edition-naming-on-jellyfin-from-the-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.9 Movie edition naming on Jellyfin (from the test)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="several-versions-of-one-episode-or-movie-filed-with-a-variant-tag-966">Several versions of one episode or movie, filed with a variant tag (#966)</h1>
+<p>Status: proposal, awaiting maintainer sign-off. No production code yet. Open questions
+investigated 2026-12-05 (section 10); revised the same day after the PR review (normalization,
+validation matrix, movie version lifecycle, contribution race, phasing).</p>
+<p>Request: #966 (relayed from Discord, reporter fox8091). Doctor Who Blu-ray sets carry an
+original and a special-edition version of some episodes; some movie discs carry a 4:3 and a
+16:9 version of the feature. Engram keeps one title per episode (and one feature per movie),
+so only one version survives. The ask is to file several, each named with a variant tag, for
+example <code>Doctor Who - S01E01 - Special Edition.mkv</code>, with nothing changing for users who never
+set a variant.</p>
+<h2 id="1-what-exists-today">1. What exists today</h2>
+<h3 id="11-tv-a-second-title-on-a-claimed-episode-is-a-conflict-at-three-layers">1.1 TV: a second title on a claimed episode is a conflict at three layers</h3>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Where</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Review page</td>
+<td><code>frontend/src/components/ReviewQueue/coverage.ts</code> (<code>collidingCodes</code>, <code>selectionCollides</code>, roster status <code>duplicate</code>), <code>Inspector.tsx</code> ("also claimed by #N" banner), <code>ReviewQueue.tsx</code></td>
+<td>Two selections sharing an episode turn the roster cell red, show the conflict banner, and <strong>disable Save / Finish</strong> (<code>hasConflicts</code>, "TWO TITLES SHARE AN EPISODE. RESOLVE BEFORE SAVING."). There is no way to submit two titles on one episode.</td>
+</tr>
+<tr>
+<td>Auto-escalation</td>
+<td><code>finalization_coordinator._detect_conflicts</code> / <code>_maybe_escalate_conflicts</code></td>
+<td>Groups MATCHED (and re-matchable REVIEW) titles by normalized episode code; any group of 2+ is deep re-matched up the scan ladder, then handed to review. It runs on every <code>check_job_completion</code> re-entry.</td>
+</tr>
+<tr>
+<td>Library</td>
+<td><code>organizer._existing_media</code> / <code>resolve_conflict</code></td>
+<td>The slot is the filename stem without container. A taken slot yields FILE_EXISTS (<code>ask</code>), or <code>overwrite</code> / <code>rename</code> (<code>Show - S01E01 (v2).mkv</code>) / <code>skip</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>TV conflict policy is set by <code>docs/superpowers/specs/2026-09-23-tv-conflict-resolution.md</code>:
+<code>conflict_resolution_default</code> never applies to TV (<code>_tv_conflict_strategy</code>); only an explicit
+per-track <code>overwrite</code> / <code>rename</code> reaches the organizer, and that spec left "a TV conflict notice
+in the review UI" out of scope. So today <code>rename</code> is reachable for TV only through the API.</p>
+<p>TV organize sites that must stay in sync (the table in the 09-23 spec):</p>
+<table>
+<thead>
+<tr>
+<th>Site</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FinalizationCoordinator.finalize_disc_job</code></td>
+<td>automatic end-of-disc organize</td>
+</tr>
+<tr>
+<td><code>FinalizationCoordinator._finalize_tv_if_resolved</code></td>
+<td>after the last review decision</td>
+</tr>
+<tr>
+<td><code>FinalizationCoordinator.process_matched_titles</code></td>
+<td>"organize matched" action</td>
+</tr>
+<tr>
+<td><code>JobManager.amend_title_assignment</code></td>
+<td>correcting a COMPLETED job (hard-codes <code>"ask"</code>)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="12-movies-one-feature-the-rest-deleted">1.2 Movies: one feature, the rest deleted</h3>
+<ul>
+<li><code>DiscTitle.edition</code> already exists (free text, per title). The movie review page has an
+  "Edition tag" input per title with suggestions (Theatrical, Extended, Director's Cut, Unrated,
+  IMAX).</li>
+<li><code>organize_movie</code> renders it through <code>format_movie_filename</code> as Plex's <code>{edition-X}</code>, and
+  appends <code>{edition-X}</code> to an inherited (blank) file format only when an edition exists, so
+  a no-edition movie is byte-identical to its folder name (#576/#577). Braces and a trailing
+  hyphen are stripped from the label.</li>
+<li><strong>Selecting a title is exclusive.</strong> <code>apply_review</code>'s movie branch deletes every other rip that
+  is not a held extra (<code>unselected_titles</code>, <code>UNSELECTED_BY_USER_REASON</code>), organizes the one
+  title, and moves the job to COMPLETED. So two editions from one disc cannot both be kept,
+  even though two different edition tags would never collide in the library.</li>
+<li><code>sanitize_filename</code> drops <code>:</code> silently, so an edition typed as <code>4:3</code> files as <code>{edition-43}</code>.</li>
+</ul>
+<p>Answer to "can the edition tag carry 4:3 / 16:9 as-is": <strong>the naming can, the workflow cannot.</strong>
+Two files <code>Movie (2001) {edition-Fullscreen}.mkv</code> and <code>Movie (2001) {edition-Widescreen}.mkv</code>
+already coexist in one folder and Plex lists them as editions. What is missing is a way to keep
+more than one title from the review page, plus a guard for the <code>:</code> in <code>4:3</code>.</p>
+<h3 id="13-plumbing-that-already-carries-a-per-title-label-for-tv">1.3 Plumbing that already carries a per-title label for TV</h3>
+<ul>
+<li>The review batch request (<code>submitReviewBatch</code>, <code>decisions[].edition</code>) and
+  <code>FinalizationCoordinator._apply_decision_fields</code> accept and store <code>edition</code> for any content
+  type; a changed edition clears a recorded conflict choice (09-23 spec, decision 4).</li>
+<li>The TV review UI never sets it, and no TV organize site reads it.</li>
+<li>The TheDiscDB export (<code>discdb_exporter.py</code>) already sends <code>"edition": title.edition</code> per
+  title.</li>
+</ul>
+<h3 id="14-contribution-paths">1.4 Contribution paths</h3>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Today</th>
+<th>Risk with variants</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fingerprint network (<code>MatchingCoordinator</code>, <code>_may_contribute_fingerprint</code>, <code>_contribution_season_episode</code>)</td>
+<td>Enqueued at match time, before review. One row means "this audio IS episode X". Corrections go through <code>ContributionCorrectionService.correct_title_contribution</code> (retract, then re-contribute when the new target is an episode).</td>
+<td>A re-cut with extra scenes or new audio published as S01E01 teaches the network a second, different "S01E01".</td>
+</tr>
+<tr>
+<td>Disc layout (<code>disc_contribution_queue._derive_assignment</code>)</td>
+<td>A TV title with a single-episode code is sent as <code>episode</code>. Rows are keyed by <code>title_index</code>; the server (<code>engram-fingerprint-server</code>, <code>DiscTitleRowSchema</code>) does not require episodes to be unique across a disc.</td>
+<td>Low. "Title 12 on this disc is S19E01" is true for a special edition. See 10.7.</td>
+</tr>
+<tr>
+<td>TheDiscDB export</td>
+<td><code>season</code>/<code>episode</code> plus <code>edition</code> per title.</td>
+<td>Low. TheDiscDB already stores several titles on one episode (1.7).</td>
+</tr>
+</tbody>
+</table>
+<h3 id="15-multi-episode-codes">1.5 Multi-episode codes</h3>
+<p><code>app/core/episode_codes.py</code> makes one track able to claim <code>S01E01-E03</code>. The variant belongs to
+the FILE, so it composes cleanly: <code>Show - S01E01-E03 - Special Edition.mkv</code>. The roster
+(<code>coverage.ts</code>) counts a combined track against every episode it claims; that rule stays, with
+the slot key widened as below.</p>
+<h3 id="16-what-media-servers-do-with-two-versions-of-one-episode">1.6 What media servers do with two versions of one episode</h3>
+<p>Researched 2026-12-05 from the servers' own docs (sources at the end of section 10).</p>
+<table>
+<thead>
+<tr>
+<th>Server</th>
+<th>Two files <code>S01E01.mkv</code> + <code>S01E01 - Extended.mkv</code> in one season folder</th>
+<th>Documented version naming for episodes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Jellyfin</td>
+<td><strong>Merged as versions</strong> (docs, and tested on 12.4.0, 10.6). The shows docs: "For episodes, multiple versions are recognized when they are in the same season folder and are identified as the same episode per the standard naming scheme"; the first version in the list plays by default.</td>
+<td><code>Series Name S01E01 - Extended.mkv</code> (also <code>- 1080p</code>, <code>- 720p</code>).</td>
+</tr>
+<tr>
+<td>Emby</td>
+<td>Merged; the text after the last <code>-</code> is shown in the version picker (up to 8 versions).</td>
+<td><code>Show - S01E01 - Original Broadcast.mkv</code>.</td>
+</tr>
+<tr>
+<td>Plex</td>
+<td><strong>Not documented.</strong> The TV naming article says optional text after the code is a matching hint, and that text in brackets is ignored. "TV Show Editions" (announced July 9, 2026, PMS 1.43.3+) are show-level only (<code>{edition-...}</code> on the show folder), so they do not fit per-episode versions.</td>
+<td>None for episodes.</td>
+</tr>
+<tr>
+<td>Kodi</td>
+<td>Not verified (wiki unreachable).</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Hazards in Jellyfin's parser that a label must avoid: the 3D tokens (<code>3D</code>, <code>hsbs</code>, <code>fsbs</code>,
+<code>htab</code>, <code>ftab</code>, <code>mvc</code>), the extras words (<code>trailer</code>, <code>sample</code>, suffixes <code>-extra</code>, <code>-other</code>,
+<code>-short</code>, <code>-scene</code>, <code>-trailer</code>), and bare resolutions (<code>1080p</code>, <code>480i</code>), which it sorts as
+resolutions. Brackets, parentheses and braces are scanned for provider ids (<code>[tvdbid-...]</code>).</p>
+<p>Movies: Plex reads <code>{edition-X}</code> off the file. Jellyfin does not understand <code>{edition-...}</code>
+(tested: two such files are two separate movies, 10.6); it groups movie versions named
+<code>&lt;folder name&gt; - &lt;label&gt;.mkv</code>, which users get by setting <code>naming_movie_file_format</code> to
+<code>{title} ({year}) - {edition}</code>.</p>
+<p>Conclusion: for TV the tag is <code>- {label}</code> after the episode code, never <code>{edition-...}</code>: it is
+the one form two servers document as an episode version, and Plex at worst lists both files.</p>
+<h3 id="17-thediscdb-already-models-this-and-engram-already-trips-on-it">1.7 TheDiscDB already models this, and Engram already trips on it</h3>
+<p>A query of TheDiscDB's GraphQL (2026-12-05) for "Doctor Who" returns dozens of discs where two
+or three titles carry the same <code>season</code>/<code>episode</code>, told apart only by the item title (rarely by
+<code>description</code>). Examples:</p>
+<table>
+<thead>
+<tr>
+<th>Release / disc</th>
+<th>Episode</th>
+<th>Titles</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Peter Davison Season One, disc 1</td>
+<td>S19E01</td>
+<td><code>Castrovalva (1)</code> / <code>Castrovalva (1) - Updated Effects</code></td>
+</tr>
+<tr>
+<td>Peter Davison Season One, disc 5</td>
+<td>S19E17</td>
+<td><code>Black Orchid (1)</code> 24:59 / <code>Black Orchid (1) - Extended Version</code> 27:32</td>
+</tr>
+<tr>
+<td>Tom Baker Season One, disc 2</td>
+<td>S12E05</td>
+<td><code>The Ark in Space (1) - Original Effects</code> / <code>... - Updated Effects</code></td>
+</tr>
+<tr>
+<td>Colin Baker Season Two, disc 3</td>
+<td>S23E09</td>
+<td><code>The Trial of a Time Lord: Part 9</code> / <code>... - Special Edition</code></td>
+</tr>
+<tr>
+<td>Jon Pertwee Season Four, disc 4</td>
+<td>S10E15</td>
+<td><code>Planet of the Daleks (1) - Broadcast Version</code> / <code>... - Updated Effects</code></td>
+</tr>
+</tbody>
+</table>
+<p>Movies are modelled the same way (<code>Kingdom of Heaven (Theatrical Cut)</code> and <code>(Director's Cut)</code>
+both <code>MainMovie</code> on one disc), but so are language dubs (Blade Runner 2049's UHD lists five
+<code>MainMovie</code> titles whose <code>description</code> is a language), and a few discs list the same playlist
+twice under one name. So "two titles, one episode" in TheDiscDB is usually a version, not
+always.</p>
+<p>Consequence today: the audio matcher gives both versions the same episode (their dialogue is the
+same; <code>try_discdb_assignment</code>, the low-confidence fallback, would too), <code>_detect_conflicts</code> deep
+re-matches them, the tie cannot break, and the review page will not save until the reviewer
+discards one or files it as an extra. Every owner of these sets hits that, not only those who
+want both versions kept. <code>DiscDbTitleMapping.episode_title</code> already holds the text a label can
+be prefilled from (<code>Castrovalva (1) - Updated Effects</code> gives <code>Updated Effects</code>).</p>
+<h2 id="2-options">2. Options</h2>
+<h3 id="option-a-per-title-label-set-in-review-reuse-disctitleedition">Option A: per-title label set in review (reuse <code>DiscTitle.edition</code>)</h3>
+<p>The reviewer types a label ("Special Edition", "Original", "Widescreen") on a title. A labelled
+title occupies its own slot <code>(episode, label)</code>, so it no longer collides with the unlabelled one.
+The organizer appends <code>- {label}</code> to the episode filename.</p>
+<ul>
+<li>Pro: matches the request literally; one decision per title, made by the person who watched
+  it; no new column (the field, its API, its clearing rule and its DiscDB export exist).</li>
+<li>Pro: zero change for users who never type a label: filenames, conflicts and escalation
+  behave as today.</li>
+<li>Con: free text per title; a 13-episode special-edition disc means typing the label 13 times
+  (mitigated by "apply to all selected" and the datalist, see section 4).</li>
+</ul>
+<h3 id="option-b-settings-only-template">Option B: Settings-only template</h3>
+<p>A Settings field (for example <code>naming_variant_format</code>, default <code>{n}</code> or <code>Version {n}</code>) used when
+the reviewer chooses "keep both" on a conflict, producing <code>Show - S01E01 - Version 2.mkv</code>. This
+is close to today's <code>rename</code> strategy, which already yields <code>Show - S01E01 (v2).mkv</code>.</p>
+<ul>
+<li>Pro: almost free: expose TV <code>rename</code> as a "Keep both" button on the FILE_EXISTS and roster
+  conflict, plus one AppConfig field.</li>
+<li>Con: the name carries no meaning ("v2" is not "Special Edition"); a new AppConfig field needs
+  the three-way sync (AppConfig, ConfigUpdate/ConfigResponse, ConfigWizard).</li>
+<li>Con: does not solve the in-disc case on its own, because the review page still blocks Save
+  on a duplicate; the block would have to learn "keep both" anyway.</li>
+</ul>
+<h3 id="option-c-recommended-a-with-the-placement-controlled-by-the-existing-episode-format">Option C (recommended): A, with the placement controlled by the existing episode format</h3>
+<p>Option A, plus a <code>{variant}</code> placeholder in <code>naming_episode_format</code>. When the user's format
+contains <code>{variant}</code> it goes exactly there; when it does not and a title has a label,
+<code>- {variant}</code> is appended (the same rule movies use for <code>{edition}</code> on an inherited format).
+No new AppConfig field: the "template in Settings" part of the request is the existing episode
+format. A "Keep both" action on a conflict asks for the label (prefilled, see below) rather than
+writing <code>(v2)</code>.</p>
+<h2 id="3-data-model">3. Data model</h2>
+<p><strong>Reuse <code>DiscTitle.edition</code> as the single per-title version label for both content types.</strong> One
+concept ("this title is the <label> version"), one column, one API field. The UI says
+"Version" on TV and keeps "Edition" on movies.</p>
+<ul>
+<li>No schema change, so no Alembic revision and no <code>init_db</code> reconciler work. (If the maintainer
+  prefers a separate <code>variant</code> column, it is a nullable <code>str</code> on <code>DiscTitle</code>:
+  <code>_add_missing_columns()</code> adds it for frozen builds, which skip Alembic, and an Alembic revision
+  covers source installs. No backfill needed.)</li>
+<li>Reusing the column also makes the label the contributed TheDiscDB <code>edition</code> (7.7). That is
+  the intended export (10.5); if TheDiscDB later asks for the label in another field, the
+  exporter maps it there, and only then would a separate column be worth its cost (10.1).</li>
+<li>A changed label already clears a recorded conflict choice (<code>_apply_decision_fields</code>).</li>
+<li>Small fix needed either way: <code>apply_review</code> / <code>_apply_decision_fields</code> set the field only
+  <code>if edition:</code>, so a label cannot be cleared. Treat an explicit empty string as "clear".
+  Clearing is a label change like any other: it resets the recorded conflict choice (decision
+  4 of the 09-23 spec) and goes through the contribution correction in 7.7, which
+  re-contributes the title as its episode, so a title retracted while labelled is not lost
+  to the fingerprint network once unlabelled.</li>
+</ul>
+<p>Normalization (one helper, used by organizer and the slot key): strip braces, path separators
+and the characters <code>sanitize_filename</code> drops; map <code>:</code> between digits to <code>x</code>
+(<code>4:3</code> to <code>4x3</code>, <code>16:9</code> to <code>16x9</code>) instead of deleting it; collapse whitespace; trim trailing
+<code>-</code>.</p>
+<p>The label is normalized <strong>once, server-side, when it is stored</strong> (<code>_apply_decision_fields</code>, the
+reassign path and <code>amend_title_assignment</code>), and the API returns the stored form. Everything
+after that compares stored values, so the frontend needs no port of the normalizer and the
+roster, the auto-escalation and the organizer cannot disagree about whether two labels are
+the same (<code>Cut {A}</code> and <code>Cut A</code> normalize to one label and collide everywhere, not only in
+the library). The slot key is <code>(normalized code, casefold(label))</code>. Case is kept for the
+filename but never distinguishes two versions: Windows and macOS would treat
+<code>... - Special Edition.mkv</code> and <code>... - special edition.mkv</code> as one file, Linux as two, so the
+library check (<code>_existing_media</code>) compares the label part of a TV stem case-insensitively too
+(section 6).</p>
+<p>Validation, per <code>(job, episode code)</code>, enforced by the backend and mirrored by the Save gate:</p>
+<table>
+<thead>
+<tr>
+<th>Titles on the episode</th>
+<th>Allowed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>one, any label</td>
+<td>yes (a lone labelled title is filed with its label)</td>
+</tr>
+<tr>
+<td>several, at most one with an empty label, the rest with distinct labels</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>several, two or more with an empty label</td>
+<td>no: <code>duplicate</code>, as today</td>
+</tr>
+<tr>
+<td>several, two with the same label after normalization and casefold</td>
+<td>no: <code>duplicate</code></td>
+</tr>
+<tr>
+<td>a label refused by the section 6 guardrails</td>
+<td>no, with the reason</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-ui-sketch-tv-review-page">4. UI sketch: TV review page</h2>
+<p>Inspector, beneath the episode picker of the selected title:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a> TITLE #07  ·  52:41  ·  12.4 GB                         [ ▶ Play ] [ Playlist ]
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a> ┌─────────────────────────────────────────────────────────────────────────────┐
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a> │ Episode   [ S01E01 · Rose                                      ▾ ]          │
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a> │ Version   [ Special Edition                                   ]  (optional) │
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a> │           suggestions: Original · Special Edition · Extended · Remastered   │
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a> └─────────────────────────────────────────────────────────────────────────────┘
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a> ⚠ S01E01 also claimed by #02
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>   [ Deep re-match ]   [ Keep both as versions… ]
+</code></pre></div>
+<p>"Keep both as versions…" opens a mini form, one row per claiming title. Prefill, in order:
+the suffix TheDiscDB gives each title (1.7: text after the base episode title, <code>Updated
+Effects</code>, <code>Extended Version</code>, <code>Original Effects</code>); else empty. A title TheDiscDB lists with no
+suffix is left unlabelled. Runtime is not used to guess a label (a wrong prefill is easy to
+accept by mistake); the form shows each title's runtime and the difference (<code>+7:43</code>) as a hint
+instead. The validation matrix in section 3 applies: at most one row empty, the rest distinct:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a> Keep both versions of S01E01
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>   #02  44:58   Version [              ]   (left empty = the plain episode file)
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>   #07  52:41   Version [ Special Edition ]
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>                                        [ Cancel ]  [ Keep both ]
+</code></pre></div>
+<p>Roster strip: a cell holding one unlabelled title plus labelled ones reads as <code>assigned</code> with a
+small stacked marker (for example <code>E01 ×2</code>), not red. Red <code>duplicate</code> remains for two titles in
+the same <code>(episode, label)</code> slot. TitleList shows the label as a chip after the episode code.</p>
+<p>Bulk: a "Set version…" action on the title list's existing multi-select (checkboxes with
+shift-range, <code>bulkSelectedIds</code> in <code>ReviewQueue.tsx</code>), for a run of special-edition titles. No
+job-level field (10.8).</p>
+<p>When TheDiscDB (or the disc network) says two titles share an episode and gives them distinct
+suffixes, the review opens with those labels already filled in, so the Doctor Who case is
+"check and press Finish". It is a prefill only: nothing is filed as a version without a person
+confirming it, because TheDiscDB duplicates are sometimes language dubs or repeated playlists.</p>
+<p>Library conflict (FILE_EXISTS, the cross-disc case: the original was ripped from disc 1, the
+special edition arrives on disc 5): the review reason notice offers
+<code>Replace</code> / <code>Keep both as a version…</code> / <code>Discard</code>, the first and last mapping to today's
+per-track <code>overwrite</code> and <code>skip</code>. This is the TV conflict notice the 09-23 spec deferred.</p>
+<h2 id="5-ui-sketch-movie-review-page">5. UI sketch: movie review page</h2>
+<p>Today each title row has <code>[Edition tag…] [Select] [Discard]</code>, and Select is exclusive. Add a
+third action, <code>Keep as version</code>, which holds the title (like a held extra, #937) instead of
+organizing:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a> #00  1:58:12  31.2 GB  1080p    [ Widescreen  ]  [ Select ] [ Keep as version ] [ Discard ]
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a> #01  1:58:09  27.9 GB  1080p    [ Fullscreen  ]  held as version · Fullscreen     [ Undo ]
+</code></pre></div>
+<p>When <code>Select</code> organizes the main title, every held version is organized too with its own edition
+and is excluded from <code>unselected_titles</code>. Rules: a held version requires a non-empty edition,
+and all kept editions (main plus versions) must differ, or the second would collide with the
+first. With no held versions, Select behaves exactly as today.</p>
+<p>A held version reuses the held-extra state (<code>is_extra</code> stays false; a <code>keep_version</code> marker in
+the title's review decision plays the role <code>kept_extras</code> plays), so there is no new
+<code>JobState</code> or <code>TitleState</code>. Its lifecycle:</p>
+<ul>
+<li><strong>Undo</strong> releases the hold; the title is back to an ordinary candidate.</li>
+<li><strong>Discard</strong> on a held version releases the hold and deletes its rip, like Discard today.</li>
+<li><strong>Select</strong> on a held version makes it the main title; the previous main title is not held
+  unless the user holds it, so it is deleted like any unselected rip.</li>
+<li><strong>Select</strong> on another title organizes the main title and every held version; held versions
+  are never in <code>unselected_titles</code>, so nothing held is deleted.</li>
+<li><strong><code>always_review</code></strong> (<code>_hold_movie_for_always_review</code>, #937) and <strong>imports</strong> both end in
+  <code>_finalize_ripped_movie</code> and the same review page, so they follow the same rules; the only
+  code change there is excluding held versions wherever the non-held rips are listed.</li>
+</ul>
+<h2 id="6-organizer-naming">6. Organizer naming</h2>
+<p>TV, <code>organize_tv_episode(..., variant: str | None = None)</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Format</th>
+<th>Label</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>default <code>{show} - S{season:02d}E{episode:02d}</code></td>
+<td>none</td>
+<td><code>Doctor Who - S01E01.mkv</code> (unchanged)</td>
+</tr>
+<tr>
+<td>default</td>
+<td><code>Special Edition</code></td>
+<td><code>Doctor Who - S01E01 - Special Edition.mkv</code></td>
+</tr>
+<tr>
+<td>default, combined track</td>
+<td><code>Special Edition</code></td>
+<td><code>Doctor Who - S01E01-E02 - Special Edition.mkv</code></td>
+</tr>
+<tr>
+<td><code>{show} - S{season:02d}E{episode:02d} - {episode_title}</code></td>
+<td><code>Special Edition</code></td>
+<td><code>Doctor Who - S01E01 - Rose - Special Edition.mkv</code></td>
+</tr>
+<tr>
+<td><code>{show} - S{season:02d}E{episode:02d} [{variant}] - {episode_title}</code></td>
+<td><code>Special Edition</code></td>
+<td><code>Doctor Who - S01E01 [Special Edition] - Rose.mkv</code></td>
+</tr>
+<tr>
+<td>same</td>
+<td>none</td>
+<td><code>Doctor Who - S01E01 - Rose.mkv</code> (empty <code>[]</code> group stripped)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>ALLOWED_EPISODE_PLACEHOLDERS</code> gains <code>variant</code>; <code>format_episode_filename</code> gains <code>variant=</code>.</li>
+<li>Auto-append <code>- {variant}</code> only when the label is set and the format lacks <code>{variant}</code>, so a
+  no-label file is byte-identical.</li>
+<li>An empty <code>{variant}</code> inside <code>- {variant}</code> in a user format leaves a dangling <code>-</code>. That is
+  already handled: #972 and #974 made <code>_strip_empty_name_groups</code> drop a <code>-</code> left at the end
+  or in the middle of a name.</li>
+<li>An empty <code>[{variant}]</code> leaves <code>[]</code>, which is <strong>not</strong> handled: the helper strips <code>()</code> and the
+  <code>{..-}</code> / <code>[..-]</code> provider tags, and its <code>[...]</code> pattern needs a <code>-</code> before <code>]</code>. Stripping an
+  empty <code>[]</code> (and <code>{}</code>) is new work in 7.1, with tests.</li>
+<li><code>_existing_media</code> / <code>resolve_conflict</code>: the label is part of the stem, so a labelled file is
+  its own slot, and two titles with the same label still get FILE_EXISTS. One change: for TV
+  the stem comparison ignores case (section 3), so a library on Linux cannot hold two
+  versions that differ only in case.</li>
+<li>The ordering projection (#200) and <code>{episode_title}</code> lookup are untouched: the label is
+  appended after them. Jellyfin 12.4 merges versions with the label before or after an
+  episode title (10.6), so the end of the stem is fine.</li>
+<li>Label guardrails (review-time validation, not silent rewriting): refuse a label that is a
+  Jellyfin 3D token, an extras word (<code>trailer</code>, <code>sample</code>, <code>extra</code>, <code>other</code>, <code>short</code>, <code>scene</code>)
+  or a bare resolution, with a message saying why; such a label would make the file an extra or
+  a 3D version on Jellyfin (confirmed: <code>S01E08 - Trailer.mkv</code> became a trailer, 10.6).</li>
+</ul>
+<p>Movies: unchanged renderer. Apply the shared label normalization (the <code>4:3</code> fix) and the
+trailing <code>-</code> stripping in <code>format_movie_filename</code> (10.9).</p>
+<h2 id="7-places-that-must-change">7. Places that must change</h2>
+<p>Backend:</p>
+<ol>
+<li><code>app/core/organizer.py</code>: <code>variant</code> in <code>ALLOWED_EPISODE_PLACEHOLDERS</code>,
+   <code>format_episode_filename</code>, <code>organize_tv_episode</code>, <code>tv_organizer</code>'s wrapper; stripping an
+   empty <code>[]</code> / <code>{}</code> group (new; the <code>-</code> case landed in #972/#974), with tests; shared label
+   normalization (also used by <code>format_movie_filename</code>); case-insensitive TV stem comparison
+   in <code>_existing_media</code>.</li>
+<li>The four TV organize sites (1.1 table) pass <code>variant=title.edition</code>.
+   <code>amend_title_assignment</code>'s <code>NewTarget</code> gains an optional label in v1, so a user who
+   mislabels a version (or files one as the plain episode) can fix it after the job completes.
+   The amend path already moves the file and corrects contributions; the label only changes
+   the target name and the slot it is checked against.</li>
+<li><code>finalization_coordinator._detect_conflicts</code> and <code>_normalize_episode_code</code> grouping: key by
+   <code>(normalized code, normalized label)</code>, so labelled versions are never deep re-matched behind
+   the reviewer's back on <code>check_job_completion</code> re-entry. The same key applies to every other
+   place that groups titles by episode code: roster coverage (<code>get_season_roster</code> in <code>routes.py</code>,
+   <code>coverage.ts</code> on the frontend). Any new or changed <code>matched_episode</code> reader must be
+   classified in <code>tests/unit/test_matched_episode_consumers.py</code>, which fails until it is.</li>
+<li><code>_apply_decision_fields</code>: allow clearing the label with an explicit empty string (it
+   ignores a falsy <code>edition</code> today; <code>JobManager</code>'s reassign path already treats <code>""</code> as a value).</li>
+<li>Movie <code>apply_review</code> branch: a "keep as version" decision (held, like <code>kept_extras</code>),
+   excluded from <code>unselected_titles</code>, organized after the main title with its edition; reject
+   duplicate editions. The same exclusion in <code>_hold_movie_for_always_review</code> and the import path
+   (<code>_finalize_ripped_movie</code>).</li>
+<li>API: the review batch already carries <code>edition</code>; add the movie <code>keep_version</code> action to the
+   per-title review request (<code>routes.py</code> review models).</li>
+<li>Contributions:</li>
+<li>Fingerprint: <code>_may_contribute_fingerprint</code> refuses a labelled title; setting a label in
+     review calls <code>correct_title_contribution</code> with a non-episode target. That service
+     already covers a row that uploaded (<code>upload_status == "success"</code>: it queues a
+     <code>FingerprintRetraction</code>, then drops the row), so a version labelled after its upload is
+     retracted, not left on the network as the plain episode. Clearing a label calls it with
+     the episode target, which re-contributes. The unlabelled title keeps contributing.</li>
+<li>Race: enqueue happens at match time and the uploader runs concurrently with the review
+     request, so a row can be mid-upload when the label is set. Today the service deletes any
+     row not yet marked <code>success</code> without a retraction; if the upload lands a moment later,
+     the fingerprint stays on the network. Fix in the service, not per caller: queue a
+     retraction for every row except one the uploader has never picked up (claim the row
+     with a status update in the same transaction, so the uploader skips it), and rely on
+     the server treating a retraction of an unknown fingerprint as a no-op. The same race
+     affects today's reassignments, so the fix is worth having on its own.</li>
+<li>Disc layout: unchanged. A labelled title is still sent as <code>episode</code> (10.7).</li>
+<li>TheDiscDB export: unchanged: <code>season</code>/<code>episode</code> plus the label in <code>edition</code> (10.5).</li>
+<li>Diagnostics: include the label in the per-track lines of <code>build_job_detail</code> so bundles show
+   why two tracks share an episode.</li>
+<li>TheDiscDB prefill: a helper that derives a label from <code>DiscDbTitleMapping.episode_title</code>
+   for titles whose mapping shares <code>(season, episodes)</code> with another mapping on the disc (strip
+   the shared base title and a leading <code>-</code>), exposed on the review payload as a suggestion.
+   Persisted mappings already carry <code>episode_title</code>, so no schema change.</li>
+</ol>
+<p>Frontend:</p>
+<ol>
+<li><code>ReviewQueue/coverage.ts</code>: collision key <code>(code, label)</code>; roster status for a stacked
+    episode; tests in <code>coverage.test.ts</code>.</li>
+<li><code>ReviewQueue.tsx</code>: per-title label state for TV (reuse <code>selectedEditions</code>), Save/Finish gate
+    reads the new collision set; movie "Keep as version" action.</li>
+<li><code>Inspector.tsx</code>: Version field and "Keep both as versions…" form; <code>TitleList.tsx</code> label
+    chip; <code>SeasonRosterStrip.tsx</code> stacked marker; <code>ReviewReasonNotice.tsx</code> TV FILE_EXISTS
+    actions.</li>
+<li>Settings: document <code>{variant}</code> in the episode-format help text and preview.</li>
+</ol>
+<p>Docs: user docs on naming formats; the bot's docs pick it up through <code>BOT_DOCS_INCLUDE</code>.</p>
+<p>Tests: organizer naming table above (byte-identical default is the key regression test);
+<code>_detect_conflicts</code> with labels; movie keep-version organize and cleanup; contribution refusal
+and retraction; <code>coverage.test.ts</code>; one E2E flow through the simulator with two titles on one
+episode.</p>
+<h2 id="8-out-of-scope">8. Out of scope</h2>
+<ul>
+<li>Filing variants without a person (the matcher cannot tell an original from a special edition,
+  and TheDiscDB duplicates are sometimes dubs or repeated playlists; TheDiscDB suffixes and a
+  runtime gap only prefill the review). Auto-applying an exact-hash TheDiscDB label set is a
+  possible follow-up once the prefill has been seen on real discs.</li>
+<li>Plex show-level TV editions (<code>{edition-...}</code> on the show folder): a different feature
+  (a whole series in a second edition), and it would need a second show folder.</li>
+<li>Renaming files already in the library.</li>
+</ul>
+<h2 id="9-recommendation">9. Recommendation</h2>
+<p><strong>Option C.</strong> Per-title "Version" label set in review, stored in the existing
+<code>DiscTitle.edition</code> column (no migration), filed as <code>- {label}</code> after the episode code or
+wherever the user's episode format puts <code>{variant}</code>. A labelled title is its own slot in the
+roster, the auto-escalation and the library, so the plain episode keeps today's behavior.
+When TheDiscDB names the versions, the review opens with the labels prefilled. Movies reuse the
+edition tag as-is and gain "Keep as version" so more than one title survives the Select.
+Labelled titles are kept out of the fingerprint network; the disc layout and TheDiscDB export
+send them as the episode they are. Ship TV first (the reported case, and it unblocks every
+Doctor Who owner, 1.7), movies second; both default to unchanged behavior.</p>
+<p>Implementation phasing, so follow-up PRs can reference it:</p>
+<ol>
+<li>Organizer: label normalization, <code>{variant}</code> placeholder, empty <code>[]</code> stripping,
+   case-insensitive TV slot check (7.1). No behavior change without a label.</li>
+<li>TV review: Version field, collision key, validation matrix, "Keep both" form, roster
+   marker, TV FILE_EXISTS notice, amend with a label (7.2 to 7.4, 7.10 to 7.12).</li>
+<li>Contributions: fingerprint refusal and the race-safe correction (7.7).</li>
+<li>Movies: "Keep as version" and its lifecycle (7.5, 7.6).</li>
+<li>TheDiscDB prefill and diagnostics (7.8, 7.9), once real discs have been seen.</li>
+</ol>
+<h2 id="10-open-questions-findings-and-recommendations">10. Open questions: findings and recommendations</h2>
+<p>Investigated 2026-12-05. Each item ends with a recommendation. Item 6 was tested on Jellyfin;
+item 5 is a question to TheDiscDB that does not block anything; item 9 came out of the test.</p>
+<h3 id="101-reuse-edition-or-add-a-variant-column">10.1 Reuse <code>edition</code>, or add a <code>variant</code> column?</h3>
+<p>Findings: <code>DiscTitle.edition</code> is written only by a person in review (<code>_apply_decision_fields</code>,
+<code>JobManager</code>'s reassign path, <code>ReassignRequest.edition</code>). Nothing automatic writes it, and no TV
+code reads it, so on TV jobs it is always empty today: reusing it changes no existing data. Its
+readers already suit a version label: the dashboard track grid (<code>TrackGrid.tsx</code>) and the history
+detail panel (<code>HistoryPage.tsx</code>) render it as a badge for any title, and the TheDiscDB export
+sends it. A second column would need its own API field, adapter, two badges and an export field
+for the same idea.</p>
+<p><strong>Recommendation: reuse <code>edition</code>.</strong> Call it "Version" in the TV UI and keep "Edition" for
+movies. A separate column only pays off if one title needed a version label and an edition at
+once, which no disc in the TheDiscDB sample does. This depends on 10.5: reuse means the label
+is exported as <code>edition</code>, which is the recommendation there. If TheDiscDB asks for the label
+elsewhere, the exporter maps it, and only an answer of "send the version as an extra" would
+reopen this question.</p>
+<h3 id="102-separator-for-tv">10.2 Separator for TV</h3>
+<p>Findings (1.6): <code>- Label</code> is the only form Jellyfin and Emby document as an episode version
+(<code>S01E01 - Extended.mkv</code>, <code>S01E01 - Original Broadcast.mkv</code>). <code>[Label]</code> is ignored by Plex but
+documented as a version by neither (Jellyfin 12.4 did merge it in the test, 10.6); <code>(Label)</code> is
+documented by none, and Jellyfin scans brackets and parentheses for provider ids. <code>- Label</code> is
+also what TheDiscDB's titles use (<code>Castrovalva (1) - Updated Effects</code>).</p>
+<p><strong>Recommendation: <code>- Label</code>, appended, with the review-time guardrails in section 6.</strong> Users
+who prefer brackets can place <code>[{variant}]</code> in their episode format; the empty group is stripped
+when there is no label.</p>
+<h3 id="103-must-one-title-stay-unlabelled">10.3 Must one title stay unlabelled?</h3>
+<p>Findings: TheDiscDB shows both patterns. Some sets list <code>Castrovalva (1)</code> beside
+<code>Castrovalva (1) - Updated Effects</code>; others label both (<code>- Original Effects</code> / <code>- Updated
+Effects</code>, <code>- Broadcast Version</code> / <code>- Updated Effects</code>). In the Jellyfin test (10.6) the
+unlabelled file was the default version; with both labelled, the alphabetically first was. A
+server that does not merge versions shows both files either way.</p>
+<p><strong>Recommendation: no requirement.</strong> Allow all versions to be labelled; at most one may be
+unlabelled, and the labels must be distinct (validation matrix, section 3).
+The prefill follows TheDiscDB: a title it lists without a suffix stays unlabelled, so the plain
+<code>S01E01.mkv</code> is the broadcast version whenever the disc data says so.</p>
+<h3 id="104-keep-v2-for-tv">10.4 Keep <code>(v2)</code> for TV?</h3>
+<p>Findings: TV <code>rename</code> (<code>S01E01 (v2).mkv</code>) is reachable only through the API today; the 09-23
+spec left TV conflict UI out of scope. No server documents <code>(v2)</code> as a version; Jellyfin scans
+parentheses for ids, and Plex treats unbracketed text as a matching hint. <code>v2</code> also tells a
+viewer nothing.</p>
+<p><strong>Recommendation: do not expose <code>(v2)</code> in the TV UI.</strong> "Keep both" always asks for a label. Keep
+the API value for compatibility. (Movie <code>rename</code> is unchanged; it is the movie conflict default
+and outside #966.)</p>
+<h3 id="105-thediscdb-export">10.5 TheDiscDB export</h3>
+<p>Findings (1.7): TheDiscDB's own data stores several titles on one episode as type <code>Episode</code>
+with the same season and episode, told apart by the item title and occasionally <code>description</code>.
+Engram's export row per title carries <code>season</code>, <code>episode</code>, <code>edition</code> and <code>extra_description</code>,
+but no item-title field, so the label can only travel in <code>edition</code>. The maintainer's
+understanding (2026-12-05) is that TheDiscDB's Engram import does not use <code>edition</code>.</p>
+<p><strong>Recommendation: export both titles as the same episode with the label in <code>edition</code></strong> (no
+exporter change), and ask TheDiscDB's maintainer to map it. Sending the labelled title as an
+extra instead would contradict what TheDiscDB already records for these discs. If the import
+ignores <code>edition</code>, the cost is that a contributed disc arrives with two unlabelled titles on one
+episode, which a TheDiscDB editor can name; nothing is wrong, only less complete. This does not
+block the Engram work. Draft question:</p>
+<blockquote>
+<p>Engram's disc export can now carry two titles assigned to the same episode (for example the
+broadcast and "Updated Effects" versions on the Doctor Who Blu-rays, which TheDiscDB already
+lists this way). Each title row has <code>season</code>, <code>episode</code> and an <code>edition</code> string holding the
+version name ("Updated Effects"). Does the Engram import accept two titles with the same
+season and episode, and could <code>edition</code> be stored as the item title suffix or <code>description</code>?
+If you would rather receive it in another field, which one?</p>
+</blockquote>
+<h3 id="106-media-server-verification">10.6 Media-server verification</h3>
+<p>Plex: documents nothing about two files with one <code>SxxEyy</code>; its forum (2022) said editions were
+movie-only, and the 2026 TV editions are show-level only. Worst case is benign: Plex lists both
+files under the episode. No Plex server is available to test, so Plex stays documented as
+"lists both, may merge" and does not drive the design.</p>
+<p><strong>Jellyfin: tested 2026-12-05 on Jellyfin 12.4.0</strong> (<code>jellyfin/jellyfin:latest</code>), in a
+throwaway container with its own config and metadata fetchers off, deleted afterwards. The
+grouping was read from the instance's database (<code>BaseItems.PrimaryVersionId</code> and each primary's
+<code>LocalAlternateVersions</code>). The test files (18 clips, filename on screen, README) are generated
+under the gitignored <code>artifacts/jellyfin-variant-test/</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Files</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>E01</td>
+<td><code>S01E01</code> + <code>S01E01 - Updated Effects</code></td>
+<td><strong>Merged</strong>; plain file is the primary (default) version.</td>
+</tr>
+<tr>
+<td>E02</td>
+<td><code>S01E02 - Pilot</code> + <code>S01E02 - Pilot - Extended</code> (label after an episode title)</td>
+<td><strong>Merged</strong>; plain is primary.</td>
+</tr>
+<tr>
+<td>E03</td>
+<td><code>S01E03 - Original Effects</code> + <code>S01E03 - Updated Effects</code> (no plain file)</td>
+<td><strong>Merged</strong>; <code>Original Effects</code> is primary (the alphabetically first).</td>
+</tr>
+<tr>
+<td>E04</td>
+<td><code>S01E04</code> + <code>S01E04 [Special Edition]</code></td>
+<td><strong>Merged</strong>; plain is primary.</td>
+</tr>
+<tr>
+<td>E05</td>
+<td><code>S01E05 - Rose</code> + <code>S01E05 - Special Edition - Rose</code> (label before the title)</td>
+<td><strong>Merged</strong>.</td>
+</tr>
+<tr>
+<td>E06-07</td>
+<td><code>S01E06-E07</code> + <code>S01E06-E07 - Special Edition</code></td>
+<td><strong>Merged</strong> (episode 6, range kept).</td>
+</tr>
+<tr>
+<td>E08</td>
+<td><code>S01E08</code> + <code>S01E08 - Trailer</code></td>
+<td><strong>Not a version</strong>: the second file became a <code>Trailer</code> extra.</td>
+</tr>
+<tr>
+<td>Movie</td>
+<td><code>Variant Movie (2001) - Widescreen</code> + <code>- Fullscreen</code></td>
+<td><strong>Merged</strong> into one movie.</td>
+</tr>
+<tr>
+<td>Movie</td>
+<td><code>Edition Movie (2002) {edition-Widescreen}</code> + <code>{edition-Fullscreen}</code></td>
+<td><strong>Two separate movies</strong>, both titled "Edition Movie".</td>
+</tr>
+</tbody>
+</table>
+<p>Conclusions:</p>
+<ul>
+<li>The TV design works on Jellyfin as proposed: the label's position relative to an episode
+  title does not matter, so the auto-append stays at the end of the stem (section 6).</li>
+<li>The unlabelled file is the default version, which supports 10.3's prefill rule.</li>
+<li>The extras-word guardrail is needed (section 6).</li>
+<li><strong>New finding, movies:</strong> Engram's movie default (blank <code>naming_movie_file_format</code>, which
+  appends <code>{edition-X}</code>) produces separate movies on Jellyfin. That already affects anyone who
+  files two editions today, and it would affect #966's 4:3 / 16:9 case. See 10.9.</li>
+</ul>
+<h3 id="107-disc-network-schema">10.7 Disc-network schema</h3>
+<p>Findings: the server keys disc rows by <code>title_index</code>; nothing in <code>DiscTitleRowSchema</code>, the
+canonical form or the digest requires episodes to be unique on a disc. An unknown field such as
+<code>variant</code> would be stripped by the schema and left out of the digest, so it would be silently
+dropped, not rejected. Sending a labelled title as <code>episode</code> is true ("title 12 on this disc is
+S19E01"), and the next owner of that disc reaches the same review whether the second title comes
+back as <code>episode</code> or is matched by audio: the prefill and label are what help them, and
+TheDiscDB already provides the label text.</p>
+<p><strong>Recommendation: no server change.</strong> Send labelled titles as <code>episode</code> (reverting the earlier
+draft's <code>discarded</code>, which would throw away a true assignment). Keep them out of the
+fingerprint network, which stores one audio fingerprint per episode; an extended cut there
+would raise poison-check conflicts against the broadcast cut. Revisit a <code>variant</code> field only if
+the disc network becomes a source of labels for discs TheDiscDB lacks.</p>
+<h3 id="108-job-level-label">10.8 Job-level label</h3>
+<p>Findings: the review page already has bulk multi-select with shift-range
+(<code>bulkSelectedIds</code>). The Doctor Who sets interleave plain and labelled titles on one disc
+(Castrovalva: titles 11/12, 13/14, ...), so "one label for every title on this disc" is wrong
+for the reported case, and TheDiscDB prefill covers it better.</p>
+<p><strong>Recommendation: no job-level field.</strong> Add "Set version…" to the existing bulk actions.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Jellyfin shows: https://jellyfin.org/docs/general/server/media/shows/</li>
+<li>Jellyfin movies: https://jellyfin.org/docs/general/server/media/movies/</li>
+<li>Jellyfin identifiers: https://jellyfin.org/docs/general/server/metadata/identifiers</li>
+<li>Jellyfin discussion: https://github.com/jellyfin/jellyfin/discussions/7900</li>
+<li>Jellyfin forum, Doctor Who alternate presentations:
+  https://forum.jellyfin.org/t-doctor-who-1963-how-to-organize-alternate-episode-presentations</li>
+<li>Emby TV naming: https://emby.media/support/articles/TV-Naming.html</li>
+<li>Plex TV naming: https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/</li>
+<li>Plex forum, multiple versions of TV episodes: https://forums.plex.tv/t/multiple-versions-tv-episodes/824731</li>
+<li>Plex TV Show Editions announcement: https://forums.plex.tv/t/tv-show-editions-release/940424</li>
+<li>TheDiscDB GraphQL (<code>https://thediscdb.com/graphql/</code>), <code>mediaItems</code> titled "Doctor Who",
+  "Kingdom of Heaven", "Blade Runner", queried 2026-12-05.</li>
+<li><code>engram-fingerprint-server</code> <code>src/schemas.ts</code>, <code>src/disc_canonical_form.ts</code> at <code>ffe16b0</code>.</li>
+</ul>
+<h3 id="109-movie-edition-naming-on-jellyfin-from-the-test">10.9 Movie edition naming on Jellyfin (from the test)</h3>
+<p>Findings: with the default (blank) movie filename format, an edition is appended as Plex's
+<code>{edition-X}</code>. Jellyfin 12.4 does not read that tag, so two editions of one movie show as two
+separate "Edition Movie" entries. <code>- X</code> merges on Jellyfin, but Plex reads a plain <code>- X</code> only
+as part of the title, not as an edition.</p>
+<p>That workaround is broken today: <code>format_movie_filename("{title} ({year}) - {edition}", ...)</code>
+returns <code>Variant Movie (2001) -</code> for a movie with no edition (checked against the current code),
+because <code>_strip_empty_name_groups</code> only removes empty <code>()</code>, <code>{..-}</code> and <code>[..-]</code> groups. The
+trailing <code>-</code> fix section 6 needs for <code>{variant}</code> fixes this too.</p>
+<p><strong>Recommendation:</strong> do not change the default inside #966; it would rename files for Plex users.
+Make the trailing <code>-</code> fix shared by the episode and movie formatters, then have the user docs
+and the Settings help text say: Jellyfin users who keep several editions set the movie filename
+format to <code>{title} ({year}) - {edition}</code>. A media-server preset (Plex / Jellyfin) for naming
+formats is a reasonable separate issue.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.sections", "navigation.expand", "navigation.top", "search.highlight", "content.code.copy"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
