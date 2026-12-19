@@ -7,6 +7,7 @@ import pytest
 
 from app.core.analyst import TitleInfo
 from app.core.discdb_classifier import (
+    DISCDB_OVERRIDE_CONFIDENCE,
     HASH_LOOKUP_QUERY,
     NAME_SEARCH_QUERY,
     DiscDbSignal,
@@ -18,6 +19,7 @@ from app.core.discdb_classifier import (
     _parse_name_from_label,
     bind_mappings_to_scan,
     classify_from_discdb,
+    name_search_confidence,
 )
 from app.models.disc_job import ContentType
 
@@ -537,3 +539,92 @@ class TestMappingsBindToScannedTitles:
         for query in (HASH_LOOKUP_QUERY, NAME_SEARCH_QUERY):
             assert "sourceFile" in query
             assert "segmentMap" in query
+
+
+def _name_search_response(slug="S07D05", other_disc_slug="S01D01"):
+    """A name search whose first release's first disc is NOT the scanned disc."""
+    return {
+        "mediaItems": {
+            "nodes": [
+                {
+                    "title": "Bluey",
+                    "type": "Series",
+                    "year": 2018,
+                    "externalids": {"tmdb": "82728"},
+                    "releases": [
+                        {
+                            "discs": [
+                                {
+                                    "slug": other_disc_slug,
+                                    "titles": [_discdb_title(0, "0:30:00", 1, "")],
+                                },
+                                {"slug": slug, "titles": BLUEY_DISCDB_TITLES},
+                            ]
+                        }
+                    ],
+                }
+            ]
+        }
+    }
+
+
+@pytest.mark.unit
+class TestNameSearchConfidence:
+    """A perfect duration fingerprint must actually reach the override bar.
+
+    ``0.70 + 1.0 * 0.20`` is ``0.8999999999999999`` in floating point, so the
+    coordinator's ``>= 0.90`` override could never fire for a name match while
+    the log printed "(90%)".
+    """
+
+    def test_a_perfect_score_reaches_the_override_bar(self):
+        assert 0.70 + 1.0 * 0.20 < 0.90  # the float trap this guards against
+        assert name_search_confidence(1.0) >= DISCDB_OVERRIDE_CONFIDENCE
+
+    def test_an_imperfect_score_stays_below_it(self):
+        assert name_search_confidence(0.99) < DISCDB_OVERRIDE_CONFIDENCE
+        assert name_search_confidence(0.90) == pytest.approx(0.88)
+
+    @patch("app.core.discdb_classifier._graphql_request")
+    def test_exact_fingerprint_name_match_overrides_and_rebinds(self, mock_request):
+        # Exact durations for every title TheDiscDB lists, numbered like its scan.
+        scan = [
+            TitleInfo(
+                t["index"],
+                _parse_duration(t["duration"]),
+                t["size"],
+                0,
+                source_filename=t["sourceFile"],
+            )
+            for t in BLUEY_DISCDB_TITLES
+        ]
+        mock_request.return_value = _name_search_response()
+
+        signal = classify_from_discdb("BLUEY_S2", scan)
+
+        assert signal is not None
+        assert signal.source == "name_search"
+        assert signal.confidence >= DISCDB_OVERRIDE_CONFIDENCE
+        assert signal.disc_slug == "S07D05"
+        assert signal.tmdb_id == 82728
+        # Bound through bind_mappings_to_scan like a hash match (#912).
+        assert {m.index for m in signal.title_mappings} == {t.index for t in scan}
+
+
+@pytest.mark.unit
+class TestNameOnlyMatchHasNoDiscSlug:
+    """Strategy 3 returns the first release's first disc with no evidence it is
+    the disc in the drive; its slug names the backup folder and the Discord disc
+    label, so it must not be recorded."""
+
+    @patch("app.core.discdb_classifier._graphql_request")
+    def test_name_only_match_drops_the_disc_slug(self, mock_request):
+        mock_request.return_value = _name_search_response()
+        scan = [TitleInfo(0, 2600, 5_000_000_000, 0)]  # fits no disc's durations
+
+        signal = classify_from_discdb("BLUEY_S7D5", scan)
+
+        assert signal is not None
+        assert signal.confidence == 0.50
+        assert signal.disc_slug is None
+        assert signal.matched_title == "Bluey"

@@ -17,6 +17,7 @@ from sqlmodel import select
 from app.api.websocket import manager as ws_manager
 from app.core.analyst import DiscAnalyst
 from app.core.disc_source import DiscSource
+from app.core.discdb_classifier import DISCDB_OVERRIDE_CONFIDENCE, _safe_int
 from app.core.episode_runtime import find_short_titles
 from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError
 from app.core.extractor import MakeMKVExtractor, ScanTimeoutError, title_index_from_filename
@@ -2474,6 +2475,40 @@ class IdentificationCoordinator:
                 )
                 tmdb_signal = tv_retry
 
+        # Does TheDiscDB own this disc's identity (and its title mappings)? A
+        # ContentHash hit names the exact disc, so it wins over a label-derived
+        # TMDB guess. A name search is only as good as the name: even a perfect
+        # duration fingerprint must agree with the job's own TMDB result, or it
+        # is a different title whose discs happen to look alike. Both ids are
+        # normalized to int so a "82728" from one side still agrees with 82728.
+        discdb_overrides = bool(
+            discdb_signal and discdb_signal.confidence >= DISCDB_OVERRIDE_CONFIDENCE
+        )
+        discdb_tmdb_id = _safe_int(discdb_signal.tmdb_id) if discdb_signal else None
+        tmdb_tmdb_id = _safe_int(tmdb_signal.tmdb_id) if tmdb_signal else None
+        if discdb_tmdb_id and tmdb_tmdb_id and discdb_tmdb_id != tmdb_tmdb_id:
+            if discdb_signal.source == "hash_match":
+                logger.info(
+                    f"Job {job_id}: TheDiscDB hash match '{discdb_signal.matched_title}' "
+                    f"(TMDB #{discdb_tmdb_id}) disagrees with TMDB "
+                    f"'{tmdb_signal.tmdb_name}' (#{tmdb_tmdb_id}); the hash match wins"
+                )
+            else:
+                discdb_overrides = False
+                logger.info(
+                    f"Job {job_id}: TheDiscDB name match '{discdb_signal.matched_title}' "
+                    f"(TMDB #{discdb_tmdb_id}) disagrees with TMDB "
+                    f"'{tmdb_signal.tmdb_name}' (#{tmdb_tmdb_id}); not using its identity"
+                )
+                if not is_staging:
+                    # The slugs were recorded from this same disagreeing hit, at
+                    # any confidence: they would name a different title's disc.
+                    job.discdb_slug = None
+                    job.discdb_disc_slug = None
+                # Drop it entirely: a rejected hit must not back-fill the name
+                # below or be stashed as ``_discdb_signal`` for later gates.
+                discdb_signal = None
+
         from app.core.ai_client import ai_is_configured
 
         # AI-powered identification fallback (not for staging). Skipped when the
@@ -2484,7 +2519,7 @@ class IdentificationCoordinator:
             not is_staging
             and not network_confident
             and not tmdb_signal
-            and not (discdb_signal and discdb_signal.confidence >= 0.90)
+            and not discdb_overrides
             and config.ai_identification_enabled
             and ai_is_configured(config.ai_provider, config.ai_api_key)
         ):
@@ -2608,7 +2643,7 @@ class IdentificationCoordinator:
                 )
 
         # If TheDiscDB returned a high-confidence match, override the analysis
-        if not network_confident and discdb_signal and discdb_signal.confidence >= 0.90:
+        if not network_confident and discdb_overrides:
             if not is_staging:
                 logger.info(
                     f"Job {job_id}: TheDiscDB override — "
