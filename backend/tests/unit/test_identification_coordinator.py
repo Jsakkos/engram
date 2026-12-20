@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import pytest
 
 from app.core.analyst import DiscAnalysisResult
+from app.core.discdb_classifier import DiscDbTitleMapping
 from app.core.tmdb_classifier import TmdbSignal
 from app.models import DiscJob, JobState
 from app.models.disc_job import ContentType
@@ -633,3 +634,129 @@ class TestRunClassificationNetworkDisc:
         assert analysis is result
         assert analysis.classification_source != "fingerprint_network"
         coord._set_discdb_mappings.assert_not_called()
+
+
+@pytest.mark.unit
+class TestDiscDbNameMatchOverrideGuard:
+    """A perfect duration-fingerprint name match now reaches the 0.90 override
+    (it used to stop at 0.8999999999999999), so it installs TheDiscDB's title
+    mappings. A name search is only as good as the name: when its TMDB id
+    disagrees with the job's own TMDB result it must not override, and the
+    slugs it recorded must not name the backup folder."""
+
+    def _signal(self, source="name_search", tmdb_id=82728):
+        return SimpleNamespace(
+            content_type=ContentType.TV,
+            confidence=0.90,
+            matched_title="Bluey",
+            source=source,
+            disc_slug="season-2-first-half",
+            tmdb_id=tmdb_id,
+            title_mappings=[DiscDbTitleMapping(index=0, title_type="Episode", season=2)],
+        )
+
+    def _setup(self, monkeypatch, discdb_signal, tmdb_id):
+        analyst = MagicMock()
+        result = _analysis(content_type=ContentType.TV, detected_name="Bluey", confidence=0.6)
+        analyst.analyze.return_value = result
+        coord = _make_coord(analyst)
+        _patch_config(monkeypatch, _config(discdb_enabled=True, tmdb_api_key="key"))
+        monkeypatch.setattr("app.core.features.DISCDB_LOOKUP_ENABLED", True)
+        monkeypatch.setattr(
+            "app.core.discdb_classifier.classify_from_discdb", Mock(return_value=discdb_signal)
+        )
+        tmdb_signal = SimpleNamespace(
+            content_type=ContentType.TV, confidence=0.8, tmdb_name="Bluey", tmdb_id=tmdb_id
+        )
+        monkeypatch.setattr(
+            "app.core.tmdb_classifier.classify_from_tmdb", Mock(return_value=tmdb_signal)
+        )
+        return coord
+
+    async def test_agreeing_name_match_overrides_with_mappings(self, monkeypatch):
+        coord = self._setup(monkeypatch, self._signal(), tmdb_id=82728)
+        job = _job_with_hash("BLUEY_S2")
+
+        analysis = await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert analysis.classification_source == "discdb_name_search"
+        assert analysis.needs_review is False
+        coord._set_discdb_mappings.assert_called_once()
+        assert job.discdb_mappings_json is not None
+        assert job.discdb_disc_slug == "season-2-first-half"
+
+    async def test_name_match_with_wrong_tmdb_id_does_not_override(self, monkeypatch):
+        coord = self._setup(monkeypatch, self._signal(tmdb_id=999), tmdb_id=82728)
+        job = _job_with_hash("BLUEY_S2")
+
+        analysis = await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert analysis.classification_source != "discdb_name_search"
+        assert analysis.confidence == 0.6
+        coord._set_discdb_mappings.assert_not_called()
+        assert job.discdb_mappings_json is None
+        assert job.discdb_slug is None
+        assert job.discdb_disc_slug is None
+
+    async def test_hash_match_still_wins_over_a_disagreeing_tmdb_guess(self, monkeypatch):
+        # A ContentHash names the exact disc; a label-derived TMDB id does not.
+        coord = self._setup(
+            monkeypatch, self._signal(source="hash_match", tmdb_id=999), tmdb_id=82728
+        )
+        job = _job_with_hash("BLUEY_S2")
+
+        analysis = await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert analysis.classification_source == "discdb_hash_match"
+        assert analysis.tmdb_id == 999
+        coord._set_discdb_mappings.assert_called_once()
+
+    async def test_string_and_int_ids_that_agree_still_override(self, monkeypatch):
+        # TheDiscDB's externalids are strings on the wire; TMDB's ids are ints.
+        coord = self._setup(monkeypatch, self._signal(tmdb_id="82728"), tmdb_id=82728)
+        job = _job_with_hash("BLUEY_S2")
+
+        analysis = await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert analysis.classification_source == "discdb_name_search"
+        coord._set_discdb_mappings.assert_called_once()
+        assert job.discdb_disc_slug == "season-2-first-half"
+
+    async def test_below_bar_name_match_with_wrong_tmdb_id_clears_slugs(self, monkeypatch):
+        signal = self._signal(tmdb_id=999)
+        signal.confidence = 0.50
+        coord = self._setup(monkeypatch, signal, tmdb_id=82728)
+        job = _job_with_hash("BLUEY_S2")
+
+        await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        coord._set_discdb_mappings.assert_not_called()
+        assert job.discdb_slug is None
+        assert job.discdb_disc_slug is None
+
+    async def test_below_bar_name_match_that_agrees_keeps_its_show_slug(self, monkeypatch):
+        signal = self._signal()
+        signal.confidence = 0.50
+        signal.disc_slug = None  # strategy 3 carries no disc slug
+        coord = self._setup(monkeypatch, signal, tmdb_id=82728)
+        job = _job_with_hash("BLUEY_S2")
+
+        await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert job.discdb_slug == "bluey"
+        assert job.discdb_disc_slug is None
+
+    async def test_rejected_name_match_does_not_back_fill_or_stash(self, monkeypatch):
+        signal = self._signal(tmdb_id=999)
+        signal.confidence = 0.50
+        signal.matched_title = "Some Other Show"
+        coord = self._setup(monkeypatch, signal, tmdb_id=82728)
+        coord._analyst.analyze.return_value = _analysis(
+            content_type=ContentType.TV, detected_name=None, confidence=0.6
+        )
+        job = _job_with_hash("BLUEY_S2")
+
+        analysis = await coord._run_classification(job, 1, [], None, is_staging=False)
+
+        assert analysis.detected_name is None
+        assert analysis._discdb_signal is None

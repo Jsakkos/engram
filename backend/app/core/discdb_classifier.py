@@ -105,6 +105,21 @@ query SearchByName($name: String!) {
 # their durations agree this closely (both are MakeMKV whole-second readings).
 _BIND_DURATION_TOLERANCE_SECONDS = 2
 
+# A TheDiscDB signal at or above this confidence overrides the classification and
+# installs its title mappings (``IdentificationCoordinator._run_classification``).
+DISCDB_OVERRIDE_CONFIDENCE = 0.90
+
+
+def name_search_confidence(score: float) -> float:
+    """Confidence for a name search confirmed by the disc's duration fingerprint.
+
+    Scales 0.70 to 0.90 with the match score, so only a perfect fingerprint
+    (every title duration equal) reaches ``DISCDB_OVERRIDE_CONFIDENCE``. Rounded
+    because ``0.70 + 1.0 * 0.20`` is ``0.8999999999999999`` in floating point,
+    which silently kept every name match below the override (it logs as "90%").
+    """
+    return round(min(DISCDB_OVERRIDE_CONFIDENCE, 0.70 + score * 0.20), 6)
+
 
 @dataclass
 class DiscDbTitleMapping:
@@ -526,7 +541,7 @@ def _classify_from_discdb(
     if duration_match:
         node, disc, score = duration_match
         signal = _build_signal_from_match(node, disc, content_hash, "name_search")
-        signal.confidence = min(0.90, 0.70 + score * 0.20)  # 0.70-0.90 based on match quality
+        signal.confidence = name_search_confidence(score)
         logger.info(f"TheDiscDB: duration fingerprint match (score={score:.2f}) -> {signal}")
         return signal
 
@@ -537,7 +552,11 @@ def _classify_from_discdb(
         discs = releases[0].get("discs", [])
         if discs:
             signal = _build_signal_from_match(node, discs[0], content_hash, "name_search")
-            signal.confidence = 0.50  # Low confidence — name match only
+            signal.confidence = 0.50  # Low confidence: name match only
+            # Nothing ties this disc to the one in the drive (it is simply the
+            # first release's first disc), so its slug ("S01D01") must not name
+            # the backup folder or the Discord disc label.
+            signal.disc_slug = None
             logger.info(f"TheDiscDB: name-only match -> {signal}")
             return signal
 

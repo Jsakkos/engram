@@ -29,6 +29,10 @@ _Highlights: keep several versions of one episode or movie (special editions, co
 - The Import dialog reopens in the folder your last import was picked from, with that import marked, instead of inside the imported folder. After a single-file import (an `.iso` or one video) it no longer opens with "Not a directory", and an unreachable folder (such as an unmounted drive) falls back to the list of locations with a notice (#986, thanks @mkronenfeld!).
 - A disc that TheDiscDB recognizes by name, with every title's length matching exactly, now gets TheDiscDB's episode assignments. A rounding error kept these matches just under the bar while the log reported 90%. Such a match is ignored when it points at a different TMDB show than the disc's own lookup, and a match on the show name alone no longer names the backup folder or the Discord disc label after an unrelated disc ("S01D01") (#990).
 
+### Fixed
+
+- A disc that TheDiscDB recognizes by name, with every title's length matching exactly, now gets TheDiscDB's episode assignments. A rounding error kept these matches just under the bar while the log reported 90%. Such a match is ignored when it points at a different TMDB show than the disc's own lookup, and a match on the show name alone no longer names the backup folder or the Discord disc label after an unrelated disc ("S01D01").
+
 ## [0.47.0] - 2026-12-12
 
 _Highlights: the review page shows which disc a job came from, a Blu-ray that lists an episode twice rips it once and matches in a fraction of the time, a show corrected with Re-identify survives a retry from staging, and a disc that waited in review no longer fails as a stalled rip._
