@@ -1,14 +1,16 @@
 """Core pytest fixtures for UMA subtitle workflow tests."""
 
+import atexit
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
-# Must run before anything imports ``app``.
 _TEST_DB_DIR = Path(tempfile.mkdtemp(prefix="engram-tests-"))
+atexit.register(shutil.rmtree, _TEST_DB_DIR, ignore_errors=True)
 TEST_DATABASE_URL = f"sqlite+aiosqlite:///{_TEST_DB_DIR / 'engram-test.db'}"
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["ENGRAM_ENV_FILE"] = ""

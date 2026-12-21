@@ -48,10 +48,10 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("Database initialized")
 
-    # Before the first get_config().
-    from app.core.env_overrides import apply_env_overrides
+    from app.core.env_overrides import apply_env_overrides, env_overridden_fields
 
     await apply_env_overrides()
+    pinned = env_overridden_fields()
 
     # Auto-detect tools and populate config
     from app.api.validation import detect_ffmpeg, detect_makemkv
@@ -97,7 +97,7 @@ async def lifespan(app: FastAPI):
         makemkv_result = await asyncio.to_thread(detect_makemkv)
         if makemkv_result.found:
             # Update DB if stored path doesn't match the detected path
-            if makemkv_result.path != config.makemkv_path:
+            if makemkv_result.path != config.makemkv_path and "makemkv_path" not in pinned:
                 await update_config(makemkv_path=makemkv_result.path)
                 logger.info(
                     f"MakeMKV path corrected: {config.makemkv_path!r} -> {makemkv_result.path}"
@@ -118,7 +118,7 @@ async def lifespan(app: FastAPI):
     else:
         ffmpeg_result = await asyncio.to_thread(detect_ffmpeg)
         if ffmpeg_result.found:
-            if ffmpeg_result.path != config.ffmpeg_path:
+            if ffmpeg_result.path != config.ffmpeg_path and "ffmpeg_path" not in pinned:
                 await update_config(ffmpeg_path=ffmpeg_result.path)
                 logger.info(
                     f"FFmpeg path corrected: {config.ffmpeg_path!r} -> {ffmpeg_result.path}"

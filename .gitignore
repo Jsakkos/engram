@@ -83,8 +83,7 @@ backend/*.db.version
 backend/engram_e2e.db-shm
 backend/engram_e2e.db-wal
 
-# Secrets: backend/.env and the repo-root .env both hold credentials
-# (ENGRAM_* settings pinned at startup, see backend/app/core/env_overrides.py).
+# Secrets
 backend/.env
 /.env
 
