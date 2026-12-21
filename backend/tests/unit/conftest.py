@@ -251,8 +251,27 @@ async def isolate_database(monkeypatch):
     # _prewarmer entirely with their own MagicMock (via monkeypatch.setattr on
     # jm.job_manager._prewarmer), which takes precedence over this stub; see
     # TestJobManagerWiring.
+    #
+    # Stubbed on the CLASS, not the singleton's instance: a test that builds its
+    # own ``JobManager()`` gets a fresh prewarmer whose observer sits on the same
+    # module-level state machine, and an instance stub would leave that one live.
     _jm_inst = _jm_mod.job_manager
-    monkeypatch.setattr(_jm_inst._prewarmer, "kickoff", lambda job_id: None)  # no-op stub
+    _TranscriptionPrewarmer = _prewarm_mod.TranscriptionPrewarmer
+    monkeypatch.setattr(_TranscriptionPrewarmer, "kickoff", lambda self, job_id: None)
+
+    # Give each test its own copy of the module-level state machine's observer
+    # lists. ``JobManager.__init__`` registers its callbacks on that shared
+    # ``state_machine``, so every ``JobManager()`` a test builds (the stall-signal
+    # and drive-event tests build one per test) used to stay subscribed for the
+    # rest of the session. A later test parking a job in REVIEW_NEEDED then ran
+    # each stray manager's real prewarmer, whose ``_build_matcher`` thread read
+    # ``_unit_sync_engine`` while teardown dropped the schema on that same
+    # StaticPool connection: a segfault in CI (exit 139, after
+    # test_movie_import_organize.py::TestImportLibraryConflict). monkeypatch puts
+    # the original lists back at teardown, dropping whatever the test registered.
+    _sm = _jm_mod.state_machine
+    monkeypatch.setattr(_sm, "_on_transition_callbacks", list(_sm._on_transition_callbacks))
+    monkeypatch.setattr(_sm, "_on_terminal_callbacks", list(_sm._on_terminal_callbacks))
 
     # Clear the in-flight match-dispatch guard on the singleton: a prior test
     # whose event loop closed before a match task's done callback ran can leak
