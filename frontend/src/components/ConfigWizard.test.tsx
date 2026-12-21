@@ -766,10 +766,16 @@ describe('ConfigWizard: TV naming convention', () => {
         expect(screen.getByText(`Preview: TV/${expected}/Breaking Bad - S01E05.mkv`)).toBeInTheDocument();
     });
 
-    it('previews the fallback folder for a season format the organizer would reject (#994)', async () => {
-        // format_season_folder only knows {season}; any other placeholder falls back to "Season 01".
+    it.each([
+        '{show} Season {season}',
+        'Season {}',
+        'Season {0}',
+        'Season {season',
+        'Season {season:>3}',
+    ])('previews the fallback folder for %s, which the organizer cannot render (#994)', async (seasonFormat) => {
+        // format_season_folder only knows {season}; a format it cannot render falls back to "Season 01".
         mockApi({
-            naming_season_format: '{show} Season {season}',
+            naming_season_format: seasonFormat,
             naming_episode_format: '{show} - S{season:02d}E{episode:02d}',
         });
         render(<ConfigWizard {...noop} isOnboarding={false} initialSection="preferences" />);

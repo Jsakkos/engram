@@ -156,12 +156,14 @@ function renderEpisodeNamePreview(format: string): string {
 
 /**
  * Preview of the season folder for season 1. Mirrors the organizer's format_season_folder:
- * only {season} is known there, and a format naming anything else falls back to "Season 01",
- * so the preview shows that fallback rather than the raw placeholder (#994).
+ * only {season} is known there, and a format it cannot render (another placeholder, "{}",
+ * unbalanced braces) falls back to "Season 01". The preview renders only the shapes it can
+ * show exactly ({season}, {season:d}, {season:0Nd}) and shows that fallback for anything
+ * else, never a raw placeholder (#994).
  */
 function renderSeasonFolderPreview(format: string): string {
-    const placeholders = format.replace(/\{\{|\}\}/g, '').match(/\{(\w+)[^}]*\}/g) ?? [];
-    if (placeholders.some((p) => !/^\{season[:}]/.test(p))) return 'Season 01';
+    const rest = format.replace(/\{\{|\}\}/g, '').replace(/\{season(?::0?\d*d)?\}/g, '');
+    if (/[{}]/.test(rest)) return 'Season 01';
     return renderFormatPreview(format, { season: 1 });
 }
 
