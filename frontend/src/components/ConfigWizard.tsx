@@ -144,15 +144,33 @@ function renderMovieNamePreview(format: string): string {
  * when a format uses {year}, {tmdb_id} or {episode_title}.
  */
 function renderEpisodeNamePreview(format: string): string {
-    const values: Record<string, string | number> = {
+    return renderFormatPreview(format, {
         show: 'Breaking Bad',
         season: 1,
         episode: 5,
         year: 2008,
         tmdb_id: 1396,
         episode_title: 'Gray Matter',
-    };
-    // Doubled braces are unescaped last so the Plex "{{tmdb-{tmdb_id}}}" form previews as "{tmdb-1396}".
+    });
+}
+
+/**
+ * Preview of the season folder for season 1. Mirrors the organizer's format_season_folder:
+ * only {season} is known there, and a format naming anything else falls back to "Season 01",
+ * so the preview shows that fallback rather than the raw placeholder (#994).
+ */
+function renderSeasonFolderPreview(format: string): string {
+    const placeholders = format.replace(/\{\{|\}\}/g, '').match(/\{(\w+)[^}]*\}/g) ?? [];
+    if (placeholders.some((p) => !/^\{season[:}]/.test(p))) return 'Season 01';
+    return renderFormatPreview(format, { season: 1 });
+}
+
+/**
+ * Substitutes "{name}" and the zero-pad spec "{name:02d}" from values. Unknown placeholders
+ * stay as written. Doubled braces are unescaped last so the Plex "{{tmdb-{tmdb_id}}}" form
+ * previews as "{tmdb-1396}".
+ */
+function renderFormatPreview(format: string, values: Record<string, string | number>): string {
     return format
         .replace(/\{(\w+)(?::0?(\d*)d)?\}/g, (match, name: string, width?: string) => {
             if (!(name in values)) return match;
@@ -1126,7 +1144,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                 ]}
             />
             <span className="form-hint">
-                Preview: TV/{config.namingSeasonFormat.replace('{season:02d}', '01').replace('{season:d}', '1')}/{renderEpisodeNamePreview(config.namingEpisodeFormat)}.mkv
+                Preview: TV/{renderSeasonFolderPreview(config.namingSeasonFormat)}/{renderEpisodeNamePreview(config.namingEpisodeFormat)}.mkv
             </span>
         </div>
     );
