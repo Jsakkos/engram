@@ -2341,6 +2341,7 @@ class IdentificationCoordinator:
         # Attempt TheDiscDB lookup
         from app.core.features import DISCDB_LOOKUP_ENABLED
 
+        detected_name, label_season, _ = DiscAnalyst._parse_volume_label(job.volume_label)
         discdb_signal = None
         if DISCDB_LOOKUP_ENABLED and config.discdb_enabled:
             try:
@@ -2371,9 +2372,13 @@ class IdentificationCoordinator:
                     if content_hash:
                         job.content_hash = content_hash
 
-                discdb_signal = classify_from_discdb(
-                    job.volume_label, titles, content_hash=content_hash
+                discdb_signal = await asyncio.to_thread(
+                    classify_from_discdb, job.volume_label, titles, content_hash=content_hash
                 )
+                if not discdb_signal and detected_name and detected_name != job.volume_label:
+                    discdb_signal = await asyncio.to_thread(
+                        classify_from_discdb, detected_name, titles, content_hash=None
+                    )
                 if discdb_signal:
                     logger.info(
                         f"Job {job_id}: TheDiscDB signal: "
@@ -2390,7 +2395,6 @@ class IdentificationCoordinator:
 
         # Attempt TMDB lookup
         tmdb_signal = None
-        detected_name, label_season, _ = DiscAnalyst._parse_volume_label(job.volume_label)
         if detected_name:
             tmdb_context = (
                 "TMDB lookup failed" if is_staging else "TMDB lookup failed, using heuristics only"
@@ -2474,6 +2478,35 @@ class IdentificationCoordinator:
                     f"via disc name '{disc_name_title}'"
                 )
                 tmdb_signal = tv_retry
+        if (
+            not discdb_signal
+            and DISCDB_LOOKUP_ENABLED
+            and config.discdb_enabled
+            and tmdb_signal
+            and tmdb_signal.tmdb_name
+            and tmdb_signal.tmdb_name != detected_name
+        ):
+            try:
+                from app.core.discdb_classifier import classify_from_discdb
+
+                discdb_signal = await asyncio.to_thread(
+                    classify_from_discdb, tmdb_signal.tmdb_name, titles, content_hash=None
+                )
+                if discdb_signal:
+                    logger.info(
+                        f"Job {job_id}: TheDiscDB TMDB-fallback signal: "
+                        f"{discdb_signal.content_type.value} "
+                        f"({discdb_signal.confidence:.0%}) - "
+                        f"{discdb_signal.matched_title}"
+                        + (f" [{discdb_signal.source}]" if not is_staging else "")
+                    )
+                    if not is_staging:
+                        job.discdb_slug = discdb_signal.matched_title.lower().replace(" ", "-")
+                        job.discdb_disc_slug = discdb_signal.disc_slug
+            except Exception as e:
+                logger.warning(
+                    f"Job {job_id}: TheDiscDB TMDB-fallback lookup failed: {e}", exc_info=True
+                )
 
         # Does TheDiscDB own this disc's identity (and its title mappings)? A
         # ContentHash hit names the exact disc, so it wins over a label-derived
