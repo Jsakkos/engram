@@ -7,6 +7,7 @@ All notable changes to Engram will be documented in this file.
 ### Fixed
 
 - The naming preview in Settings now shows an unpadded season folder such as `Season {season}` as `Season 1`, not the raw placeholder. A season folder format the organizer would reject previews as the `Season 01` it falls back to. Files on disk were always named correctly (#994).
+- When MakeMKV cannot read a disc (the drive is held by another program, or MakeMKV cannot open the disc), the job's error now quotes MakeMKV's own reason and the exit code instead of "No titles found on disc", which made a scan failure look like an empty disc. The raw output is in the job's diagnostics bundle as `scan.log` (#996).
 
 ## [0.48.0] - 2026-12-20
 

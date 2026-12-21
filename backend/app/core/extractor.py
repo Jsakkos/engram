@@ -21,7 +21,7 @@ from pathlib import Path
 
 from app.core.analyst import TitleInfo
 from app.core.disc_source import NOSCAN, DiscSource, SourceKind
-from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError
+from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError, MakeMKVScanFailedError
 from app.core.languages import normalize_language
 from app.core.makemkv_command import makemkvcon_argv, source_paths
 from app.core.media_formats import describe_staging_contents, glob_media, is_hidden_file
@@ -440,6 +440,18 @@ def _scan_crash_message(source: DiscSource, crash: str, version: str | None) -> 
     else:
         message += " The raw MakeMKV output is in this job's diagnostics bundle (scan.log)."
     return message
+
+
+SCAN_LOG_HINT = "The raw MakeMKV output is in this job's diagnostics bundle (scan.log)."
+
+
+def _scan_failure_message(source: DiscSource, returncode: int, stdout: str, stderr: str) -> str:
+    """A user-facing error for a scan makemkvcon ended with an ordinary error exit."""
+    lines = (stdout or "").splitlines() + (stderr or "").splitlines()
+    tail = makemkv_message_tail(lines)
+    message = f"MakeMKV could not read {source.spec} (exit code {returncode})"
+    message += (": " + " ".join(t.rstrip(".") + "." for t in tail)) if tail else "."
+    return f"{message} {SCAN_LOG_HINT}"
 
 
 def _format_scan_log(cmd: list[str], returncode: int, stdout: str, stderr: str) -> str:
@@ -1220,10 +1232,12 @@ class MakeMKVExtractor:
                     f"(exit code {result.returncode}) on {source_spec}:\n"
                     f"{tail}" + (f"\nstderr: {result.stderr}" if result.stderr else "")
                 )
-                crash = describe_crash_exit(result.returncode)
                 # A scan Engram stopped itself is a cancel, whatever code the
                 # platform reports for it.
-                if crash and job_id not in self._cancelled_jobs:
+                if job_id in self._cancelled_jobs:
+                    return [], ""
+                crash = describe_crash_exit(result.returncode)
+                if crash:
                     raise MakeMKVScanCrashError(
                         _scan_crash_message(
                             _as_source(source),
@@ -1231,7 +1245,14 @@ class MakeMKVExtractor:
                             makemkv_version_from_output(result.stdout or ""),
                         )
                     )
-                return [], ""
+                # An ordinary error exit (drive held by another program, disc
+                # MakeMKV cannot open) is named with MakeMKV's own words, not
+                # reported as an empty disc (#996).
+                raise MakeMKVScanFailedError(
+                    _scan_failure_message(
+                        _as_source(source), result.returncode, result.stdout, result.stderr
+                    )
+                )
 
             titles, disc_name = self._parse_disc_info(result.stdout or "")
             logger.info(
@@ -1245,7 +1266,7 @@ class MakeMKVExtractor:
 
             return titles, disc_name
 
-        except (MakeMKVLicenseError, MakeMKVScanCrashError):
+        except (MakeMKVLicenseError, MakeMKVScanCrashError, MakeMKVScanFailedError):
             raise
         except FileNotFoundError:
             logger.error(f"MakeMKV not found at: {self.makemkv_path}")

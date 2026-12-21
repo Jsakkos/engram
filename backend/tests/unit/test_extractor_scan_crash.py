@@ -19,7 +19,7 @@ import pytest
 
 import app.services.identification_coordinator as idc
 from app.core.disc_source import DiscSource
-from app.core.errors import MakeMKVError, MakeMKVScanCrashError
+from app.core.errors import MakeMKVError, MakeMKVScanCrashError, MakeMKVScanFailedError
 from app.core.extractor import (
     MakeMKVExtractor,
     _build_scan_command,
@@ -191,15 +191,83 @@ class TestScanCrash:
         assert str(ACCESS_VIOLATION) in log
         assert "--minlength=120" in log  # the argv, so a reader can rerun it
 
-    def test_ordinary_failure_still_returns_empty_but_keeps_the_log(self, tmp_path):
-        assert _scan(ORDINARY_FAILURE, 1, "E:", tmp_path) == ([], "")
+    def test_ordinary_failure_keeps_the_log(self, tmp_path):
+        with pytest.raises(MakeMKVScanFailedError):
+            _scan(ORDINARY_FAILURE, 1, "E:", tmp_path)
         assert "Failed to open disc" in (tmp_path / "scan.log").read_text(encoding="utf-8")
 
     def test_failure_log_line_carries_stdout(self, caplog):
         # stderr is empty in robot mode; the old line ended at a bare colon.
         with caplog.at_level("ERROR", logger="app.core.extractor"):
-            _scan(ORDINARY_FAILURE, 1, "E:")
+            with pytest.raises(MakeMKVScanFailedError):
+                _scan(ORDINARY_FAILURE, 1, "E:")
         assert any("Failed to open disc" in r.getMessage() for r in caplog.records)
+
+
+class TestScanFailed:
+    """An ordinary non-zero makemkvcon exit names MakeMKV's own reason (#996).
+
+    It used to return an empty scan, which identify_disc reported as "No titles
+    found on disc": a drive another program holds, or a disc MakeMKV cannot
+    open, looked like an empty disc.
+    """
+
+    def test_failure_raises_named_error_with_makemkvs_message(self):
+        with pytest.raises(MakeMKVScanFailedError) as exc:
+            _scan(ORDINARY_FAILURE, 1, "E:")
+        message = str(exc.value)
+        assert "Failed to open disc" in message
+        assert "dev:E:" in message
+        assert "exit code 1" in message
+        assert "scan.log" in message
+        assert "—" not in message
+
+    def test_failure_error_is_a_makemkv_error(self):
+        assert issubclass(MakeMKVScanFailedError, MakeMKVError)
+        # Not a crash: the crash message blames MakeMKV itself.
+        assert not issubclass(MakeMKVScanFailedError, MakeMKVScanCrashError)
+
+    def test_start_banner_alone_is_not_the_reason(self):
+        banner_only = 'MSG:1005,0,1,"MakeMKV v1.18.3 win(x64-release) started","%1 started","x"\n'
+        with pytest.raises(MakeMKVScanFailedError) as exc:
+            _scan(banner_only, 1, "E:")
+        message = str(exc.value)
+        assert "started" not in message
+        assert "exit code 1" in message
+
+    def test_cancelled_failure_still_returns_empty(self):
+        # A scan Engram stopped itself is a cancel, not a failure to report.
+        ext = MakeMKVExtractor(Path("makemkvcon64.exe"), min_title_length=120)
+
+        def communicate(*a, **k):
+            ext._cancelled_jobs.add(7)
+            return (ORDINARY_FAILURE, "")
+
+        with patch("app.core.extractor.subprocess.Popen") as popen:
+            popen.return_value.communicate.side_effect = communicate
+            popen.return_value.returncode = 1
+            assert asyncio.run(ext.scan_disc("E:", job_id=7)) == ([], "")
+
+    def test_successful_scan_with_no_titles_is_unchanged(self):
+        # Exit 0 and nothing parsed is still "no titles", for identify to report.
+        assert _scan('MSG:1005,0,1,"MakeMKV v1.18.3 started","x","x"\nTCOUNT:0\n', 0, "E:") == (
+            [],
+            "",
+        )
+
+
+@pytest.mark.unit
+async def test_identify_fails_with_the_scan_failure_message(gate_env):  # noqa: F811
+    job_id = await _seed_identifying_job("MR_SKEFFINGTON")
+    coord = _bare_coord(_make_analysis(None, None), [], "MR_SKEFFINGTON")
+    failure = MakeMKVScanFailedError("MakeMKV could not read dev:E: (exit code 1): Failed")
+    coord._extractor.scan_disc = AsyncMock(side_effect=failure)
+
+    await coord.identify_disc(job_id)
+
+    job = await _reload_job(job_id)
+    assert job.state == JobState.FAILED
+    assert job.error_message == str(failure)
 
 
 @pytest.mark.unit
