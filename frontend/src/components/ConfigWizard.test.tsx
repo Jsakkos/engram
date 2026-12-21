@@ -749,6 +749,40 @@ describe('ConfigWizard: TV naming convention', () => {
         await screen.findByLabelText('Episode Filename Format');
         expect(screen.getByText(/Breaking Bad \(2008\) \{tmdb-1396\} S1E5\.mkv/)).toBeInTheDocument();
     });
+
+    it.each([
+        ['Season {season}', 'Season 1'],
+        ['Season {season:d}', 'Season 1'],
+        ['Season {season:02d}', 'Season 01'],
+        ['S{season:03d}', 'S001'],
+    ])('previews the season folder format %s as %s (#994)', async (seasonFormat, expected) => {
+        mockApi({
+            naming_season_format: seasonFormat,
+            naming_episode_format: '{show} - S{season:02d}E{episode:02d}',
+        });
+        render(<ConfigWizard {...noop} isOnboarding={false} initialSection="preferences" />);
+
+        await screen.findByLabelText('Naming Convention');
+        expect(screen.getByText(`Preview: TV/${expected}/Breaking Bad - S01E05.mkv`)).toBeInTheDocument();
+    });
+
+    it.each([
+        '{show} Season {season}',
+        'Season {}',
+        'Season {0}',
+        'Season {season',
+        'Season {season:>3}',
+    ])('previews the fallback folder for %s, which the organizer cannot render (#994)', async (seasonFormat) => {
+        // format_season_folder only knows {season}; a format it cannot render falls back to "Season 01".
+        mockApi({
+            naming_season_format: seasonFormat,
+            naming_episode_format: '{show} - S{season:02d}E{episode:02d}',
+        });
+        render(<ConfigWizard {...noop} isOnboarding={false} initialSection="preferences" />);
+
+        await screen.findByLabelText('Season Folder Format');
+        expect(screen.getByText('Preview: TV/Season 01/Breaking Bad - S01E05.mkv')).toBeInTheDocument();
+    });
 });
 
 describe('ConfigWizard: TheTVDB key copy', () => {

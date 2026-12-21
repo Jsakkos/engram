@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The naming preview in Settings now shows an unpadded season folder such as `Season {season}` as `Season 1`, not the raw placeholder. A season folder format the organizer would reject previews as the `Season 01` it falls back to. Files on disk were always named correctly (#994).
+
 ## [0.48.0] - 2026-12-20
 
 _Highlights: keep several versions of one episode or movie (special editions, commentary cuts, 4:3 and 16:9), matching starts as soon as a title is ripped, the Import dialog reopens where you left off, and TheDiscDB's episode assignments now apply to discs it recognizes by name._
