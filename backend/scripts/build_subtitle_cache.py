@@ -296,8 +296,8 @@ def _bootstrap_config_from_env() -> None:
         if config is None:
             config = AppConfig()
             session.add(config)
-        for field, value in updates.items():
-            setattr(config, field, value)
+        for attr, value in updates.items():
+            setattr(config, attr, value)
         session.commit()
     logger.info(f"Bootstrapped config from env: {sorted(updates)}")
 
