@@ -66,6 +66,8 @@ GHCR on each release.
 The server also honors `DATABASE_URL`, `HOST`, `PORT`, and `DEBUG` — these are
 preset in the image and rarely need changing.
 
+Any setting from the Settings page can be pinned with an `ENGRAM_` variable named after its key in a settings export, for example `ENGRAM_TMDB_API_KEY` for `tmdb_api_key`. Engram writes it into its database at every start, so it survives a lost config volume. See [Pinning Settings in a .env File](../getting-started/configuration.md#pinning-settings-in-a-env-file).
+
 ### Volumes
 
 | Mount | Holds |

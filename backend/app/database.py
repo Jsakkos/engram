@@ -404,7 +404,7 @@ async def _migrate_app_config(target_engine: AsyncEngine | None = None) -> None:
         )
 
         # 1. Read existing config data
-        rows = (await conn.execute(sa_text("SELECT * FROM app_config"))).fetchall()
+        rows = (await conn.execute(sa_text("SELECT * FROM app_config ORDER BY id"))).fetchall()
         col_result = await conn.execute(sa_text("PRAGMA table_info('app_config')"))
         old_col_names = [row[1] for row in col_result.fetchall()]
 

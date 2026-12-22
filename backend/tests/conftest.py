@@ -1,8 +1,29 @@
 """Core pytest fixtures for UMA subtitle workflow tests."""
 
+import atexit
+import os
+import shutil
+import tempfile
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+
+_TEST_DB_DIR = Path(tempfile.mkdtemp(prefix="engram-tests-"))
+atexit.register(shutil.rmtree, _TEST_DB_DIR, ignore_errors=True)
+TEST_DATABASE_URL = f"sqlite+aiosqlite:///{_TEST_DB_DIR / 'engram-test.db'}"
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["ENGRAM_ENV_FILE"] = ""
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _guard_test_database():
+    from app.config import settings
+
+    assert settings.database_url == TEST_DATABASE_URL, (
+        f"Tests are connected to {settings.database_url!r} instead of the throwaway "
+        "test database; something imported app.config before tests/conftest.py ran."
+    )
 
 
 @pytest.fixture(autouse=True)

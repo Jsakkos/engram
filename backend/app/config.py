@@ -5,7 +5,8 @@ database URL, server host/port, and debug mode. All fields have
 defaults — no .env file is required.
 
 All user-configurable settings (paths, API keys, feature flags)
-live in the database via AppConfig — see models/app_config.py.
+live in the database via AppConfig — see models/app_config.py and
+core/env_overrides.py.
 """
 
 import sys
@@ -45,6 +46,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        extra="ignore",
     )
 
     # Database

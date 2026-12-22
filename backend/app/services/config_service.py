@@ -9,11 +9,9 @@ import sys
 import threading
 from pathlib import Path
 
-from sqlmodel import select
-
 from app.core.ffmpeg_env import expose_ffmpeg_dir
 from app.database import async_session
-from app.models.app_config import AppConfig
+from app.models.app_config import AppConfig, select_config_row
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +45,7 @@ def _make_default_config() -> AppConfig:
 async def get_config() -> AppConfig:
     """Get the current configuration, creating defaults if none exists."""
     async with async_session() as session:
-        result = await session.execute(select(AppConfig).limit(1))
+        result = await session.execute(select_config_row())
         config = result.scalar_one_or_none()
 
         if config is None:
@@ -139,10 +137,10 @@ def _get_sync_engine():
 
 def get_config_sync() -> AppConfig:
     """Get configuration synchronously for non-async contexts."""
-    from sqlmodel import Session, select
+    from sqlmodel import Session
 
     with Session(_get_sync_engine()) as session:
-        statement = select(AppConfig).limit(1)
+        statement = select_config_row()
         config = session.exec(statement).first()
 
         if config is None:
@@ -176,7 +174,9 @@ def read_allow_lan_sync() -> bool | None:
 
     try:
         with _get_sync_engine().connect() as conn:
-            row = conn.execute(text("SELECT allow_lan_access FROM app_config LIMIT 1")).first()
+            row = conn.execute(
+                text("SELECT allow_lan_access FROM app_config ORDER BY id LIMIT 1")
+            ).first()
     except Exception:  # noqa: BLE001 — startup must never crash on a config read
         return False
     if row is None:
@@ -210,7 +210,7 @@ async def update_config(**kwargs) -> AppConfig:
         Updated AppConfig instance
     """
     async with async_session() as session:
-        result = await session.execute(select(AppConfig).limit(1))
+        result = await session.execute(select_config_row())
         config = result.scalar_one_or_none()
 
         if config is None:
@@ -296,7 +296,7 @@ async def clear_tvdb_api_key() -> AppConfig:
     every other secret is required, while this one has a built-in fallback.
     """
     async with async_session() as session:
-        result = await session.execute(select(AppConfig).limit(1))
+        result = await session.execute(select_config_row())
         config = result.scalar_one_or_none()
         if config is None:
             config = AppConfig()

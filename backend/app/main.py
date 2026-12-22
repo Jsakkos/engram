@@ -48,6 +48,11 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("Database initialized")
 
+    from app.core.env_overrides import apply_env_overrides, env_overridden_fields
+
+    await apply_env_overrides()
+    pinned = env_overridden_fields()
+
     # Auto-detect tools and populate config
     from app.api.validation import detect_ffmpeg, detect_makemkv
     from app.core.ffmpeg_env import expose_ffmpeg_dir
@@ -57,17 +62,12 @@ async def lifespan(app: FastAPI):
 
     # Ensure the contribution pseudonym exists (Phase 1: fingerprint contributions).
     # Must run after get_config() which guarantees the app_config row exists.
-    from sqlmodel import select as _select
-
     from app.database import async_session as _async_session
-    from app.models.app_config import AppConfig as _AppConfig
+    from app.models.app_config import select_config_row as _select_config_row
     from app.services.contribution_pseudonym import generate_pseudonym, validate_pseudonym
 
     async with _async_session() as _session:
-        # Mirror get_config()'s `.limit(1)` guard so a corrupt/test-polluted DB
-        # with multiple app_config rows doesn't raise MultipleResultsFound
-        # during lifespan startup and block the server from coming up.
-        _result = await _session.execute(_select(_AppConfig).limit(1))
+        _result = await _session.execute(_select_config_row())
         _cfg = _result.scalars().first()
         if _cfg is not None and not validate_pseudonym(_cfg.contribution_pseudonym):
             _cfg.contribution_pseudonym = generate_pseudonym()
@@ -97,7 +97,7 @@ async def lifespan(app: FastAPI):
         makemkv_result = await asyncio.to_thread(detect_makemkv)
         if makemkv_result.found:
             # Update DB if stored path doesn't match the detected path
-            if makemkv_result.path != config.makemkv_path:
+            if makemkv_result.path != config.makemkv_path and "makemkv_path" not in pinned:
                 await update_config(makemkv_path=makemkv_result.path)
                 logger.info(
                     f"MakeMKV path corrected: {config.makemkv_path!r} -> {makemkv_result.path}"
@@ -118,7 +118,7 @@ async def lifespan(app: FastAPI):
     else:
         ffmpeg_result = await asyncio.to_thread(detect_ffmpeg)
         if ffmpeg_result.found:
-            if ffmpeg_result.path != config.ffmpeg_path:
+            if ffmpeg_result.path != config.ffmpeg_path and "ffmpeg_path" not in pinned:
                 await update_config(ffmpeg_path=ffmpeg_result.path)
                 logger.info(
                     f"FFmpeg path corrected: {config.ffmpeg_path!r} -> {ffmpeg_result.path}"

@@ -83,8 +83,9 @@ backend/*.db.version
 backend/engram_e2e.db-shm
 backend/engram_e2e.db-wal
 
-# Backend - Secrets
+# Secrets
 backend/.env
+/.env
 
 # Backend - Runtime data
 backend/staging/

@@ -1224,3 +1224,37 @@ describe('ConfigWizard: first-run Preferences step (#726)', () => {
         expect(screen.getByText(/Maintenance & watchdog/)).toBeInTheDocument();
     });
 });
+
+describe('ConfigWizard: settings pinned by a .env file', () => {
+    it('names the pinned settings in Settings', async () => {
+        mockApi({ env_overridden_fields: ['tmdb_api_key', 'library_tv_path'] });
+        render(<ConfigWizard {...noop} isOnboarding={false} />);
+
+        const notice = await screen.findByTestId('env-pinned-notice');
+        expect(notice).toHaveTextContent('TMDB token');
+        expect(notice).toHaveTextContent('TV library folder');
+        expect(notice).toHaveTextContent('every start');
+    });
+
+    it('shows no notice when nothing is pinned', async () => {
+        mockApi({});
+        render(<ConfigWizard {...noop} isOnboarding={false} />);
+
+        await screen.findByRole('button', { name: 'Save Changes' });
+        expect(screen.queryByTestId('env-pinned-notice')).not.toBeInTheDocument();
+    });
+
+    it('warns after a save that the .env will put a pinned value back', async () => {
+        const warn = vi.spyOn(toast, 'warning');
+        mockApi(
+            { env_overridden_fields: ['tmdb_api_key'] },
+            { putResponse: { status: 'updated', restart_required: [], env_overridden: ['tmdb_api_key'] } },
+        );
+        render(<ConfigWizard {...noop} isOnboarding={false} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Save Changes' }));
+
+        await waitFor(() =>
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('TMDB token')),
+        );
+    });
+});
