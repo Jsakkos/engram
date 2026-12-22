@@ -256,6 +256,58 @@ class TestScanFailed:
         )
 
 
+class TestScanCouldNotRun:
+    """makemkvcon never ran, or the scan broke inside Engram (#996 review).
+
+    Both used to return an empty scan, so a wrong MakeMKV path read as "No
+    titles found on disc" on every disc.
+    """
+
+    def _scan_raising(self, exc, caplog=None):
+        ext = MakeMKVExtractor(Path(r"C:\Tools\makemkvcon64.exe"), min_title_length=120)
+        with patch("app.core.extractor.subprocess.Popen", side_effect=exc):
+            return asyncio.run(ext.scan_disc("E:", job_id=3))
+
+    def test_missing_binary_names_the_path_and_the_setting(self, caplog):
+        with caplog.at_level("ERROR", logger="app.core.extractor"):
+            with pytest.raises(MakeMKVScanFailedError) as exc:
+                self._scan_raising(FileNotFoundError(2, "The system cannot find the file"))
+        message = str(exc.value)
+        assert r"C:\Tools\makemkvcon64.exe" in message
+        assert "MakeMKV path" in message
+        assert "Settings" in message
+        assert "—" not in message
+        assert any(r.exc_info for r in caplog.records)
+
+    def test_unexpected_error_names_the_cause(self, caplog):
+        with caplog.at_level("ERROR", logger="app.core.extractor"):
+            with pytest.raises(MakeMKVScanFailedError) as exc:
+                self._scan_raising(PermissionError(13, "Access is denied"))
+        message = str(exc.value)
+        assert "dev:E:" in message
+        assert "PermissionError" in message
+        assert "Access is denied" in message
+        assert "—" not in message
+        assert any(r.exc_info for r in caplog.records)
+
+    def test_asyncio_cancellation_still_propagates(self):
+        # CancelledError is not an Exception: a cancelled task must not be
+        # turned into a scan failure.
+        with pytest.raises(asyncio.CancelledError):
+            self._scan_raising(asyncio.CancelledError())
+
+    def test_user_cancelled_scan_that_then_errors_returns_empty(self):
+        ext = MakeMKVExtractor(Path("makemkvcon64.exe"), min_title_length=120)
+
+        def communicate(*a, **k):
+            ext._cancelled_jobs.add(7)
+            raise OSError("pipe closed")
+
+        with patch("app.core.extractor.subprocess.Popen") as popen:
+            popen.return_value.communicate.side_effect = communicate
+            assert asyncio.run(ext.scan_disc("E:", job_id=7)) == ([], "")
+
+
 @pytest.mark.unit
 async def test_identify_fails_with_the_scan_failure_message(gate_env):  # noqa: F811
     job_id = await _seed_identifying_job("MR_SKEFFINGTON")

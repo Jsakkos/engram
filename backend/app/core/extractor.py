@@ -1268,9 +1268,14 @@ class MakeMKVExtractor:
 
         except (MakeMKVLicenseError, MakeMKVScanCrashError, MakeMKVScanFailedError):
             raise
-        except FileNotFoundError:
-            logger.error(f"MakeMKV not found at: {self.makemkv_path}")
-            return [], ""
+        except FileNotFoundError as e:
+            # Popen's: _save_makemkv_log swallows its own OSErrors. Every disc
+            # would otherwise read as empty with a wrong MakeMKV path (#996).
+            logger.error(f"MakeMKV not found at: {self.makemkv_path}", exc_info=True)
+            raise MakeMKVScanFailedError(
+                f"MakeMKV was not found at {self.makemkv_path}. Check the MakeMKV path "
+                "in Settings (Tools & License)."
+            ) from e
         except subprocess.TimeoutExpired as e:
             elapsed = time.monotonic() - start
             logger.error(f"MakeMKV scan timed out after {elapsed:.1f}s for source {source_spec}")
@@ -1279,7 +1284,12 @@ class MakeMKVExtractor:
             ) from e
         except Exception as e:
             logger.exception(f"Error scanning disc: {e}")
-            return [], ""
+            if job_id in self._cancelled_jobs:
+                return [], ""
+            raise MakeMKVScanFailedError(
+                f"Engram could not scan {source_spec} ({type(e).__name__}: {e}). "
+                "The details are in the Engram log."
+            ) from e
 
     async def rip_titles(
         self,
