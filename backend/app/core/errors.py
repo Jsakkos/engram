@@ -61,6 +61,16 @@ class MakeMKVScanCrashError(MakeMKVError):
     """
 
 
+class MakeMKVScanFailedError(MakeMKVError):
+    """makemkvcon exited non-zero without crashing while scanning.
+
+    The drive may be held by another program, or MakeMKV could not open the
+    disc. Distinct from a scan that ran and found nothing, which used to be how
+    this was reported (#996). The message is user-facing: it is stored
+    verbatim as the job's error.
+    """
+
+
 class MatchingError(EngramError):
     """Episode matching failed.
 

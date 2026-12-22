@@ -15,6 +15,7 @@ from unittest.mock import Mock, mock_open, patch
 
 import pytest
 
+from app.core.errors import MakeMKVScanFailedError
 from app.core.extractor import (
     MakeMKVExtractor,
     _extract_created_mkv,
@@ -492,12 +493,12 @@ class TestScanDiscSubprocessParsing:
         assert disc_name == "INCEPTION"
         assert len(titles) == 2
 
-    async def test_nonzero_returncode_returns_empty(self):
+    async def test_nonzero_returncode_raises_with_stderr(self):
+        # An error exit is named, not reported as an empty disc (#996).
         ex = _extractor()
         with patch("app.core.extractor.subprocess.Popen") as popen:
             proc = popen.return_value
             proc.communicate.return_value = ("", "fatal error")
             proc.returncode = 1
-            titles, disc_name = await ex.scan_disc("/dev/sr0")
-        assert titles == []
-        assert disc_name == ""
+            with pytest.raises(MakeMKVScanFailedError, match="fatal error"):
+                await ex.scan_disc("/dev/sr0")

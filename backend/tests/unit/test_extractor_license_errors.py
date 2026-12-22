@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.core.errors import MakeMKVError, MakeMKVLicenseError
+from app.core.errors import MakeMKVError, MakeMKVLicenseError, MakeMKVScanFailedError
 from app.core.extractor import (
     LICENSE_KEY_EXPIRED_MESSAGE,
     LICENSE_VERSION_EXPIRED_MESSAGE,
@@ -90,5 +90,8 @@ def test_scan_raises_named_error(output, message):
     assert str(exc.value) == message
 
 
-def test_scan_ordinary_failure_still_returns_empty():
-    assert _scan(ORDINARY_FAILURE, returncode=1) == ([], "")
+def test_scan_ordinary_failure_is_not_a_licence_error():
+    # Named with MakeMKV's own reason (#996), but not blamed on the licence.
+    with pytest.raises(MakeMKVScanFailedError) as exc:
+        _scan(ORDINARY_FAILURE, returncode=1)
+    assert not isinstance(exc.value, MakeMKVLicenseError)
