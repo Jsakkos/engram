@@ -827,6 +827,30 @@ class TestJoinedEpisodes:
         # It is the disc's only copy of the episodes, not a redundant Play-All.
         assert result.play_all_title_indices == []
 
+    def test_a_title_with_a_chapter_group_per_episode_needs_no_question(self):
+        titles = _make_titles([221])
+        titles[0].chapter_count = 27
+        titles[0].segment_map = ",".join(f"{n}-{n + 2}" for n in range(1, 27, 3))
+        signal = TmdbSignal(
+            content_type=ContentType.TV, confidence=0.85, tmdb_id=1, tmdb_name="Showname"
+        )
+        result = DiscAnalyst(config=_default_config()).analyze(
+            titles, volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+        assert result.content_type == ContentType.TV
+        assert result.needs_review is False
+
+    def test_how_long_a_joined_title_must_be_is_a_setting(self):
+        signal = TmdbSignal(
+            content_type=ContentType.TV, confidence=0.85, tmdb_id=1, tmdb_name="Showname"
+        )
+        config = _default_config()
+        config.analyst_joined_episodes_min_duration = 4 * 3600
+        result = DiscAnalyst(config=config).analyze(
+            _make_titles([221]), volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+        assert result.content_type == ContentType.MOVIE
+
     def test_a_feature_length_title_still_asks(self):
         result = self._analyze([110])
 

@@ -11,6 +11,8 @@ Coordinates between the Sentinel, and the extracted coordinators:
 import asyncio
 import json
 import logging
+import shutil
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,13 +22,14 @@ if TYPE_CHECKING:
     from app.core.discord_notifier import NotificationEvent
     from app.services.contribution_correction import NewTarget
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
 from app.core.analyst import DiscAnalyst
 from app.core.backup_paths import backup_destination, has_room_for_backup
 from app.core.disc_source import DiscSource, resolve_disc_index
+from app.core.episode_codes import parse_episode_code
 from app.core.extractor import (
     RIP_LOG_HINT,
     STALL_FAILURE_REASON,
@@ -34,6 +37,12 @@ from app.core.extractor import (
     compute_content_hash,
     describe_staging_contents,
     title_index_from_filename,
+)
+from app.core.joined_episodes import (
+    SplitError,
+    episode_chapter_groups,
+    is_episode_part,
+    split_episodes,
 )
 from app.core.log_context import job_log_context, with_job_log_context
 from app.core.media_formats import glob_media, list_video_files
@@ -76,6 +85,7 @@ from app.services.matching_coordinator import (
 )
 from app.services.ripping_helpers import (
     SpeedCalculator,
+    build_title_list,
     expected_native_index,
     find_title_output,
     resolve_title_from_filename,
@@ -304,6 +314,7 @@ class JobManager:
         # one whose task is parked waiting for a slot. Entries are removed by
         # the task's done callback (runs on success, failure, and cancel).
         self._inflight_match_dispatch: set[int] = set()
+        self._splitting: set[int] = set()
         # Live match task per title id, so a mid-rip identity correction can
         # cancel a stale match (running under the OLD identity) before
         # re-dispatching the title against the corrected show. Populated in
@@ -1306,10 +1317,13 @@ class JobManager:
 
     async def _rerun_matching(self, job_id: int, source_preference: str | None = None) -> None:
         """Re-run episode matching for already-ripped titles."""
+        from app.services.config_service import get_config
+
         # The real match owns the GPU now; it reuses what the prewarmer cached.
         # cancel_for_job prevents future chunks; the in-flight thread still
         # finishes its current chunk (~60 s).
         self._prewarmer.cancel_for_job(job_id)
+        config = await get_config()
         async with async_session() as session:
             job = await session.get(DiscJob, job_id)
             if not job or not job.staging_path:
@@ -1388,6 +1402,10 @@ class JobManager:
                     self._finalization.note_left_as_filed(job_id, left_as_filed)
 
                 for title, file_path in rematchable:
+                    if job.content_type == ContentType.TV and episode_chapter_groups(title, config):
+                        sent = await self._dispatch_title_match(job_id, title.id, file_path)
+                        if sent or title.id in self._splitting:
+                            continue
                     # match_single_file self-tags the job log context.
                     match_task = asyncio.create_task(
                         self._matching.match_single_file(job_id, title.id, file_path)
@@ -2240,6 +2258,7 @@ class JobManager:
                     reap_orphaned_queued
                     and title.state == TitleState.QUEUED
                     and not self._matching.has_live_match(title.id)
+                    and title.id not in self._splitting
                 )
                 if not title.is_selected or (title.state not in active and not orphaned):
                     continue
@@ -5266,7 +5285,10 @@ class JobManager:
         # that don't reach create_task must discard the sentinel.
         self._inflight_match_dispatch.add(title_id)
 
+        from app.services.config_service import get_config
+
         try:
+            config = await get_config()
             async with async_session() as session:
                 title = await session.get(DiscTitle, title_id)
                 if title is None:
@@ -5276,6 +5298,7 @@ class JobManager:
                     )
                     self._inflight_match_dispatch.discard(title_id)
                     return False
+                groups = episode_chapter_groups(title, config)
         except Exception:
             self._inflight_match_dispatch.discard(title_id)
             raise
@@ -5284,16 +5307,250 @@ class JobManager:
         # mapping (disc order, not aired order) is applied only as a low-confidence
         # fallback inside _match_single_file_inner.
         # match_single_file self-tags the job log context.
-        task = asyncio.create_task(self._matching.match_single_file(job_id, title_id, file_path))
+        if groups:
+            self._splitting.add(title_id)
+            work = self._split_or_match(job_id, title_id, file_path, groups)
+        else:
+            work = self._matching.match_single_file(job_id, title_id, file_path)
+        task = asyncio.create_task(work)
         self._match_tasks[title_id] = task
         task.add_done_callback(
             lambda t, jid=job_id, tid=title_id: self._on_match_dispatch_done(t, jid, tid)
         )
         return True
 
+    async def _split_or_match(
+        self, job_id: int, title_id: int, file_path: Path, groups: list[tuple[int, int]]
+    ) -> None:
+        """Split a title of joined episodes into one title each, held for review.
+
+        Chapters that turn out not to be episodes leave the title whole: matched
+        as usual, or held for review when it is too long to be one episode.
+        The episodes are not matched: their order on the disc suggests their
+        numbers, and a person confirms those.
+        """
+        from app.services.config_service import get_config
+
+        with job_log_context(job_id):
+            config = await get_config()
+            ready = await self._matching._wait_for_file_ready(file_path, title_id, job_id)
+            if await self._matching._handle_file_wait_result(ready, job_id, title_id, file_path):
+                return
+            self._note_activity(job_id)
+            error = None
+            parts = []
+            stop = threading.Event()
+            try:
+                parts = await asyncio.to_thread(
+                    split_episodes,
+                    file_path,
+                    groups,
+                    min_seconds=config.analyst_tv_min_duration,
+                    max_seconds=config.analyst_tv_max_duration,
+                    max_spread=config.analyst_tv_duration_variance,
+                    stop=stop,
+                )
+            except asyncio.CancelledError:
+                stop.set()  # the thread runs on, and must not leave its parts
+                raise
+            except SplitError as e:
+                error = f"This title holds {len(groups)} episodes, but splitting it failed: {e}"
+                logger.error(f"Job {job_id}: could not split {file_path.name}: {e}")
+            self._note_activity(job_id)
+            async with async_session() as session:
+                job = await session.get(DiscJob, job_id)
+                title = await session.get(DiscTitle, title_id)
+                # The disc can be renamed, or the title discarded, during the split.
+                if (
+                    job is None
+                    or title is None
+                    or job.state in TERMINAL_JOB_STATES
+                    or job.content_type != ContentType.TV
+                    or title.state != TitleState.QUEUED
+                ):
+                    if parts:
+                        shutil.rmtree(parts[0].path.parent, ignore_errors=True)
+                    return
+                too_long = title.duration_seconds >= config.analyst_joined_episodes_min_duration
+                if not parts and error is None and too_long:
+                    error = (
+                        "This title is too long for one episode, and its chapters are not "
+                        "alike enough to split it: a film, or episodes to split by hand?"
+                    )
+                rows = [title]
+                if error is not None:
+                    title.state = TitleState.REVIEW
+                    title.match_details = json.dumps(
+                        {"reason": error, "forced_review": True, "split_failed": True}
+                    )
+                elif not parts:
+                    rows = []
+                else:
+                    rows = await self._store_episode_parts(session, job, title, parts, config)
+                await session.commit()
+                if parts:
+                    file_path.unlink(missing_ok=True)
+                    logger.info(
+                        f"Job {job_id}: split {file_path.name} into {len(parts)} episodes "
+                        f"({rows[0].matched_episode or 'unnumbered'} on)"
+                    )
+                    titles = await session.execute(
+                        select(DiscTitle)
+                        .where(DiscTitle.job_id == job_id)
+                        .order_by(DiscTitle.title_index)
+                    )
+                    await ws_manager.broadcast_titles_discovered(
+                        job_id,
+                        build_title_list(titles.scalars().all(), include_video_resolution=True),
+                        content_type=job.content_type.value,
+                        detected_title=job.detected_title,
+                        detected_season=job.detected_season,
+                    )
+                for row in rows:
+                    await ws_manager.broadcast_title_update(
+                        job_id,
+                        row.id,
+                        row.state.value,
+                        matched_episode=row.matched_episode,
+                        match_details=row.match_details,
+                    )
+                if rows:
+                    await self._finalization.check_job_completion(session, job_id)
+            if not rows:
+                self._splitting.discard(title_id)
+                await self._matching.match_single_file(job_id, title_id, file_path)
+
+    async def _store_episode_parts(self, session, job: DiscJob, title: DiscTitle, parts, config):
+        """Turn ``title`` into its first episode, and add a title for each other one."""
+        first_episode = await self._first_episode(session, job, title, config)
+        highest = await session.scalar(
+            select(func.max(DiscTitle.title_index)).where(DiscTitle.job_id == job.id)
+        )
+        rows = [title]
+        for n in range(1, len(parts)):
+            rows.append(
+                DiscTitle(
+                    job_id=job.id,
+                    title_index=highest + n,
+                    duration_seconds=0,
+                    video_resolution=title.video_resolution,
+                    audio_languages=title.audio_languages,
+                    subtitle_languages=title.subtitle_languages,
+                )
+            )
+        for n, (row, part) in enumerate(zip(rows, parts, strict=True)):
+            row.output_filename = str(part.path)
+            row.suggested_filename = part.path.name
+            row.output_index = None
+            row.duration_seconds = part.duration_seconds
+            row.file_size_bytes = part.path.stat().st_size
+            row.chapter_count = part.chapter_count
+            row.segment_count = 0
+            row.segment_map = None
+            row.state = TitleState.REVIEW
+            row.match_confidence = 0.0
+            if first_episode is not None:
+                row.matched_episode = f"S{job.detected_season:02d}E{first_episode + n:02d}"
+                note = "Its number is a guess from the order of the discs: please confirm it."
+            else:
+                note = "Where this disc starts in the season is not known."
+            row.match_details = self._forced_review_details(
+                None, f"Episode {n + 1} of {len(parts)} split from one long title. {note}"
+            )
+            session.add(row)
+        job.total_titles = (job.total_titles or 1) + len(parts) - 1
+        return rows
+
+    async def _first_episode(self, session, job: DiscJob, title: DiscTitle, config) -> int | None:
+        """The season's episode number ``title`` starts at, or None if unknown.
+
+        Counts on from the discs before it and the joined titles before it on
+        this one. None when a disc before it was never seen, or either disc has
+        episodes nothing has numbered.
+        """
+        if job.detected_season is None:
+            return None
+        last = 0
+        if job.disc_number and job.disc_number > 1:
+            if not job.tmdb_id:
+                return None
+            earlier = await session.execute(
+                select(DiscJob)
+                .where(
+                    DiscJob.tmdb_id == job.tmdb_id,
+                    DiscJob.detected_season == job.detected_season,
+                    DiscJob.disc_number < job.disc_number,
+                    DiscJob.id != job.id,
+                )
+                .order_by(DiscJob.id.desc())
+            )
+            jobs: dict[int, list[int]] = {}
+            for other in earlier.scalars():
+                jobs.setdefault(other.disc_number, []).append(other.id)
+            for number in range(1, job.disc_number):
+                for other_id in jobs.get(number, []):
+                    end = self._last_episode(
+                        await self._titles_of(session, other_id), job.detected_season, last, config
+                    )
+                    if end is not None:
+                        last = end
+                        break
+                else:
+                    return None
+        # A split title's first part keeps the title's place on the disc.
+        sources: dict[str, tuple[int, int]] = {}
+        for t in await self._titles_of(session, job.id):
+            if t.id == title.id:
+                continue
+            if is_episode_part(t):
+                key, held = str(Path(t.output_filename).parent), 1
+            elif held := len(episode_chapter_groups(t, config)):
+                key = str(t.id)
+            elif (
+                t.is_extra
+                or not t.is_selected
+                or t.duration_seconds < config.analyst_tv_min_duration
+            ):
+                continue
+            else:
+                return None
+            place, count = sources.get(key, (t.title_index, 0))
+            sources[key] = (min(place, t.title_index), count + held)
+        return last + 1 + sum(held for place, held in sources.values() if place < title.title_index)
+
+    @staticmethod
+    async def _titles_of(session, job_id: int) -> list[DiscTitle]:
+        found = await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id))
+        return list(found.scalars().all())
+
+    @staticmethod
+    def _last_episode(titles: list[DiscTitle], season: int, before: int, config) -> int | None:
+        """The last episode number on a disc that starts after ``before``, or None."""
+        numbers = []
+        held = unnumbered = 0
+        for t in titles:
+            code = parse_episode_code(t.matched_episode)
+            joined = 1 if is_episode_part(t) else len(episode_chapter_groups(t, config))
+            held += joined
+            if code:
+                if code[0] == season:
+                    numbers.append(max(code[1]))
+            elif not t.is_selected or t.is_extra or t.matched_episode in ("skip", "extra"):
+                continue
+            elif t.state in (TitleState.FAILED, TitleState.SKIPPED):
+                continue
+            elif joined:
+                unnumbered += joined
+            elif t.duration_seconds >= config.analyst_tv_min_duration:
+                return None
+        if unnumbered:
+            numbers.append(before + held)
+        return max(numbers, default=None)
+
     def _on_match_dispatch_done(self, task: asyncio.Task, job_id: int, title_id: int) -> None:
         """Release the in-flight dispatch guard, then run the matching done callback."""
         self._inflight_match_dispatch.discard(title_id)
+        self._splitting.discard(title_id)
         self._match_tasks.pop(title_id, None)
         if title_id in self._suppress_match_done:
             # Intentional cancel by _rematch_ripped_titles — do NOT route the

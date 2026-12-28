@@ -9,6 +9,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from app.core.joined_episodes import episode_chapter_groups
 from app.models.disc_job import ContentType
 
 logger = logging.getLogger(__name__)
@@ -116,11 +117,6 @@ _NUMBER_WORDS: dict[str, str] = {  # 1-10; sufficient for fan-style abbreviation
     "ten": "10",
 }
 _ACRONYM_STOPWORDS: frozenset[str] = frozenset({"of", "and", "a", "an"})
-
-
-# A lone title at least this long, on a disc whose name TMDB knows as a series, is
-# taken for joined episodes rather than a movie.
-JOINED_EPISODES_MIN_DURATION = 3 * 60 * 60
 
 # Trailing annotation tokens users append to a finished rip's label
 # (e.g. "DS9S3D2 ok"). Stripped trailing-only in _parse_volume_label so the
@@ -712,7 +708,8 @@ class DiscAnalyst:
                 for t in titles
                 if t is not movie_result["main_title"]
             )
-            and movie_result["main_title"].duration_seconds >= JOINED_EPISODES_MIN_DURATION
+            and movie_result["main_title"].duration_seconds
+            >= self._get_config().analyst_joined_episodes_min_duration
             and tmdb_signal
             and tmdb_signal.content_type == ContentType.TV
             and tmdb_signal.tmdb_name
@@ -722,7 +719,9 @@ class DiscAnalyst:
             logger.info("Single very long title on a disc named after a series: preferring TV.")
             result = self._tv_result(titles, effective_name, detected_season, [], 0.75)
             result = self._apply_tmdb_signal(result, tmdb_signal)
-            if not result.needs_review:
+            if not result.needs_review and not episode_chapter_groups(
+                movie_result["main_title"], self._get_config()
+            ):
                 # A long film can share a series' name, so rip first and ask.
                 result.needs_review = True
                 result.identity_unconfirmed = True

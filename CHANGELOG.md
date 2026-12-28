@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- A TV DVD that holds its episodes joined in one long title, with a chapter group per episode, is now split into one file per episode without re-encoding. The episodes wait in review, numbered by their order on the disc and counting on from the set's earlier discs, for you to confirm. A disc like this no longer asks whether it is a show or a film. The limits are settings (`split_joined_episodes`, `split_min_title_duration`, `split_min_episodes`, `analyst_joined_episodes_min_duration`).
+
 ### Fixed
 
 - A disc labelled like `SHOW_DISC_1_XYZ`, whose full name TMDB does not know, is looked up as "Show" before "Xyz", which could match an unrelated film. A disc holding one title of three hours or more, named after a TMDB series, is now ripped as TV with its episodes joined, and asks you to confirm, instead of being taken for a movie.
