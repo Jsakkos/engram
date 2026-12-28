@@ -9,7 +9,11 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from app.core.joined_episodes import episode_chapter_groups
+from app.core.joined_episodes import (
+    SPLITTING_OFF_HELP,
+    WHOLE_TITLE_HELP,
+    episode_chapter_groups,
+)
 from app.models.disc_job import ContentType
 
 logger = logging.getLogger(__name__)
@@ -726,9 +730,11 @@ class DiscAnalyst:
                 result.needs_review = True
                 result.identity_unconfirmed = True
                 hours = movie_result["main_title"].duration_seconds / 3600
+                splitting = self._get_config().split_joined_episodes
                 result.review_reason = (
                     f"The disc's one title runs {hours:.1f} hours and is named after the "
-                    f"series '{tmdb_signal.tmdb_name}': joined episodes, or a long film?"
+                    f"series '{tmdb_signal.tmdb_name}': joined episodes, or a long film? "
+                    f"{WHOLE_TITLE_HELP if splitting else SPLITTING_OFF_HELP}"
                 )
             return result
 

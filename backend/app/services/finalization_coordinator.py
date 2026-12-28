@@ -113,13 +113,16 @@ def _split_review_summary(job, titles) -> str | None:
     if not parts:
         return None
     if any(t.matched_episode is None for t in parts):
+        pick = "each one's" if job.detected_season is not None else "the season and each one's"
         return (
             f"{len(parts)} episodes were split from a long title. Where disc "
-            f"{job.disc_number} starts in the season is not known, so number them yourself."
+            f"{job.disc_number} starts in the season is not known: pick {pick} number, "
+            'then press "Save".'
         )
     return (
         f"{len(parts)} episodes were split from a long title and numbered by their order, "
-        f"as disc {job.disc_number} of the set. Check the numbers before you save them."
+        f"as disc {job.disc_number} of the set. Check the numbers, "
+        'then press "Save".'
     )
 
 

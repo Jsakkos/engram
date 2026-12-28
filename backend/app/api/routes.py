@@ -4842,7 +4842,8 @@ async def rematch_job(
 
     from app.services.job_manager import job_manager
 
-    await job_manager.rerun_matching(job.id, request.source_preference)
+    # The same show and season, so the numbers of split episodes still hold.
+    await job_manager.rerun_matching(job.id, request.source_preference, keep_parts=True)
 
     return {"status": "rematching", "job_id": job.id}
 

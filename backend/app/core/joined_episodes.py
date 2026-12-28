@@ -35,6 +35,21 @@ PARTS_FOLDER = "_episodes-"
 _PART_NAME_RE = re.compile(r"_part\d{2}\.mkv$", re.IGNORECASE)
 
 
+# What a person can do about a long title that stays whole, by the buttons' names.
+WHOLE_TITLE_HELP = (
+    'If it is a film, press "Wrong title?" (or "Edit ID") on the dashboard and make it a movie. '
+    "If it is episodes, Engram cannot tell where each starts: split the file by hand, import "
+    "the parts from a folder of their own, then cancel this disc."
+)
+
+
+SPLITTING_OFF_HELP = (
+    'If it is a film, press "Wrong title?" (or "Edit ID") on the dashboard and make it a movie. '
+    "If it is episodes, turn on the split_joined_episodes setting, then press "
+    '"Re-match all" once the disc is ripped.'
+)
+
+
 class SplitError(Exception):
     """The title looked like joined episodes, but splitting it failed."""
 

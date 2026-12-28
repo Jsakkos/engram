@@ -336,6 +336,7 @@ async def test_failed_split_keeps_the_title_for_review(tmp_path, monkeypatch, qu
     assert job.state == JobState.REVIEW_NEEDED
     assert [r.state for r in rows] == [TitleState.REVIEW]
     assert "disk full" in job.review_reason
+    assert "Re-match all" in job.review_reason
     assert source.exists()
 
 
@@ -381,6 +382,26 @@ async def test_a_partly_numbered_disc_before_gives_no_number(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("keep", [True, False])
+async def test_matching_again_can_leave_numbered_episodes_alone(tmp_path, monkeypatch, quiet, keep):
+    _fake_split(monkeypatch)
+    job_id, title_id = await _seed(tmp_path)
+    await _dispatch(tmp_path, job_id, title_id)
+    async with _unit_session_factory() as session:
+        (await session.get(DiscJob, job_id)).state = JobState.MATCHING
+        await session.commit()
+    await job_manager._rerun_matching(job_id, keep_parts=keep)
+    await _settled(title_id)
+    job, rows = await _rows(job_id)
+    numbers = ["S01E01", "S01E02", "S01E03"] if keep else [None] * 3
+    assert [r.matched_episode for r in rows] == numbers
+    assert quiet.call_count == (0 if keep else 3)
+    if keep:
+        assert job.state == JobState.REVIEW_NEEDED
+        assert "Check the numbers" in job.review_reason
+
+
+@pytest.mark.asyncio
 async def test_two_joined_titles_on_a_disc_are_numbered_in_order(tmp_path, monkeypatch, quiet):
     _fake_split(monkeypatch)
     job_id, title_id = await _seed(tmp_path)
@@ -396,6 +417,12 @@ async def test_two_joined_titles_on_a_disc_are_numbered_in_order(tmp_path, monke
         second = found.scalars().one()
         job = await session.get(DiscJob, job_id)
         assert await job_manager._first_episode(session, job, second, AppConfig()) == 4
+        # Numbers a person changed and saved carry on into the next title.
+        parts = [t for t in await job_manager._titles_of(session, job_id) if t.id != second.id]
+        for number, part in enumerate(sorted(parts, key=lambda t: t.title_index), 5):
+            part.matched_episode, part.match_confidence = f"S01E{number:02}", 1.0
+        await session.commit()
+        assert await job_manager._first_episode(session, job, second, AppConfig()) == 8
 
 
 @pytest.mark.asyncio
@@ -411,7 +438,7 @@ async def test_unnumbered_episodes_wait_and_are_not_matched_again(tmp_path, monk
     job, rows = await _rows(job_id)
     assert job.state == JobState.REVIEW_NEEDED
     assert job.detected_season == 1
-    assert "number them yourself" in job.review_reason
+    assert "pick each one's number" in job.review_reason
     assert [r.matched_episode for r in rows] == [None] * 3
     rematch.assert_not_called()
 
@@ -481,6 +508,7 @@ async def test_a_long_title_that_cannot_be_split_waits_for_a_person(tmp_path, mo
     job, _ = await _rows(job_id)
     assert job.state == JobState.REVIEW_NEEDED
     assert "too long for one episode" in job.review_reason
+    assert "Wrong title?" in job.review_reason
     assert source.exists()
     quiet.assert_not_called()
 

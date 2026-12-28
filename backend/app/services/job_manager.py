@@ -39,6 +39,7 @@ from app.core.extractor import (
     title_index_from_filename,
 )
 from app.core.joined_episodes import (
+    WHOLE_TITLE_HELP,
     SplitError,
     episode_chapter_groups,
     is_episode_part,
@@ -1315,8 +1316,13 @@ class JobManager:
             logger.exception(f"Error resuming movie job {sanitize_log_value(job_id)} post-rip")
             await self._fail_job(job_id, str(e))
 
-    async def _rerun_matching(self, job_id: int, source_preference: str | None = None) -> None:
-        """Re-run episode matching for already-ripped titles."""
+    async def _rerun_matching(
+        self, job_id: int, source_preference: str | None = None, *, keep_parts: bool = False
+    ) -> None:
+        """Re-run episode matching for already-ripped titles.
+
+        ``keep_parts`` leaves split episodes that have a number as they are.
+        """
         from app.services.config_service import get_config
 
         # The real match owns the GPU now; it reuses what the prewarmer cached.
@@ -1382,6 +1388,8 @@ class JobManager:
                             )
                             session.add(title)
                             failed.append(title)
+                        continue
+                    if keep_parts and is_episode_part(title) and title.matched_episode:
                         continue
                     # Reset title state for re-matching → QUEUED (enqueued; the
                     # QUEUED→MATCHING flip happens once a match slot is acquired).
@@ -2878,8 +2886,10 @@ class JobManager:
         """Drop a job's cached episode runtimes (after an episode-namespace switch)."""
         self._matching.forget_episode_runtimes(job_id)
 
-    async def rerun_matching(self, job_id: int, source_preference: str | None = None) -> None:
-        """Re-run episode matching for all titles in a job."""
+    async def rerun_matching(
+        self, job_id: int, source_preference: str | None = None, *, keep_parts: bool = False
+    ) -> None:
+        """Re-run episode matching for all titles in a job (see ``_rerun_matching``)."""
         await self._reset_rematch_state(job_id)
         # If a previous subtitle download failed (e.g. unresolvable label that
         # has since been corrected via re-identification), give the user a
@@ -2932,7 +2942,7 @@ class JobManager:
             await self._matching.cancel_subtitle_download(job_id)
             await self._identification._start_tv_subtitle_prefetch(seasonless_retry_job)
 
-        await self._rerun_matching(job_id, source_preference)
+        await self._rerun_matching(job_id, source_preference, keep_parts=keep_parts)
 
     async def _reset_rematch_state(self, job_id: int) -> None:
         """Start escalation over and clear its persisted note before a full re-match."""
@@ -5354,7 +5364,10 @@ class JobManager:
                 stop.set()  # the thread runs on, and must not leave its parts
                 raise
             except SplitError as e:
-                error = f"This title holds {len(groups)} episodes, but splitting it failed: {e}"
+                error = (
+                    f"This title holds {len(groups)} episodes, but splitting it failed: {e}. "
+                    'Press "Re-match all" to try again.'
+                )
                 logger.error(f"Job {job_id}: could not split {file_path.name}: {e}")
             self._note_activity(job_id)
             async with async_session() as session:
@@ -5375,7 +5388,7 @@ class JobManager:
                 if not parts and error is None and too_long:
                     error = (
                         "This title is too long for one episode, and its chapters are not "
-                        "alike enough to split it: a film, or episodes to split by hand?"
+                        f"alike enough to split it. {WHOLE_TITLE_HELP}"
                     )
                 rows = [title]
                 if error is not None:
@@ -5499,11 +5512,15 @@ class JobManager:
                     return None
         # A split title's first part keeps the title's place on the disc.
         sources: dict[str, tuple[int, int]] = {}
+        saved: dict[str, list[int]] = {}  # numbers a person confirmed
         for t in await self._titles_of(session, job.id):
             if t.id == title.id:
                 continue
             if is_episode_part(t):
                 key, held = str(Path(t.output_filename).parent), 1
+                code = parse_episode_code(t.matched_episode)
+                if code and code[0] == job.detected_season and t.match_confidence >= 1:
+                    saved.setdefault(key, []).append(max(code[1]))
             elif held := len(episode_chapter_groups(t, config)):
                 key = str(t.id)
             elif (
@@ -5516,7 +5533,11 @@ class JobManager:
                 return None
             place, count = sources.get(key, (t.title_index, 0))
             sources[key] = (min(place, t.title_index), count + held)
-        return last + 1 + sum(held for place, held in sources.values() if place < title.title_index)
+        for key, (place, held) in sorted(sources.items(), key=lambda s: s[1]):
+            if place < title.title_index:
+                numbers = saved.get(key, [])
+                last = max(numbers) if len(numbers) == held else last + held
+        return last + 1
 
     @staticmethod
     async def _titles_of(session, job_id: int) -> list[DiscTitle]:
