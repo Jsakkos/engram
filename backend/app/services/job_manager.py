@@ -14,7 +14,7 @@ import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from app.core.discord_notifier import NotificationEvent
@@ -25,7 +25,11 @@ from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
 from app.core.analyst import DiscAnalyst
-from app.core.backup_paths import backup_destination, has_room_for_backup
+from app.core.backup_paths import (
+    alternative_destinations,
+    backup_destination,
+    has_room_for_backup,
+)
 from app.core.disc_source import DiscSource, resolve_disc_index
 from app.core.extractor import (
     RIP_LOG_HINT,
@@ -214,6 +218,21 @@ BACKUP_FAILED = "failed"
 BACKUP_SKIPPED = "skipped"
 
 
+class _BackupClaim(NamedTuple):
+    """A backup folder and the disc a running copy is putting in it."""
+
+    dest: Path
+    content_hash: str | None
+    volume_label: str | None
+
+
+def _is_same_disc(job: DiscJob, other: DiscJob | _BackupClaim) -> bool:
+    """Whether two records describe one disc: by fingerprint, else by label."""
+    if job.content_hash and other.content_hash:
+        return job.content_hash == other.content_hash
+    return job.volume_label == other.volume_label
+
+
 def _has_existing_backup(dest: Path) -> bool:
     """Whether a usable backup already sits at ``dest``.
 
@@ -264,6 +283,10 @@ class JobManager:
         self._analyst = DiscAnalyst()
         self._active_jobs: dict[int, asyncio.Task] = {}
         self._drive_locks: dict[str, asyncio.Lock] = {}
+        # Backup folders in use by running copies, by job id. The lock covers
+        # choosing a folder and claiming it, so two discs can't pick the same one.
+        self._backup_claims: dict[int, _BackupClaim] = {}
+        self._backup_claim_lock = asyncio.Lock()
         # Per staging-path lock guarding create_job_from_staging's check->insert,
         # mirroring _drive_locks for the disc path. create_job_from_staging is
         # reachable from the manual import endpoints (POST /api/import/start and
@@ -1946,16 +1969,30 @@ class JobManager:
                 job = await session.get(DiscJob, job_id)
                 if job is None or job.backup_status != BACKUP_COMPLETED:
                     return
-                moved = await asyncio.to_thread(reconcile_backup_location, job, config)
-                if moved is None:
-                    return
-                # backup_path and source_spec must move together: source_spec
-                # still carries "file:<old path>" from the backup handoff.
-                job.backup_path = str(moved)
-                if job.source_spec and job.source_spec.startswith("file:"):
-                    job.source_spec = f"file:{moved}"
-                session.add(job)
-                await session.commit()
+                desired = backup_destination(job, config)
+                async with self._backup_claim_lock:
+                    if any(
+                        claim.dest == desired
+                        for claimant, claim in self._backup_claims.items()
+                        if claimant != job_id
+                    ):
+                        # Its copy is still a .partial: moving here would have
+                        # it adopt this disc's backup when it finishes.
+                        logger.warning(
+                            f"Job {sanitize_log_value(job_id)}: not moving its backup to "
+                            f"{sanitize_log_value(desired)}: another disc is copying there"
+                        )
+                        return
+                    moved = await asyncio.to_thread(reconcile_backup_location, job, config)
+                    if moved is None:
+                        return
+                    # backup_path and source_spec must move together: source_spec
+                    # still carries "file:<old path>" from the backup handoff.
+                    job.backup_path = str(moved)
+                    if job.source_spec and job.source_spec.startswith("file:"):
+                        job.source_spec = f"file:{moved}"
+                    session.add(job)
+                    await session.commit()
         except Exception as e:
             logger.warning(f"Job {job_id}: backup reconciliation failed: {e}", exc_info=True)
 
@@ -3384,6 +3421,8 @@ class JobManager:
                     job_id, BACKUP_FAILED, str(e), f"the backup failed unexpectedly: {e}"
                 )
                 return
+            finally:
+                self._backup_claims.pop(job_id, None)
 
             if outcome is None:
                 # Already fell back to a direct rip (or the job row is gone).
@@ -3419,6 +3458,83 @@ class JobManager:
                     f"which title is which afterwards ({e}). The backup is safe; "
                     f"re-run matching or re-import it to continue.",
                 )
+
+    async def _claim_backup_destination(self, job: DiscJob, dest: Path) -> Path:
+        """Reserve ``dest`` for ``job``, or a sibling if another disc has it.
+
+        Without this, a disc sharing another's (wrong) identity adopts that
+        disc's finished backup and is ejected without ever being copied.
+        """
+        async with self._backup_claim_lock:
+            choice = dest
+            earlier = await self._own_earlier_backups(job, dest)
+            for candidate in (*earlier, dest, *alternative_destinations(dest, job)):
+                choice = candidate
+                if not await self._holds_another_disc(job, candidate):
+                    break
+            if choice != dest:
+                logger.warning(
+                    f"Job {sanitize_log_value(job.id)}: discs share the folder name "
+                    f"{sanitize_log_value(dest)}; this one uses {sanitize_log_value(choice)}"
+                )
+            self._backup_claims[job.id] = _BackupClaim(choice, job.content_hash, job.volume_label)
+            return choice
+
+    async def _holds_another_disc(self, job: DiscJob, dest: Path) -> bool:
+        """Whether ``dest`` is being written from, or already holds, another disc.
+
+        A folder no job recorded counts as this disc's, as it always has.
+        """
+        for job_id, claim in self._backup_claims.items():
+            if job_id != job.id and claim.dest == dest:
+                return not _is_same_disc(job, claim)
+        if not await asyncio.to_thread(_has_existing_backup, dest):
+            return False
+        async with async_session() as session:
+            owners = (
+                (
+                    await session.execute(
+                        select(DiscJob).where(
+                            DiscJob.backup_path == str(dest),
+                            DiscJob.backup_status == BACKUP_COMPLETED,
+                            DiscJob.id != job.id,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        # Any, not the latest: before folders were kept apart, a job could record
+        # another disc's backup as its own. Copying again is the safe answer.
+        return any(not _is_same_disc(job, owner) for owner in owners)
+
+    async def _own_earlier_backups(self, job: DiscJob, dest: Path) -> list[Path]:
+        """Folders beside ``dest`` this disc was backed up to before, latest first."""
+        if not job.content_hash:
+            return []
+        async with async_session() as session:
+            paths = (
+                (
+                    await session.execute(
+                        select(DiscJob.backup_path)
+                        .where(
+                            DiscJob.content_hash == job.content_hash,
+                            DiscJob.backup_status == BACKUP_COMPLETED,
+                            DiscJob.backup_path.is_not(None),
+                            DiscJob.id != job.id,
+                        )
+                        .order_by(DiscJob.id.desc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        beside = [
+            path
+            for path in map(Path, dict.fromkeys(paths))
+            if path.parent == dest.parent and path.name.startswith(f"{dest.name} - ")
+        ]
+        return [p for p in beside if await asyncio.to_thread(_has_existing_backup, p)]
 
     async def _copy_disc_to_backup(self, job_id: int) -> tuple[str, Path] | None:
         """Run the backup itself, returning ``(drive_id, dest)`` on success.
@@ -3456,6 +3572,8 @@ class JobManager:
         if dest is None:
             await self._skip_backup(job_id, "not_configured", "no backup location is configured")
             return None
+
+        dest = await self._claim_backup_destination(job, dest)
 
         # Both probes below touch the filesystem, and the backup shelf is
         # routinely a network share or a spun-down external disk where a stat or

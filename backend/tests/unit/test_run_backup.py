@@ -19,6 +19,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlmodel import SQLModel
 
 from app.core.extractor import BackupResult
 from app.models import DiscJob, JobState
@@ -90,7 +92,9 @@ def dest(monkeypatch, tmp_path, spies):
     return target
 
 
-async def _seed(*, indices=(0, 1), durations=(2600, 2601), output_indices=None) -> int:
+async def _seed(
+    *, indices=(0, 1), durations=(2600, 2601), output_indices=None, **job_fields
+) -> int:
     """Seed a job with two titles, as a modern disc scan would leave them.
 
     ``output_index`` is populated on purpose: identification_coordinator sets it
@@ -99,15 +103,16 @@ async def _seed(*, indices=(0, 1), durations=(2600, 2601), output_indices=None) 
     back to ``title_index`` and so hid the stale-``output_index`` bug entirely.
     """
     async with _unit_session_factory() as session:
-        job = DiscJob(
-            drive_id="E:",
-            volume_label="SHOW_S1_D1",
-            content_type=ContentType.TV,
-            state=JobState.BACKING_UP,
-            detected_title="Show",
-            detected_season=1,
-            staging_path="/tmp/staging/job",
-        )
+        fields = {
+            "drive_id": "E:",
+            "volume_label": "SHOW_S1_D1",
+            "content_type": ContentType.TV,
+            "state": JobState.BACKING_UP,
+            "detected_title": "Show",
+            "detected_season": 1,
+            "staging_path": "/tmp/staging/job",
+        }
+        job = DiscJob(**(fields | job_fields))
         session.add(job)
         await session.commit()
         await session.refresh(job)
@@ -342,6 +347,176 @@ class TestSuccess:
         assert sorted(r.title_index for r in rows) == [7, 9]
         job = await _load(job_id)
         assert job.state == JobState.RIPPING
+
+
+class TestDiscsSharingAnIdentity:
+    """Discs of one set given the same (wrong) identity compute the same folder."""
+
+    @staticmethod
+    def _write_backups(spies):
+        """Fill the folder each copy is given, as the extractor would."""
+        spies.scan_disc.return_value = (_matching_scan(), "")
+
+        async def copy(source, dest, **kw):
+            await asyncio.sleep(0)
+            dest.mkdir(parents=True)
+            (dest / "disc.iso").write_text(str(kw["job_id"]))
+            return BackupResult(success=True, dest=dest)
+
+        spies.backup_disc.side_effect = copy
+
+    @pytest.mark.asyncio
+    async def test_discs_copied_together_each_get_a_folder(
+        self, spies, dest, tmp_path, monkeypatch
+    ):
+        # The suite's one shared connection lets a session closing in one job roll
+        # back what another has not committed yet; the app's sessions each have one.
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'jobs.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(SQLModel.metadata.create_all)
+        sessions = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        for module in ("app.services.job_manager", "app.services.config_service", __name__):
+            for name in ("async_session", "_unit_session_factory"):
+                if hasattr(sys.modules[module], name):
+                    monkeypatch.setattr(sys.modules[module], name, sessions)
+        self._write_backups(spies)
+        ids = [
+            await _seed(drive_id=d, volume_label=f"SET_DISC_{n}", content_hash=f"{n}" * 32)
+            for d, n in (("E:", 1), ("F:", 2), ("G:", 4))
+        ]
+
+        await asyncio.gather(*(job_manager._run_backup(i) for i in ids))
+
+        paths = [Path((await _load(i)).backup_path) for i in ids]
+        assert paths == [
+            dest,
+            dest.with_name("Disc 1 - SET_DISC_2"),
+            dest.with_name("Disc 1 - SET_DISC_4"),
+        ]
+        assert [(p / "disc.iso").read_text() for p in paths] == [str(i) for i in ids]
+        assert not job_manager._backup_claims
+        await engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_a_finished_backup_of_another_disc_is_not_adopted(self, spies, dest):
+        self._write_backups(spies)
+        await job_manager._run_backup(await _seed(volume_label="D1", content_hash="a" * 32))
+        second = await _seed(volume_label="D2", content_hash="b" * 32)
+
+        await job_manager._run_backup(second)
+
+        assert spies.backup_disc.await_count == 2
+        assert (await _load(second)).source_spec == f"file:{dest.with_name('Disc 1 - D2')}"
+
+    @pytest.mark.asyncio
+    async def test_reinserting_either_disc_reuses_its_own_backup(self, spies, dest):
+        self._write_backups(spies)
+        discs = [{"volume_label": f"D{n}", "content_hash": n * 32} for n in "ab"]
+        first = [await _seed(**d) for d in discs]
+        for i in first:
+            await job_manager._run_backup(i)
+
+        again = [await _seed(**d) for d in discs]
+        for i in again:
+            await job_manager._run_backup(i)
+
+        assert spies.backup_disc.await_count == 2
+        assert [(await _load(i)).backup_path for i in again] == [
+            (await _load(i)).backup_path for i in first
+        ]
+
+    @pytest.mark.asyncio
+    async def test_labels_decide_when_a_fingerprint_is_missing(self, spies, dest):
+        self._write_backups(spies)
+        await job_manager._run_backup(await _seed(volume_label="D1", content_hash="a" * 32))
+
+        await job_manager._run_backup(await _seed(volume_label="D1"))
+        assert spies.backup_disc.await_count == 1
+        await job_manager._run_backup(await _seed(volume_label="D2"))
+        assert spies.backup_disc.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_discs_with_one_label_fall_back_to_the_job_id(self, spies, dest):
+        self._write_backups(spies)
+        ids = [await _seed(volume_label="DVD_VIDEO", content_hash=n * 32) for n in "abc"]
+
+        for i in ids:
+            await job_manager._run_backup(i)
+
+        assert [Path((await _load(i)).backup_path).name for i in ids] == [
+            "Disc 1",
+            "Disc 1 - DVD_VIDEO",
+            f"Disc 1 - job-{ids[2]}",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_reinserting_a_disc_filed_by_job_id_reuses_it(self, spies, dest):
+        self._write_backups(spies)
+        for n in "abc":
+            last = await _seed(volume_label="DVD_VIDEO", content_hash=n * 32)
+            await job_manager._run_backup(last)
+
+        again = await _seed(volume_label="DVD_VIDEO", content_hash="c" * 32)
+        await job_manager._run_backup(again)
+
+        assert spies.backup_disc.await_count == 3
+        assert (await _load(again)).backup_path == (await _load(last)).backup_path
+
+    @pytest.mark.asyncio
+    async def test_a_disc_that_once_adopted_another_ones_backup_is_copied(self, spies, dest):
+        """The rows an earlier version left: both discs recorded the first's folder."""
+        self._write_backups(spies)
+        await job_manager._run_backup(await _seed(volume_label="D1", content_hash="a" * 32))
+        done = {"backup_path": str(dest), "backup_status": "completed"}
+        await _seed(volume_label="D2", content_hash="b" * 32, **done)
+
+        again = await _seed(volume_label="D2", content_hash="b" * 32)
+        await job_manager._run_backup(again)
+
+        assert spies.backup_disc.await_count == 2
+        assert (await _load(again)).backup_path == str(dest.with_name("Disc 1 - D2"))
+
+    @pytest.mark.asyncio
+    async def test_a_disc_keeps_its_folder_after_the_plain_name_frees_up(self, spies, dest):
+        self._write_backups(spies)
+        await job_manager._run_backup(await _seed(volume_label="D1", content_hash="a" * 32))
+        await job_manager._run_backup(await _seed(volume_label="D2", content_hash="b" * 32))
+        dest.rename(dest.with_name("Corrected"))
+
+        again = await _seed(volume_label="D2", content_hash="b" * 32)
+        await job_manager._run_backup(again)
+
+        assert spies.backup_disc.await_count == 2
+        assert (await _load(again)).backup_path == str(dest.with_name("Disc 1 - D2"))
+
+    @pytest.mark.asyncio
+    async def test_a_corrected_backup_is_not_moved_onto_a_running_copy(self, spies, dest):
+        self._write_backups(spies)
+        old = dest.with_name("Wrong")
+        old.mkdir(parents=True)
+        done = {"backup_path": str(old), "backup_status": "completed"}
+        corrected = await _seed(volume_label="D1", content_hash="a" * 32, **done)
+        spies.config.backup_path = str(dest.parents[2])
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("app.core.backup_paths.backup_destination", lambda job, config: dest)
+            claim = _JM._BackupClaim(dest, "b" * 32, "D2")
+            mp.setitem(job_manager._backup_claims, 999, claim)
+            await job_manager._reconcile_backup_on_terminal(corrected, JobState.COMPLETED)
+            assert (await _load(corrected)).backup_path == str(old)
+            assert not dest.exists()
+
+            del job_manager._backup_claims[999]
+            await job_manager._reconcile_backup_on_terminal(corrected, JobState.COMPLETED)
+            assert (await _load(corrected)).backup_path == str(dest)
+
+    @pytest.mark.asyncio
+    async def test_a_failed_copy_releases_its_claim(self, spies, dest):
+        spies.backup_disc.side_effect = RuntimeError("boom")
+
+        await job_manager._run_backup(await _seed())
+
+        assert not job_manager._backup_claims
 
 
 class TestRemapRewritesTheRipTarget:
