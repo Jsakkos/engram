@@ -388,11 +388,10 @@ class TestDiscsSharingAnIdentity:
         await asyncio.gather(*(job_manager._run_backup(i) for i in ids))
 
         paths = [Path((await _load(i)).backup_path) for i in ids]
-        assert paths == [
-            dest,
-            dest.with_name("Disc 1 - SET_DISC_2"),
-            dest.with_name("Disc 1 - SET_DISC_4"),
-        ]
+        # Whichever claims first gets the plain folder; the others add their label.
+        labelled = [dest.with_name(f"Disc 1 - SET_DISC_{n}") for n in (1, 2, 4)]
+        assert paths.count(dest) == 1
+        assert all(p in (dest, own) for p, own in zip(paths, labelled, strict=True))
         assert [(p / "disc.iso").read_text() for p in paths] == [str(i) for i in ids]
         assert not job_manager._backup_claims
         await engine.dispose()
