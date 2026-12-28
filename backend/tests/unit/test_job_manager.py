@@ -1625,6 +1625,17 @@ class TestCreateJobForDiscDedup:
 
         assert len(await self._jobs_for_drive()) == 0
 
+    async def test_first_disc_right_after_boot_is_not_on_cooldown(self, monkeypatch):
+        """A drive with no job yet has no cooldown, however recently the host booted."""
+        from types import SimpleNamespace
+
+        # A stand-in for the module's `time`, so the event loop's clock is untouched.
+        monkeypatch.setattr(jm_mod, "time", SimpleNamespace(monotonic=lambda: 5.0, time=time.time))
+
+        await self._insert("DISC_A")
+
+        assert len(await self._jobs_for_drive()) == 1
+
 
 @pytest.mark.unit
 class TestDispatchTitleMatchTOCTOU:
