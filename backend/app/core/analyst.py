@@ -118,6 +118,10 @@ _NUMBER_WORDS: dict[str, str] = {  # 1-10; sufficient for fan-style abbreviation
 _ACRONYM_STOPWORDS: frozenset[str] = frozenset({"of", "and", "a", "an"})
 
 
+# A lone title at least this long, on a disc whose name TMDB knows as a series, is
+# taken for joined episodes rather than a movie.
+JOINED_EPISODES_MIN_DURATION = 3 * 60 * 60
+
 # Trailing annotation tokens users append to a finished rip's label
 # (e.g. "DS9S3D2 ok"). Stripped trailing-only in _parse_volume_label so the
 # show name still corroborates against TMDB; an unlisted token is caught by the
@@ -697,6 +701,37 @@ class DiscAnalyst:
             # Moderate-high confidence: label + Play All detection
             result = self._tv_result(titles, effective_name, detected_season, play_all, 0.75)
             return self._apply_tmdb_signal(result, tmdb_signal)
+
+        # CONFLICT RESOLUTION 3: some TV DVDs hold their episodes as one joined
+        # title. Too long for a feature, on a disc named after a series.
+        if (
+            movie_result
+            and not movie_result.get("ambiguous")
+            and not any(
+                t.duration_seconds >= self._get_config().analyst_tv_min_duration
+                for t in titles
+                if t is not movie_result["main_title"]
+            )
+            and movie_result["main_title"].duration_seconds >= JOINED_EPISODES_MIN_DURATION
+            and tmdb_signal
+            and tmdb_signal.content_type == ContentType.TV
+            and tmdb_signal.tmdb_name
+            and effective_name
+            and _names_are_similar(effective_name, tmdb_signal.tmdb_name)
+        ):
+            logger.info("Single very long title on a disc named after a series: preferring TV.")
+            result = self._tv_result(titles, effective_name, detected_season, [], 0.75)
+            result = self._apply_tmdb_signal(result, tmdb_signal)
+            if not result.needs_review:
+                # A long film can share a series' name, so rip first and ask.
+                result.needs_review = True
+                result.identity_unconfirmed = True
+                hours = movie_result["main_title"].duration_seconds / 3600
+                result.review_reason = (
+                    f"The disc's one title runs {hours:.1f} hours and is named after the "
+                    f"series '{tmdb_signal.tmdb_name}': joined episodes, or a long film?"
+                )
+            return result
 
         # No conflict: Clear Movie
         if movie_result:

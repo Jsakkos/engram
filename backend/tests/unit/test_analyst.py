@@ -802,3 +802,42 @@ class TestUncorroboratedIdentityFlag:
         assert result.content_type == ContentType.MOVIE
         assert result.needs_review is True
         assert result.identity_unconfirmed is True
+
+
+class TestJoinedEpisodes:
+    """A TV DVD whose episodes are one title of several hours."""
+
+    @staticmethod
+    def _analyze(minutes, content_type=ContentType.TV, name="Showname"):
+        signal = TmdbSignal(content_type=content_type, confidence=0.85, tmdb_id=1, tmdb_name=name)
+        return DiscAnalyst(config=_default_config()).analyze(
+            _make_titles(minutes), volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+
+    def test_a_very_long_title_on_a_disc_named_after_a_series_is_tv(self):
+        result = self._analyze([221])
+
+        assert result.content_type == ContentType.TV
+        assert result.tmdb_id == 1
+        assert result.detected_name == "Showname"
+        # Ripped first, with the question open: identity_unconfirmed keeps it moving.
+        assert result.needs_review is True
+        assert result.identity_unconfirmed is True
+        assert "joined episodes" in result.review_reason
+        # It is the disc's only copy of the episodes, not a redundant Play-All.
+        assert result.play_all_title_indices == []
+
+    def test_a_feature_length_title_still_asks(self):
+        result = self._analyze([110])
+
+        assert result.content_type == ContentType.MOVIE
+        assert result.needs_review is True
+
+    def test_a_long_title_with_featurettes_is_not_joined_episodes(self):
+        assert self._analyze([215, 45, 30, 5]).content_type == ContentType.MOVIE
+
+    def test_a_long_movie_stays_a_movie(self):
+        assert self._analyze([221], ContentType.MOVIE).content_type == ContentType.MOVIE
+
+    def test_an_unrelated_series_does_not_decide(self):
+        assert self._analyze([221], name="Something Else").content_type == ContentType.MOVIE
