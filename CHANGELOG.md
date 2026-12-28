@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **TrustedRouter** is available as an AI provider for title resolution and episode matching, next to OpenRouter. Pick it in Settings > Data Sharing > AI assistance and paste its key. Leave **Model** blank for the default, `anthropic/claude-haiku-4.5`, or enter any chat model id from its list.
+
 ### Fixed
 
 - The naming preview in Settings now shows an unpadded season folder such as `Season {season}` as `Season 1`, not the raw placeholder. A season folder format the organizer would reject previews as the `Season 01` it falls back to. Files on disk were always named correctly (#994).

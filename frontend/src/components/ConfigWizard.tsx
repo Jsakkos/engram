@@ -83,6 +83,7 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
     anthropic: 'Anthropic',
     openai: 'OpenAI',
     openrouter: 'OpenRouter',
+    trustedrouter: 'TrustedRouter',
     gemini: 'Google Gemini',
     ollama: 'Ollama',
     lmstudio: 'LM Studio',
@@ -92,6 +93,7 @@ const AI_KEY_PLACEHOLDERS: Record<string, string> = {
     anthropic: 'sk-ant-...',
     openai: 'sk-...',
     openrouter: 'sk-or-...',
+    trustedrouter: 'sk-tr-...',
     gemini: 'AIzaSy...',
 };
 
@@ -104,6 +106,7 @@ const AI_DEFAULT_MODELS: Record<string, string> = {
     anthropic: 'claude-haiku-4-5-20251001',
     openai: 'gpt-4o-mini',
     openrouter: 'anthropic/claude-haiku-4-5-20251001',
+    trustedrouter: 'anthropic/claude-haiku-4.5',
     gemini: 'gemini-2.5-flash-lite',
 };
 
@@ -1754,6 +1757,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                             { value: 'anthropic', label: 'Anthropic (Claude)' },
                                             { value: 'openai', label: 'OpenAI' },
                                             { value: 'openrouter', label: 'OpenRouter' },
+                                            { value: 'trustedrouter', label: 'TrustedRouter' },
                                             { value: 'gemini', label: 'Google Gemini' },
                                             { value: 'ollama', label: 'Ollama (local)' },
                                             { value: 'lmstudio', label: 'LM Studio (local)' },

@@ -508,6 +508,25 @@ describe('ConfigWizard — local AI provider settings', () => {
         expect(await screen.findByLabelText('Server Address')).toBeInTheDocument();
     });
 
+    it('offers TrustedRouter with its own key and model hints, and saves the choice', async () => {
+        await openAiAssistance();
+        await selectProvider('TrustedRouter');
+
+        const key = await screen.findByLabelText(/TrustedRouter API Key/i);
+        expect(key).toHaveAttribute('placeholder', 'sk-tr-...');
+        expect(screen.getByLabelText('Model (optional)')).toHaveAttribute('placeholder', 'anthropic/claude-haiku-4.5');
+
+        fireEvent.change(key, { target: { value: 'sk-tr-new' } });
+        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+        const fetchMock = globalThis.fetch as unknown as Mock;
+        await waitFor(() => {
+            const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+            expect(put).toBeDefined();
+            expect(JSON.parse(put![1].body)).toMatchObject({ ai_provider: 'trustedrouter', ai_api_key: 'sk-tr-new' });
+        });
+    });
+
     it('shows the concurrency hint only for a local provider with Max Concurrent Matches > 1', async () => {
         mockApi({ max_concurrent_matches: 3 });
         await openAiAssistance();
