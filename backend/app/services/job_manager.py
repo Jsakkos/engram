@@ -57,10 +57,12 @@ from app.services.backup_reconcile import ReconcileOutcome, reconcile_titles
 from app.services.cleanup_service import CleanupService
 from app.services.event_broadcaster import EventBroadcaster
 from app.services.finalization_coordinator import (
+    SPLIT_FROM,
     FinalizationCoordinator,
     _library_path_for_job,
     _merge_match_details,
     _movie_conflict_strategy,
+    split_review_summary,
 )
 from app.services.identification_coordinator import (
     NO_TITLE_REVIEW_REASON,
@@ -316,6 +318,7 @@ class JobManager:
         # the task's done callback (runs on success, failure, and cancel).
         self._inflight_match_dispatch: set[int] = set()
         self._splitting: set[int] = set()
+        self._numbering_tasks: set[asyncio.Task] = set()
         # Live match task per title id, so a mid-rip identity correction can
         # cancel a stale match (running under the OLD identity) before
         # re-dispatching the title against the corrected show. Populated in
@@ -414,6 +417,7 @@ class JobManager:
         # REVIEW_NEEDED transition committed. Pre-rip reviews (e.g. name prompt)
         # also land here, but with no files on disk the task no-ops cheaply.
         state_machine.on_transition(self._start_prewarm_on_review)
+        state_machine.on_transition(self._number_later_discs_on_transition)
         # Review-needed Discord ping. Registered on on_transition rather than
         # on_terminal_state because REVIEW_NEEDED is not a terminal state.
         state_machine.on_transition(self._notify_discord_on_review)
@@ -1897,6 +1901,15 @@ class JobManager:
         if state == JobState.REVIEW_NEEDED:
             self._prewarmer.kickoff(job_id)
 
+    def _number_later_discs_on_transition(
+        self, job_id: int, state: JobState, from_state: JobState
+    ) -> None:
+        """on_transition observer: this disc's episodes may place a later disc's."""
+        if state in (JobState.REVIEW_NEEDED, JobState.COMPLETED):
+            task = asyncio.create_task(self._number_later_discs(job_id))
+            self._numbering_tasks.add(task)
+            task.add_done_callback(self._numbering_tasks.discard)
+
     def _notify_discord_on_review(self, job_id: int, state: JobState, from_state: JobState) -> None:
         """on_transition observer: ping Discord when a job parks in review.
 
@@ -2682,6 +2695,7 @@ class JobManager:
             await self._finalization.apply_review(
                 job_id, title_id, episode_code, edition, conflict_resolution=conflict_resolution
             )
+            await self._number_after_review(job_id)
 
     async def file_movie_as_extras(self, job_id: int) -> int:
         """File a movie job's kept titles under the movie's Extras/ (#813)."""
@@ -2701,6 +2715,7 @@ class JobManager:
             # Inside the context for the same reason as apply_review (#642).
             await self._prewarmer.cancel_and_wait(job_id)
             await self._finalization.apply_review_batch(job_id, decisions)
+            await self._number_after_review(job_id)
 
     async def reassign_episode(
         self,
@@ -3399,6 +3414,7 @@ class JobManager:
         spawner wrapped it in ``with_job_log_context``.
         """
         with job_log_context(job_id):
+            await self._number_later_discs(job_id)
             try:
                 outcome = await self._copy_disc_to_backup(job_id)
             except Exception as e:
@@ -3854,6 +3870,7 @@ class JobManager:
         # so it is user-provided — sanitize before logging to prevent CR/LF log
         # forging (py/log-injection).
         safe_job = sanitize_log_value(job_id)
+        await self._number_later_discs(job_id)
         try:
             # --- Setup: short-lived session, released before the long rip ---
             async with async_session() as session:
@@ -5464,26 +5481,154 @@ class JobManager:
             row.match_confidence = 0.0
             if first_episode is not None:
                 row.matched_episode = f"S{job.detected_season:02d}E{first_episode + n:02d}"
-                note = "Its number is a guess from the order of the discs: please confirm it."
-            else:
-                note = "Where this disc starts in the season is not known."
-            row.match_details = self._forced_review_details(
-                None, f"Episode {n + 1} of {len(parts)} split from one long title. {note}"
-            )
+            row.match_details = self._part_details(n, len(parts), first_episode is not None)
             session.add(row)
         job.total_titles = (job.total_titles or 1) + len(parts) - 1
         return rows
+
+    def _part_details(self, n: int, count: int, numbered: bool) -> str:
+        note = (
+            "Its number is a guess from the order of the episodes: please confirm it."
+            if numbered
+            else "Where this disc starts in the season is not known."
+        )
+        return self._forced_review_details(
+            None, f"Episode {n + 1} of {count} split from one long title. {note}"
+        )
+
+    async def _number_after_review(self, job_id: int) -> None:
+        """Number the disc's other split episodes from the ones just saved."""
+        try:
+            async with async_session() as session:
+                job = await session.get(DiscJob, job_id)
+                numbered = job is not None and await self._number_parts(session, job)
+                if job is not None and not numbered:
+                    await self._refresh_split_summary(session, job_id)
+        except Exception:
+            logger.exception(f"Job {job_id}: could not number its split episodes")
+            return
+        if numbered:
+            await self._number_later_discs(job_id)
+
+    async def _number_later_discs(self, job_id: int) -> None:
+        """Number the split episodes in review on this disc and the season's later ones."""
+        try:
+            async with async_session() as session:
+                job = await session.get(DiscJob, job_id)
+                if (
+                    job is None
+                    or job.content_type != ContentType.TV
+                    or not job.tmdb_id
+                    or job.detected_season is None
+                    or not job.disc_number
+                ):
+                    return
+                later = await session.execute(
+                    select(DiscJob.id)
+                    .where(
+                        DiscJob.tmdb_id == job.tmdb_id,
+                        DiscJob.detected_season == job.detected_season,
+                        DiscJob.disc_number >= job.disc_number,
+                        DiscJob.state == JobState.REVIEW_NEEDED,
+                    )
+                    .order_by(DiscJob.disc_number)
+                )
+                for later_id in later.scalars().all():
+                    await self._number_parts(session, await session.get(DiscJob, later_id))
+        except Exception:
+            logger.exception(f"Job {job_id}: could not number the discs after it")
+
+    async def _number_parts(self, session, job: DiscJob) -> bool:
+        """Suggest numbers for split episodes in review that nobody has saved.
+
+        They count from the ones a person saved of the same title, or else on
+        from what comes before the title. With neither known, what is there
+        stays. Returns whether any number changed.
+        """
+        from app.services.config_service import get_config
+
+        if job.state != JobState.REVIEW_NEEDED or job.content_type != ContentType.TV:
+            return False
+        groups = self._part_groups(await self._titles_of(session, job.id))
+        changed: list[int] = []
+        for parts in groups.values():
+            waiting = [t.match_confidence == 0 and t.state == TitleState.REVIEW for t in parts]
+            if not any(waiting):
+                continue
+            starts = self._saved_starts(parts)
+            if len(starts) > 1:
+                continue  # not in disc order, so nothing to count from
+            if starts:
+                season, first = starts.pop()
+            else:
+                season = job.detected_season
+                first = await self._first_episode(session, job, parts[0], await get_config())
+            if first is None or first < 1:
+                continue
+            for n, t in enumerate(parts):
+                number = f"S{season:02d}E{first + n:02d}"
+                if not waiting[n] or t.matched_episode == number:
+                    continue
+                # Only if still not saved: a person may be doing it right now.
+                result = await session.execute(
+                    update(DiscTitle)
+                    .where(
+                        DiscTitle.id == t.id,
+                        DiscTitle.match_confidence == 0,
+                        DiscTitle.state == TitleState.REVIEW,
+                    )
+                    .values(
+                        matched_episode=number,
+                        match_details=self._part_details(n, len(parts), True),
+                    )
+                )
+                if result.rowcount:
+                    changed.append(t.id)
+            await session.commit()
+        if not changed:
+            return False
+        job_id = job.id
+        session.expire_all()  # the updates went past the loaded rows
+        logger.info(f"Job {job_id}: suggested numbers for {len(changed)} split episodes")
+        for t in await self._titles_of(session, job_id):
+            if t.id in changed:
+                await ws_manager.broadcast_title_update(
+                    job_id,
+                    t.id,
+                    t.state.value,
+                    matched_episode=t.matched_episode,
+                    match_details=t.match_details,
+                )
+        await self._refresh_split_summary(session, job_id)
+        return True
+
+    async def _refresh_split_summary(self, session, job_id: int) -> None:
+        """Bring the review reason in step with the split episodes' numbers."""
+        job = await session.get(DiscJob, job_id, populate_existing=True)
+        if (
+            job is None
+            or job.state != JobState.REVIEW_NEEDED
+            or SPLIT_FROM not in (job.review_reason or "")  # it asks something else
+        ):
+            return
+        reason = split_review_summary(job, await self._titles_of(session, job_id))
+        if reason is None or reason == job.review_reason:
+            return
+        job.review_reason = reason
+        await session.commit()
+        await ws_manager.broadcast_job_update(job_id, job.state.value, review_reason=reason)
 
     async def _first_episode(self, session, job: DiscJob, title: DiscTitle, config) -> int | None:
         """The season's episode number ``title`` starts at, or None if unknown.
 
         Counts on from the discs before it and the joined titles before it on
-        this one. None when a disc before it was never seen, or either disc has
-        episodes nothing has numbered.
+        this one. A disc never seen leaves it unknown, until a later one whose
+        episodes all have numbers. None too when this disc has episodes nothing
+        has numbered.
         """
         if job.detected_season is None:
             return None
-        last = 0
+        last: int | None = 0
         if job.disc_number and job.disc_number > 1:
             if not job.tmdb_id:
                 return None
@@ -5497,61 +5642,131 @@ class JobManager:
                 )
                 .order_by(DiscJob.id.desc())
             )
-            jobs: dict[int, list[int]] = {}
-            for other in earlier.scalars():
-                jobs.setdefault(other.disc_number, []).append(other.id)
+            jobs: dict[int, list[DiscJob]] = {}
+            for other in earlier.scalars().all():
+                jobs.setdefault(other.disc_number, []).append(other)
             for number in range(1, job.disc_number):
-                for other_id in jobs.get(number, []):
-                    end = self._last_episode(
-                        await self._titles_of(session, other_id), job.detected_season, last, config
-                    )
-                    if end is not None:
-                        last = end
-                        break
-                else:
-                    return None
+                copies = [
+                    ((o.content_hash, o.volume_label), await self._titles_of(session, o.id))
+                    for o in jobs.get(number, [])
+                ]
+                last = self._disc_end(copies, job.detected_season, last, config)
         # A split title's first part keeps the title's place on the disc.
-        sources: dict[str, tuple[int, int]] = {}
-        saved: dict[str, list[int]] = {}  # numbers a person confirmed
-        for t in await self._titles_of(session, job.id):
-            if t.id == title.id:
-                continue
-            if is_episode_part(t):
-                key, held = str(Path(t.output_filename).parent), 1
-                code = parse_episode_code(t.matched_episode)
-                if code and code[0] == job.detected_season and t.match_confidence >= 1:
-                    saved.setdefault(key, []).append(max(code[1]))
-            elif held := len(episode_chapter_groups(t, config)):
-                key = str(t.id)
-            elif (
-                t.is_extra
+        titles = [t for t in await self._titles_of(session, job.id) if t.id != title.id]
+        sources = [
+            (
+                min(t.title_index for t in parts),
+                len(parts),
+                self._part_end(parts, job.detected_season),
+            )
+            for parts in self._part_groups(titles).values()
+        ]
+        for t in titles:
+            if (
+                is_episode_part(t)
+                or t.is_extra
                 or not t.is_selected
-                or t.duration_seconds < config.analyst_tv_min_duration
+                or t.state == TitleState.SKIPPED
             ):
                 continue
-            else:
+            if held := len(episode_chapter_groups(t, config)):
+                sources.append((t.title_index, held, None))
+            elif t.duration_seconds >= config.analyst_tv_min_duration:
                 return None
-            place, count = sources.get(key, (t.title_index, 0))
-            sources[key] = (min(place, t.title_index), count + held)
-        for key, (place, held) in sorted(sources.items(), key=lambda s: s[1]):
+        for place, held, end in sorted(sources, key=lambda s: s[0]):
             if place < title.title_index:
-                numbers = saved.get(key, [])
-                last = max(numbers) if len(numbers) == held else last + held
-        return last + 1
+                last = end if end is not None else None if last is None else last + held
+        return None if last is None else last + 1
+
+    @staticmethod
+    def _part_groups(titles: list[DiscTitle]) -> dict[Path, list[DiscTitle]]:
+        """The episodes split from each title, in order, by the folder they are in."""
+        groups: dict[Path, list[DiscTitle]] = {}
+        for t in sorted(titles, key=lambda t: t.title_index):
+            if is_episode_part(t) and t.output_filename:
+                groups.setdefault(Path(t.output_filename).parent, []).append(t)
+        for parts in groups.values():
+            parts.sort(key=lambda t: Path(t.output_filename).name)
+        return groups
+
+    @staticmethod
+    def _saved_starts(parts: list[DiscTitle]) -> set[tuple[int, int]]:
+        """Season and number of the first part, by each number a person saved."""
+        return {
+            (code[0], code[1][0] - n)
+            for n, t in enumerate(parts)
+            if t.match_confidence >= 1 and (code := parse_episode_code(t.matched_episode))
+        }
+
+    def _part_end(self, parts: list[DiscTitle], season: int) -> int | None:
+        """The last part's number by the ones a person saved, or None.
+
+        A discarded part keeps its place, so this is not just the highest.
+        """
+        starts = self._saved_starts(parts)
+        if not starts or any(s != season for s, _ in starts):
+            return None
+        codes = [parse_episode_code(t.matched_episode) for t in parts]
+        highest = max(max(c[1]) for c in codes if c)
+        if len(starts) > 1:
+            return highest if all(codes) else None
+        places = len(parts)
+        while places > 1 and (
+            parts[places - 1].is_extra or parts[places - 1].matched_episode == "extra"
+        ):
+            places -= 1  # not an episode, unlike a discarded one
+        return max(highest, starts.pop()[1] + places - 1)
 
     @staticmethod
     async def _titles_of(session, job_id: int) -> list[DiscTitle]:
         found = await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id))
         return list(found.scalars().all())
 
-    @staticmethod
-    def _last_episode(titles: list[DiscTitle], season: int, before: int, config) -> int | None:
+    def _disc_end(self, copies, season: int, before: int | None, config) -> int | None:
+        """The last episode number of a disc, from every job that read it.
+
+        ``copies`` are ((content hash, label), titles), newest first.
+        """
+        known = []
+        for disc, titles in copies:
+            end = self._last_episode(titles, season, None, config)
+            if end is not None:
+                numbered = [t for t in titles if parse_episode_code(t.matched_episode)]
+                # Saved or matched numbers, rather than ones only guessed.
+                sure = any(t.match_confidence > 0 for t in numbered)
+                known.append((sure, len(numbered), disc, end))
+        # Of the same disc, the fullest copy; the newest of equals.
+        known.sort(key=lambda k: k[:2], reverse=True)
+        discs: list[tuple] = []
+        for sure, _, (content_hash, label), end in known:
+            same = (
+                content_hash == other_hash if content_hash and other_hash else label == other_label
+                for other_hash, other_label, _ in discs
+            )
+            if sure == known[0][0] and not any(same):
+                discs.append((content_hash, label, end))
+        if discs:
+            # Different discs can share a number: one with none on its label is disc 1.
+            ends = {end for _, _, end in discs}
+            return ends.pop() if len(ends) == 1 else None
+        counted = (self._last_episode(titles, season, before, config) for _, titles in copies)
+        return next((end for end in counted if end is not None), None)
+
+    def _last_episode(
+        self, titles: list[DiscTitle], season: int, before: int | None, config
+    ) -> int | None:
         """The last episode number on a disc that starts after ``before``, or None."""
-        numbers = []
+        ends = (self._part_end(parts, season) for parts in self._part_groups(titles).values())
+        numbers = [end for end in ends if end is not None]
         held = unnumbered = 0
         for t in titles:
             code = parse_episode_code(t.matched_episode)
-            joined = 1 if is_episode_part(t) else len(episode_chapter_groups(t, config))
+            part = is_episode_part(t)
+            if not (part or code) and (
+                t.is_extra or not t.is_selected or t.state == TitleState.SKIPPED
+            ):
+                continue  # such as a second copy of a title
+            joined = 1 if part else len(episode_chapter_groups(t, config))
             held += joined
             if code:
                 if code[0] == season:
@@ -5565,6 +5780,8 @@ class JobManager:
             elif t.duration_seconds >= config.analyst_tv_min_duration:
                 return None
         if unnumbered:
+            if before is None:
+                return None
             numbers.append(before + held)
         return max(numbers, default=None)
 

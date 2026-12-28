@@ -265,6 +265,13 @@ async def _settled(title_id):
         if title_id not in job_manager._inflight_match_dispatch:
             break
         await asyncio.sleep(0.01)
+    await _numbered()
+
+
+async def _numbered():
+    """Wait for numbering tasks: the tests share one database connection."""
+    while job_manager._numbering_tasks:
+        await asyncio.gather(*job_manager._numbering_tasks)
 
 
 @pytest.mark.asyncio
@@ -438,7 +445,7 @@ async def test_unnumbered_episodes_wait_and_are_not_matched_again(tmp_path, monk
     job, rows = await _rows(job_id)
     assert job.state == JobState.REVIEW_NEEDED
     assert job.detected_season == 1
-    assert "pick each one's number" in job.review_reason
+    assert "pick the first one's number" in job.review_reason
     assert [r.matched_episode for r in rows] == [None] * 3
     rematch.assert_not_called()
 
@@ -548,3 +555,306 @@ async def test_a_job_cancelled_during_the_split_keeps_no_parts(tmp_path, monkeyp
     _, rows = await _rows(job_id)
     assert len(rows) == 1
     assert list(tmp_path.iterdir()) == [source]
+
+
+async def _split_unnumbered(tmp_path, disc=3, **job_fields):
+    """A disc whose three episodes wait in review without numbers."""
+    folder = tmp_path / f"disc{disc}"
+    folder.mkdir()
+    job_id, title_id = await _seed(folder, disc=disc)
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        for key, value in job_fields.items():
+            setattr(job, key, value)
+        await session.commit()
+    await _dispatch(folder, job_id, title_id)
+    job, rows = await _rows(job_id)
+    assert job.state == JobState.REVIEW_NEEDED
+    assert [r.matched_episode for r in rows] == [None] * 3
+    return job_id, rows
+
+
+def _numbers(rows):
+    return [r.matched_episode for r in rows]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch", [True, False])
+async def test_saving_one_number_suggests_the_others(tmp_path, monkeypatch, quiet, batch):
+    _fake_split(monkeypatch)
+    job_id, rows = await _split_unnumbered(tmp_path)
+    if batch:
+        await job_manager.apply_review_batch(
+            job_id, [{"title_id": rows[1].id, "episode_code": "S01E21"}]
+        )
+    else:
+        await job_manager.apply_review(job_id, rows[1].id, "S01E21")
+    job, rows = await _rows(job_id)
+    assert _numbers(rows) == ["S01E20", "S01E21", "S01E22"]
+    assert [r.match_confidence for r in rows] == [0, 1, 0]
+    assert job.state == JobState.REVIEW_NEEDED
+    assert "2 more episodes" in job.review_reason
+
+
+@pytest.mark.asyncio
+async def test_the_season_of_a_saved_number_is_kept(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, rows = await _split_unnumbered(tmp_path, detected_season=None)
+    assert "pick the season" in (await _rows(job_id))[0].review_reason
+    await job_manager.apply_review(job_id, rows[0].id, "S03E05")
+    assert _numbers((await _rows(job_id))[1]) == ["S03E05", "S03E06", "S03E07"]
+
+
+@pytest.mark.asyncio
+async def test_saved_numbers_out_of_order_suggest_nothing(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, rows = await _split_unnumbered(tmp_path)
+    await job_manager.apply_review_batch(
+        job_id,
+        [
+            {"title_id": rows[0].id, "episode_code": "S01E09"},
+            {"title_id": rows[1].id, "episode_code": "S01E04"},
+        ],
+    )
+    job, rows = await _rows(job_id)
+    assert _numbers(rows) == ["S01E09", "S01E04", None]
+    assert "have no number" in job.review_reason
+
+
+@pytest.mark.asyncio
+async def test_a_number_that_puts_the_first_below_one_suggests_nothing(
+    tmp_path, monkeypatch, quiet
+):
+    _fake_split(monkeypatch)
+    job_id, rows = await _split_unnumbered(tmp_path)
+    await job_manager.apply_review(job_id, rows[2].id, "S01E02")
+    assert _numbers((await _rows(job_id))[1]) == [None, None, "S01E02"]
+
+
+@pytest.mark.asyncio
+async def test_a_discarded_episode_keeps_its_place(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, rows = await _split_unnumbered(tmp_path)
+    await job_manager.apply_review_batch(
+        job_id,
+        [
+            {"title_id": rows[0].id, "episode_code": "S01E05"},
+            {"title_id": rows[1].id, "episode_code": "skip"},
+        ],
+    )
+    assert _numbers((await _rows(job_id))[1]) == ["S01E05", "skip", "S01E07"]
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_disc_seen_later_numbers_the_waiting_one(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, _ = await _split_unnumbered(tmp_path, disc=2)
+    (tmp_path / "one").mkdir()
+    first, _ = await _seed(tmp_path / "one", disc=1, state=JobState.BACKING_UP)
+    # Scanned, not split yet: its chapters already say how many it holds.
+    monkeypatch.setattr(job_manager, "_copy_disc_to_backup", AsyncMock(side_effect=RuntimeError))
+    monkeypatch.setattr(job_manager, "_fall_back_to_direct_rip", AsyncMock())
+    await job_manager._run_backup(first)
+    job, rows = await _rows(job_id)
+    assert _numbers(rows) == ["S01E04", "S01E05", "S01E06"]
+    assert "as disc 2 of the set" in job.review_reason
+
+
+@pytest.mark.asyncio
+async def test_a_disc_numbered_by_a_person_places_the_ones_after_it(tmp_path, monkeypatch, quiet):
+    """Discs 1 to 4 were ripped elsewhere."""
+    _fake_split(monkeypatch)
+    fifth, rows = await _split_unnumbered(tmp_path, disc=5)
+    sixth, _ = await _split_unnumbered(tmp_path, disc=6)
+    seventh, _ = await _split_unnumbered(tmp_path, disc=7)
+    await job_manager.apply_review(fifth, rows[0].id, "S01E36")
+    assert _numbers((await _rows(fifth))[1]) == ["S01E36", "S01E37", "S01E38"]
+    assert _numbers((await _rows(sixth))[1]) == ["S01E39", "S01E40", "S01E41"]
+    assert _numbers((await _rows(seventh))[1]) == ["S01E42", "S01E43", "S01E44"]
+
+
+@pytest.mark.asyncio
+async def test_reaching_review_numbers_the_discs_after_it(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    second, _ = await _split_unnumbered(tmp_path, disc=2)
+    (tmp_path / "one").mkdir()
+    first, title_id = await _seed(tmp_path / "one", disc=1)
+    await _dispatch(tmp_path / "one", first, title_id)
+    await _numbered()
+    assert _numbers((await _rows(second))[1]) == ["S01E04", "S01E05", "S01E06"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other", [{"tmdb_id": 2}, {"detected_season": 2}, {"disc_number": 3}])
+async def test_only_later_discs_of_the_same_season_are_numbered(
+    tmp_path, monkeypatch, quiet, other
+):
+    _fake_split(monkeypatch)
+    second, _ = await _split_unnumbered(tmp_path, disc=2)
+    first, _ = await _seed(tmp_path, disc=1)
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, first)
+        for key, value in other.items():
+            setattr(job, key, value)
+        await session.commit()
+    await job_manager._number_later_discs(first)
+    assert _numbers((await _rows(second))[1]) == [None] * 3
+
+
+@pytest.mark.asyncio
+async def test_correcting_a_saved_number_moves_the_suggestions(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    fifth, rows = await _split_unnumbered(tmp_path, disc=5)
+    sixth, _ = await _split_unnumbered(tmp_path, disc=6)
+    await job_manager.apply_review(fifth, rows[0].id, "S01E26")
+    assert _numbers((await _rows(sixth))[1]) == ["S01E29", "S01E30", "S01E31"]
+    await job_manager.apply_review(fifth, rows[0].id, "S01E36")
+    assert _numbers((await _rows(fifth))[1]) == ["S01E36", "S01E37", "S01E38"]
+    assert _numbers((await _rows(sixth))[1]) == ["S01E39", "S01E40", "S01E41"]
+
+
+@pytest.mark.asyncio
+async def test_a_disc_is_numbered_when_it_reaches_review(tmp_path, monkeypatch, quiet):
+    """The disc before it was saved while this one was still ripping."""
+    _fake_split(monkeypatch)
+    second, rows = await _split_unnumbered(tmp_path, disc=2)
+    first, _ = await _seed(tmp_path, disc=1, state=JobState.COMPLETED)
+    job_manager._number_later_discs_on_transition(second, JobState.REVIEW_NEEDED, JobState.RIPPING)
+    await _numbered()
+    assert _numbers((await _rows(second))[1]) == ["S01E04", "S01E05", "S01E06"]
+
+
+@pytest.mark.asyncio
+async def test_a_reason_about_something_else_is_kept(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, rows = await _split_unnumbered(tmp_path, disc=2)
+    async with _unit_session_factory() as session:
+        (await session.get(DiscJob, job_id)).review_reason = "1 files already exist in library"
+        await session.commit()
+    await job_manager.apply_review(job_id, rows[0].id, "S01E04")
+    job, rows = await _rows(job_id)
+    assert _numbers(rows) == ["S01E04", "S01E05", "S01E06"]
+    assert job.review_reason == "1 files already exist in library"
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_copy_of_a_title_is_not_counted(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    second, _ = await _split_unnumbered(tmp_path, disc=2)
+    first, _ = await _seed(tmp_path, disc=1)
+    joined = {"chapter_count": 9, "segment_map": "1-3,4-6,7-9", "duration_seconds": 4500}
+    await _add(first, title_index=1, is_selected=False, state=TitleState.SKIPPED, **joined)
+    await job_manager._number_later_discs(first)
+    assert _numbers((await _rows(second))[1]) == ["S01E04", "S01E05", "S01E06"]
+
+
+@pytest.mark.asyncio
+async def test_a_saved_title_places_the_next_one_on_the_disc(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, rows = await _split_unnumbered(tmp_path, disc=3)
+    joined = {"chapter_count": 9, "segment_map": "1-3,4-6,7-9", "duration_seconds": 4500}
+    await _add(job_id, title_index=9, state=TitleState.REVIEW, **joined)
+    await job_manager.apply_review(job_id, rows[0].id, "S01E10")
+    assert await _first(job_id) == 13
+
+
+@pytest.mark.asyncio
+async def test_a_discarded_last_episode_still_counts(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    first, rows = await _split_unnumbered(tmp_path, disc=5)
+    second, _ = await _split_unnumbered(tmp_path, disc=6)
+    await job_manager.apply_review(first, rows[0].id, "S01E10")
+    await job_manager.apply_review(first, rows[2].id, "skip")
+    await job_manager._number_later_discs(first)
+    assert _numbers((await _rows(second))[1]) == ["S01E13", "S01E14", "S01E15"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [JobState.BACKING_UP, JobState.FAILED])
+async def test_a_disc_put_in_again_keeps_the_saved_numbers(tmp_path, monkeypatch, quiet, state):
+    _fake_split(monkeypatch)
+    await _seed(tmp_path, disc=1, state=JobState.COMPLETED)
+    second, rows = await _split_numbered(tmp_path, disc=2)
+    assert _numbers(rows) == ["S01E04", "S01E05", "S01E06"]
+    third, rows3 = await _split_numbered(tmp_path, disc=3)
+    await job_manager.apply_review(second, rows[0].id, "S01E05")
+    assert _numbers((await _rows(third))[1]) == ["S01E08", "S01E09", "S01E10"]
+    again, _ = await _seed(tmp_path, disc=2, state=state)
+    await job_manager._number_later_discs(again)
+    assert _numbers((await _rows(third))[1]) == ["S01E08", "S01E09", "S01E10"]
+
+
+@pytest.mark.asyncio
+async def test_two_different_discs_with_one_number_change_nothing(tmp_path, monkeypatch, quiet):
+    """A disc whose label has no number counts as disc 1."""
+    _fake_split(monkeypatch)
+    first, rows = await _split_numbered(tmp_path, disc=1)
+    second, _ = await _split_numbered(tmp_path, disc=2)
+    (tmp_path / "other").mkdir()
+    other, rows = await _split_numbered(tmp_path / "other", disc=1)
+    async with _unit_session_factory() as session:
+        (await session.get(DiscJob, other)).content_hash = "CD"
+        await session.commit()
+    await job_manager.apply_review(first, (await _rows(first))[1][0].id, "S01E01")
+    await job_manager.apply_review(other, rows[0].id, "S01E07")
+    assert _numbers((await _rows(second))[1]) == ["S01E04", "S01E05", "S01E06"]
+
+
+async def _split_numbered(tmp_path, disc):
+    folder = tmp_path / f"disc{disc}"
+    folder.mkdir()
+    job_id, title_id = await _seed(folder, disc=disc)
+    await _dispatch(folder, job_id, title_id)
+    return job_id, (await _rows(job_id))[1]
+
+
+A, B = ("AB", "ONE"), ("CD", "TWO")
+
+
+def _copy(end, confidence, count=3):
+    return [
+        SimpleNamespace(
+            title_index=n,
+            matched_episode=f"S01E{end - count + 1 + n:02}",
+            match_confidence=confidence,
+            suggested_filename="",
+            is_extra=False,
+            is_selected=True,
+            state=TitleState.COMPLETED,
+            duration_seconds=1500,
+            segment_map=None,
+            chapter_count=3,
+            source_filename="",
+            output_filename=None,
+        )
+        for n in range(count)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("copies", "end"),
+    [
+        ([(A, _copy(7, 1.0)), (A, _copy(6, 0.0))], 7),  # guesses of a cancelled try
+        ([(A, _copy(6, 0.0)), (A, _copy(7, 0.9))], 7),
+        ([(A, _copy(4, 0.9, 4)), (A, _copy(3, 0.9))], 4),  # a first try cut short
+        ([(A, _copy(2, 1.0, 1)), (A, _copy(4, 0.9))], 4),  # one title done again
+        ([(A, _copy(4, 1.0)), (A, _copy(9, 0.4))], 4),  # a wrong match in the first try
+        ([(A, _copy(4, 1.0, 4)), ((None, "ONE"), _copy(3, 0.9))], 4),  # read from an image
+        ([(A, _copy(3, 1.0)), (B, _copy(10, 1.0))], None),  # not the same disc
+        ([(A, _copy(3, 1.0)), (B, _copy(3, 1.0))], 3),
+        ([], None),
+    ],
+)
+def test_the_end_of_a_disc_read_more_than_once(copies, end):
+    assert job_manager._disc_end(copies, 1, None, AppConfig()) == end
+
+
+@pytest.mark.asyncio
+async def test_a_last_part_marked_extra_is_not_an_episode(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    first, rows = await _split_unnumbered(tmp_path, disc=5)
+    second, _ = await _split_unnumbered(tmp_path, disc=6)
+    await job_manager.apply_review(first, rows[0].id, "S01E10")
+    await job_manager.apply_review(first, rows[2].id, "extra")
+    await job_manager._number_later_discs(first)
+    assert _numbers((await _rows(second))[1]) == ["S01E12", "S01E13", "S01E14"]

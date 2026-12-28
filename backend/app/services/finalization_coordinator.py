@@ -100,29 +100,47 @@ def _is_unconfirmed_part(title) -> bool:
     )
 
 
-def _split_review_summary(job, titles) -> str | None:
+SPLIT_FROM = "split from a long title"
+
+
+def split_review_summary(job, titles) -> str | None:
     """One review-reason sentence for a joined title that was split, or was not."""
     failed = [
         d["reason"]
-        for d in map(_title_details, titles)
-        if d.get("split_failed") and d.get("reason")
+        for t in titles
+        if t.state == TitleState.REVIEW and t.match_confidence < 1
+        if (d := _title_details(t)).get("split_failed") and d.get("reason")
     ]
     if failed:
         return " ".join(failed)
     parts = [t for t in titles if _is_unconfirmed_part(t)]
     if not parts:
         return None
+    saved = any(
+        is_episode_part(t)
+        and t.match_confidence >= 1
+        and t.matched_episode not in ("skip", "extra")
+        for t in titles
+    )
     if any(t.matched_episode is None for t in parts):
-        pick = "each one's" if job.detected_season is not None else "the season and each one's"
+        if saved:
+            return f'Some episodes {SPLIT_FROM} have no number: pick it, then press "Save".'
+        first = "the first one's number"
+        if job.detected_season is None:
+            first = f"the season and {first}"
         return (
-            f"{len(parts)} episodes were split from a long title. Where disc "
-            f"{job.disc_number} starts in the season is not known: pick {pick} number, "
-            'then press "Save".'
+            f"{len(parts)} episodes were {SPLIT_FROM}. Where disc {job.disc_number} starts in "
+            f'the season is not known: pick {first} and press "Save". The others are then '
+            "numbered in order for you to check."
+        )
+    if saved:
+        return (
+            f"{len(parts)} more episodes {SPLIT_FROM} are numbered by their order. "
+            'Check the numbers, then press "Save".'
         )
     return (
-        f"{len(parts)} episodes were split from a long title and numbered by their order, "
-        f"as disc {job.disc_number} of the set. Check the numbers, "
-        'then press "Save".'
+        f"{len(parts)} episodes were {SPLIT_FROM} and numbered by their order, as disc "
+        f'{job.disc_number} of the set. Check the numbers, then press "Save".'
     )
 
 
@@ -1288,7 +1306,7 @@ class FinalizationCoordinator:
             language_note = _language_review_summary(matchable)
             if language_note:
                 reason = f"{reason}. {language_note}"
-            reason = _split_review_summary(job, matchable) or reason
+            reason = split_review_summary(job, matchable) or reason
             await self._park_in_review(session, job, reason)
         elif has_matched:
             try:
