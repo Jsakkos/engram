@@ -5385,7 +5385,9 @@ class JobManager:
                     f"This title holds {len(groups)} episodes, but splitting it failed: {e}. "
                     'Press "Re-match all" to try again.'
                 )
-                logger.error(f"Job {job_id}: could not split {file_path.name}: {e}")
+                logger.error(
+                    f"Job {sanitize_log_value(job_id)}: could not split {sanitize_log_value(file_path.name)}: {sanitize_log_value(e)}"
+                )
             self._note_activity(job_id)
             async with async_session() as session:
                 job = await session.get(DiscJob, job_id)
@@ -5421,8 +5423,8 @@ class JobManager:
                 if parts:
                     file_path.unlink(missing_ok=True)
                     logger.info(
-                        f"Job {job_id}: split {file_path.name} into {len(parts)} episodes "
-                        f"({rows[0].matched_episode or 'unnumbered'} on)"
+                        f"Job {sanitize_log_value(job_id)}: split {sanitize_log_value(file_path.name)} into {len(parts)} episodes "
+                        f"({sanitize_log_value(rows[0].matched_episode or 'unnumbered')} on)"
                     )
                     titles = await session.execute(
                         select(DiscTitle)
@@ -5505,7 +5507,9 @@ class JobManager:
                 if job is not None and not numbered:
                     await self._refresh_split_summary(session, job_id)
         except Exception:
-            logger.exception(f"Job {job_id}: could not number its split episodes")
+            logger.exception(
+                f"Job {sanitize_log_value(job_id)}: could not number its split episodes"
+            )
             return
         if numbered:
             await self._number_later_discs(job_id)
@@ -5536,7 +5540,9 @@ class JobManager:
                 for later_id in later.scalars().all():
                     await self._number_parts(session, await session.get(DiscJob, later_id))
         except Exception:
-            logger.exception(f"Job {job_id}: could not number the discs after it")
+            logger.exception(
+                f"Job {sanitize_log_value(job_id)}: could not number the discs after it"
+            )
 
     async def _number_parts(self, session, job: DiscJob) -> bool:
         """Suggest numbers for split episodes in review that nobody has saved.
@@ -5589,7 +5595,9 @@ class JobManager:
             return False
         job_id = job.id
         session.expire_all()  # the updates went past the loaded rows
-        logger.info(f"Job {job_id}: suggested numbers for {len(changed)} split episodes")
+        logger.info(
+            f"Job {sanitize_log_value(job_id)}: suggested numbers for {len(changed)} split episodes"
+        )
         for t in await self._titles_of(session, job_id):
             if t.id in changed:
                 await ws_manager.broadcast_title_update(

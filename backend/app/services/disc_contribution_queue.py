@@ -20,6 +20,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.episode_codes import parse_episode_code
 from app.core.joined_episodes import is_episode_part
+from app.core.security import sanitize_log_value
 from app.models.disc_job import ContentType, DiscJob, DiscTitle, TitleState
 from app.models.fingerprint import DiscContribution
 
@@ -181,7 +182,9 @@ async def enqueue_disc_contribution(
             return
 
         if any(is_episode_part(t) for t in titles):
-            logger.debug(f"Skipping disc contribution for {label}: titles were split")
+            logger.debug(
+                f"Skipping disc contribution for {sanitize_log_value(label)}: titles were split"
+            )
             return
 
         # --- Build rows -------------------------------------------------------

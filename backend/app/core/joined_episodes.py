@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.core.media_formats import glob_media
+from app.core.security import sanitize_log_value
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,9 @@ def split_episodes(
         for c in _probe(source, "-show_chapters").get("chapters", [])
     ]
     if len(chapters) != groups[-1][1]:
-        logger.info(f"{source.name}: chapters do not fit the disc's segment map; not splitting")
+        logger.info(
+            f"{sanitize_log_value(source.name)}: chapters do not fit the disc's segment map; not splitting"
+        )
         return []
     starts = [chapters[first - 1][0] for first, _ in groups]
     ends = [*starts[1:], chapters[-1][1]]
@@ -164,7 +167,7 @@ def split_episodes(
         or max(lengths) - min(lengths) > max_spread
     ):
         logger.info(
-            f"{source.name}: chapter groups are not alike and episode-length; not splitting"
+            f"{sanitize_log_value(source.name)}: chapter groups are not alike and episode-length; not splitting"
         )
         return []
 

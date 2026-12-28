@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.episode_codes import discdb_episode_fields
 from app.core.joined_episodes import is_episode_part
+from app.core.security import sanitize_log_value
 from app.models.app_config import AppConfig
 from app.models.disc_job import ContentType, DiscJob, DiscTitle, JobState
 
@@ -163,7 +164,9 @@ def generate_export(
     Returns the path to the export directory, or None if export cannot be generated.
     """
     if any(is_episode_part(t) for t in titles):
-        logger.info(f"Job {job.id}: not exporting, its titles were split and are not the disc's")
+        logger.info(
+            f"Job {sanitize_log_value(job.id)}: not exporting, its titles were split and are not the disc's"
+        )
         return None
     if not job.content_hash:
         logger.warning(f"Job {job.id}: Cannot export — no content hash available")
