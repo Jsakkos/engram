@@ -2218,7 +2218,10 @@ class MakeMKVExtractor:
             previous = dest.with_name(dest.name + ".partial.previous")
             if partial.exists():
                 if previous.exists():
-                    shutil.rmtree(previous)
+                    if previous.is_dir():
+                        shutil.rmtree(previous)
+                    else:
+                        previous.unlink()  # a DVD's partial is one image file
                     logger.info(
                         f"Job {safe_job}: discarding older stale partial: "
                         f"{sanitize_log_value(previous)}"
@@ -2283,7 +2286,19 @@ class MakeMKVExtractor:
                         f"Our own copy is orphaned at {sanitize_log_value(partial)}."
                     )
                     return BackupResult(success=True, dest=dest, already_existed=True)
-                partial.rename(dest)
+                if partial.is_file():
+                    # MakeMKV writes a DVD's backup as one ISO file, with the
+                    # name it was given, and opens a file as an image only when
+                    # it is named .iso. A backup is a folder everywhere else
+                    # (reuse, relocation, imports), so the image goes in one,
+                    # filled before it takes the final name: a crash here never
+                    # leaves an empty folder that looks like a backup.
+                    folder = dest.with_name(dest.name + ".partial.folder")
+                    folder.mkdir(exist_ok=True)
+                    partial.rename(folder / f"{dest.name}.iso")
+                    folder.rename(dest)
+                else:
+                    partial.rename(dest)
             except OSError as e:
                 logger.error(f"Job {safe_job}: could not finalize backup: {e}", exc_info=True)
                 return BackupResult(success=False, error_message=str(e))

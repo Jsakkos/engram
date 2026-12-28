@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.core import extractor as extractor_module
+from app.core.disc_source import DiscSource
 from app.core.extractor import (
     BackupResult,
     MakeMKVExtractor,
@@ -93,6 +94,41 @@ class TestBackupDisc:
         assert result.dest == dest
         assert dest.exists()
         assert not (tmp_path / "Inception (2010).partial").exists()
+
+    @pytest.mark.asyncio
+    async def test_a_dvd_image_is_filed_as_an_iso_in_the_backup_folder(self, tmp_path, monkeypatch):
+        # MakeMKV writes a DVD's backup as one ISO file, at the path it is given.
+        dest = tmp_path / "Movie (2008)"
+
+        def fake_run(cmd, on_line, job_id):
+            Path(cmd[-1]).write_bytes(b"dvd image")
+            return 0, ""
+
+        monkeypatch.setattr(MakeMKVExtractor, "_run_backup_process", staticmethod(fake_run))
+        result = await _extractor().backup_disc("disc:0", dest, job_id=1)
+
+        assert result.success is True
+        assert result.dest == dest
+        image = dest / "Movie (2008).iso"
+        assert image.read_bytes() == b"dvd image"
+        assert DiscSource.for_backup(dest).makemkv_arg == f"file:{image}"
+        assert [p.name for p in tmp_path.iterdir()] == ["Movie (2008)"]
+
+    @pytest.mark.asyncio
+    async def test_stale_dvd_partials_do_not_stop_a_retry(self, tmp_path, monkeypatch):
+        (tmp_path / "D.partial").write_bytes(b"newer")
+        (tmp_path / "D.partial.previous").write_bytes(b"older")
+
+        def fake_run(cmd, on_line, job_id):
+            Path(cmd[-1]).write_bytes(b"whole")
+            return 0, ""
+
+        monkeypatch.setattr(MakeMKVExtractor, "_run_backup_process", staticmethod(fake_run))
+        result = await _extractor().backup_disc("disc:0", tmp_path / "D", job_id=1)
+
+        assert result.success is True
+        assert (tmp_path / "D" / "D.iso").read_bytes() == b"whole"
+        assert (tmp_path / "D.partial.previous").read_bytes() == b"newer"
 
     @pytest.mark.asyncio
     async def test_failure_keeps_the_partial(self, tmp_path, monkeypatch):
