@@ -527,6 +527,19 @@ describe('ConfigWizard — local AI provider settings', () => {
         });
     });
 
+    it('does not offer the key saved for one provider to another one', async () => {
+        mockApi({ ai_provider: 'openrouter', ai_api_key: '***' });
+        await openAiAssistance();
+
+        expect(screen.getByLabelText(/OpenRouter API Key/i)).toHaveAttribute('placeholder', 'Enter new key to replace existing');
+        expect(screen.getByRole('button', { name: 'Test Connection' })).toBeEnabled();
+
+        await selectProvider('TrustedRouter');
+
+        expect(await screen.findByLabelText(/TrustedRouter API Key/i)).toHaveAttribute('placeholder', 'sk-tr-...');
+        expect(screen.getByRole('button', { name: 'Test Connection' })).toBeDisabled();
+    });
+
     it('shows the concurrency hint only for a local provider with Max Concurrent Matches > 1', async () => {
         mockApi({ max_concurrent_matches: 3 });
         await openAiAssistance();

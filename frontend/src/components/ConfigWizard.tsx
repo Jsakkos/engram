@@ -910,10 +910,14 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
         setTmdbValidation(await requestTmdbValidation(key));
     };
 
+    // One AI key is stored, and it belongs to the provider it was saved with. After
+    // switching providers it must not count as saved, or it is sent to the new one.
+    const aiKeySaved = savedKeys.ai && baseline?.aiProvider === config.aiProvider;
+
     const handleTestAi = async () => {
         const local = isLocalProvider(config.aiProvider);
         const key = config.aiApiKey.trim();
-        if (!local && !key && !savedKeys.ai) {
+        if (!local && !key && !aiKeySaved) {
             setAiValidation({status: 'invalid', error: 'Please enter a key first'});
             return;
         }
@@ -1768,12 +1772,12 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                 <div className="form-group">
                                     <label htmlFor="aiApiKey">
                                         {providerLabel} API Key
-                                        <SavedKeyBadge saved={savedKeys.ai} text="Key saved" />
+                                        <SavedKeyBadge saved={aiKeySaved} text="Key saved" />
                                     </label>
                                     <input
                                         id="aiApiKey"
                                         type="password"
-                                        placeholder={savedKeys.ai ? 'Enter new key to replace existing' : (AI_KEY_PLACEHOLDERS[config.aiProvider] || '')}
+                                        placeholder={aiKeySaved ? 'Enter new key to replace existing' : (AI_KEY_PLACEHOLDERS[config.aiProvider] || '')}
                                         value={config.aiApiKey}
                                         onChange={(e) => {
                                             handleInputChange('aiApiKey', e.target.value);
@@ -1851,7 +1855,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                         <button
                                             type="button"
                                             onClick={handleTestAi}
-                                            disabled={aiValidation.status === 'testing' || (!isLocalProvider(config.aiProvider) && !config.aiApiKey && !savedKeys.ai)}
+                                            disabled={aiValidation.status === 'testing' || (!isLocalProvider(config.aiProvider) && !config.aiApiKey && !aiKeySaved)}
                                             className="btn-secondary"
                                             style={{padding: '0.25rem 0.75rem', fontSize: '0.85rem'}}
                                         >
@@ -2730,7 +2734,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                 <dd>{config.makemkvKey ? 'New key entered' : (savedKeys.makemkv ? 'Configured' : 'Not set')}</dd>
                                 <dt>TMDB Token:</dt>
                                 <dd>{config.tmdbApiKey ? 'New token entered' : (savedKeys.tmdb ? 'Configured' : 'Not set')}</dd>
-                                {(config.aiApiKey || savedKeys.ai) && (
+                                {(config.aiApiKey || aiKeySaved) && (
                                     <>
                                         <dt>AI Key:</dt>
                                         <dd>{config.aiApiKey ? 'New key entered' : 'Configured'}</dd>
