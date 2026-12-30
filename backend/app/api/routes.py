@@ -324,6 +324,7 @@ class ConfigResponse(BaseModel):
     makemkv_path: str
     makemkv_key: str
     makemkv_min_title_length: int
+    makemkv_profile_path: str
     staging_path: str
     library_movies_path: str
     library_tv_path: str
@@ -2017,6 +2018,7 @@ async def get_config() -> ConfigResponse:
         makemkv_path=config.makemkv_path,
         makemkv_key="***" if config.makemkv_key else "",  # Redacted
         makemkv_min_title_length=config.makemkv_min_title_length,
+        makemkv_profile_path=config.makemkv_profile_path,
         staging_path=config.staging_path,
         library_movies_path=config.library_movies_path,
         library_tv_path=config.library_tv_path,
@@ -3860,6 +3862,7 @@ async def _collect_environment() -> dict:
             "always_review": config.always_review,
             "discdb_enabled": config.discdb_enabled,
             "makemkv_min_title_length": config.makemkv_min_title_length,
+            "makemkv_profile_path": _redact_home(config.makemkv_profile_path),
         },
     }
 

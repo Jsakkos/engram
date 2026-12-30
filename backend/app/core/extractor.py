@@ -256,6 +256,12 @@ def _minlength_flag(min_length: int) -> str:
     return f"--minlength={int(min_length)}"
 
 
+def _profile_flag(profile_path: str) -> str | None:
+    """The ``--profile`` switch for a custom ``.mmcp.xml`` profile (#993)."""
+    cleaned = profile_path.strip()
+    return f"--profile={cleaned}" if cleaned else None
+
+
 def _build_rip_commands(
     makemkv_path: str,
     drive_spec: str,
@@ -263,6 +269,7 @@ def _build_rip_commands(
     title_indices: list[int] | None,
     *,
     min_length: int = DEFAULT_MIN_TITLE_LENGTH,
+    profile_path: str = "",
 ) -> list[tuple[int | None, list[str]]]:
     """Build ``(title_index, argv)`` rip commands.
 
@@ -271,32 +278,46 @@ def _build_rip_commands(
     otherwise each command carries the specific title index so the rip loop can
     consult the live skip-set before starting it.
     """
+    cleaned_profile = profile_path.strip()
+    grants = [*source_paths(drive_spec), output_dir]
+    if cleaned_profile:
+        grants.append(cleaned_profile)
     base = [
-        *makemkvcon_argv(makemkv_path, [*source_paths(drive_spec), output_dir]),
+        *makemkvcon_argv(makemkv_path, grants),
         "-r",
         NOSCAN,
         _minlength_flag(min_length),
-        "--progress=-same",
-        "mkv",
-        drive_spec,
     ]
+    if profile_flag := _profile_flag(cleaned_profile):
+        base.append(profile_flag)
+    base.extend(["--progress=-same", "mkv", drive_spec])
     if not title_indices:
         return [(None, [*base, "all", output_dir])]
     return [(idx, [*base, str(idx), output_dir]) for idx in title_indices]
 
 
 def _build_scan_command(
-    makemkv_path: str, source_spec: str, *, min_length: int = DEFAULT_MIN_TITLE_LENGTH
+    makemkv_path: str,
+    source_spec: str,
+    *,
+    min_length: int = DEFAULT_MIN_TITLE_LENGTH,
+    profile_path: str = "",
 ) -> list[str]:
     """Build the argv for a robot-mode disc scan."""
-    return [
-        *makemkvcon_argv(makemkv_path, source_paths(source_spec)),
+    cleaned_profile = profile_path.strip()
+    grants = list(source_paths(source_spec))
+    if cleaned_profile:
+        grants.append(cleaned_profile)
+    cmd = [
+        *makemkvcon_argv(makemkv_path, grants),
         "-r",
         NOSCAN,
         _minlength_flag(min_length),
-        "info",
-        source_spec,
     ]
+    if profile_flag := _profile_flag(cleaned_profile):
+        cmd.append(profile_flag)
+    cmd.extend(["info", source_spec])
+    return cmd
 
 
 # PRGV:current,total,max is MakeMKV's global progress line. `current` is the
@@ -1087,10 +1108,15 @@ class MakeMKVExtractor:
     """Wrapper for MakeMKV command-line interface."""
 
     def __init__(
-        self, makemkv_path: Path | None = None, *, min_title_length: int | None = None
+        self,
+        makemkv_path: Path | None = None,
+        *,
+        min_title_length: int | None = None,
+        profile_path: str | None = None,
     ) -> None:
         self._makemkv_path_override = makemkv_path
         self._min_title_length_override = min_title_length
+        self._profile_path_override = profile_path
         # Per-job process tracking for multi-drive cancel isolation.
         # Each running job registers its subprocess here so cancel() only
         # terminates the correct process.
@@ -1138,6 +1164,16 @@ class MakeMKVExtractor:
 
         configured = get_config_sync().makemkv_min_title_length
         return DEFAULT_MIN_TITLE_LENGTH if configured is None else configured
+
+    @property
+    def profile_path(self) -> str:
+        """Custom MakeMKV profile (``.mmcp.xml``) for ``--profile``, or empty."""
+        if self._profile_path_override is not None:
+            return self._profile_path_override
+        from app.services.config_service import get_config_sync
+
+        configured = get_config_sync().makemkv_profile_path
+        return configured or ""
 
     def _get_source_lock(self, source: DiscSource | str) -> asyncio.Lock:
         """Get or create the per-source lock serializing MakeMKV operations.
@@ -1203,7 +1239,10 @@ class MakeMKVExtractor:
         source_spec = _to_source_spec(source)
 
         cmd = _build_scan_command(
-            str(self.makemkv_path), source_spec, min_length=self.min_title_length
+            str(self.makemkv_path),
+            source_spec,
+            min_length=self.min_title_length,
+            profile_path=self.profile_path,
         )
 
         start = time.monotonic()
@@ -1411,6 +1450,7 @@ class MakeMKVExtractor:
             str(output_dir),
             title_indices,
             min_length=self.min_title_length,
+            profile_path=self.profile_path,
         )
         if not title_indices:
             logger.info("Ripping ALL titles")
