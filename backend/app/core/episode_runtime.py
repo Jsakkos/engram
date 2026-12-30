@@ -24,12 +24,15 @@ def duration_matches_episode_runtime(title_minutes: float, runtimes: list[int]) 
 
     Asymmetric window: a track may fall up to ``UNDER`` minutes short of an episode
     runtime or run up to ``OVER`` minutes past it (DVD recap + credits padding).
+    Nonpositive runtimes (0 = unknown in TMDB/TVDB responses) are ignored so they
+    cannot admit short clips through a zero-minute window.
     """
     return any(
         (rt - EPISODE_DURATION_UNDER_TOLERANCE_MIN)
         <= title_minutes
         <= (rt + EPISODE_DURATION_OVER_TOLERANCE_MIN)
         for rt in runtimes
+        if rt and rt > 0
     )
 
 
@@ -66,7 +69,10 @@ def conjoined_episode_count(title_minutes: float, runtimes: list[int]) -> int | 
         if n > len(runtimes):
             break
         for i in range(len(runtimes) - n + 1):
-            total = sum(runtimes[i : i + n])
+            window = runtimes[i : i + n]
+            if not all(rt and rt > 0 for rt in window):
+                continue
+            total = sum(window)
             if (
                 (total - EPISODE_DURATION_UNDER_TOLERANCE_MIN)
                 <= title_minutes

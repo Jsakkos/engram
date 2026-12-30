@@ -193,6 +193,13 @@ class TestDurationMatchesEpisodeRuntime:
         # No runtimes → the pre-filter caller skips entirely; the predicate is False.
         assert _duration_matches_episode_runtime(45.0, []) is False
 
+    def test_zero_runtimes_never_match_short_clips(self):
+        # Issue #1011: 0 = unknown runtime must not open a [-5, +10] min window.
+        assert _duration_matches_episode_runtime(3.0, [0] * 36) is False
+        assert _duration_matches_episode_runtime(8.0, [22, 0, 22]) is False
+        assert _conjoined_episode_count(3.0, [0] * 36) is None
+        assert _conjoined_episode_count(22.0, [22, 0, 22]) is None
+
 
 @pytest.mark.unit
 class TestRematchSingleTitle:
@@ -2346,6 +2353,7 @@ class TestSiblingEpisodeDurationGuard:
         with_matched_siblings: bool,
         unmatched_peers: tuple[int, ...] = (),
         target_seconds: int = 1206,
+        runtimes: list[int] | None = None,
     ):
         """Drive the real pre-filter with the job-113 numbers; report whether the
         track was handed to _handle_extras or admitted to matching."""
@@ -2356,7 +2364,9 @@ class TestSiblingEpisodeDurationGuard:
         coord = _make_coord()
         coord._wait_for_file_ready = AsyncMock(return_value=None)
         coord._handle_file_wait_result = AsyncMock(return_value=False)
-        coord._episode_runtimes_for_job = AsyncMock(return_value=[30] * 13)
+        coord._episode_runtimes_for_job = AsyncMock(
+            return_value=[30] * 13 if runtimes is None else runtimes
+        )
         coord._handle_extras = AsyncMock(return_value=True)
         # The first thing after the pre-filter: reaching it means "admitted".
         coord._match_semaphore = MagicMock(acquire=AsyncMock(side_effect=_AdmittedToMatching))
@@ -2423,6 +2433,54 @@ class TestSiblingEpisodeDurationGuard:
             target_seconds=476,
         )
         assert result == "extras"
+
+    # Issue #1011: TMDB/TVDB substitute 0 for missing episode runtimes. A
+    # nonempty list of zeros (or a partially-unknown list) must skip the
+    # duration pre-filter so real episodes are never filed as extras, while
+    # still preserving roster_size for downstream matching.
+    async def test_prefilter_skips_when_all_runtimes_are_zero(self, monkeypatch):
+        result = await self._run_prefilter(
+            monkeypatch,
+            with_matched_siblings=False,
+            target_seconds=24 * 60,
+            runtimes=[0] * 36,
+        )
+        assert result == "matching"
+
+    async def test_prefilter_skips_when_runtimes_are_incomplete(self, monkeypatch):
+        result = await self._run_prefilter(
+            monkeypatch,
+            with_matched_siblings=False,
+            target_seconds=45 * 60,
+            runtimes=[22, 22, 0, 22],
+        )
+        assert result == "matching"
+
+    async def test_prefilter_preserves_roster_size_when_runtimes_are_zero(self, monkeypatch):
+        coord = _make_coord()
+        coord._wait_for_file_ready = AsyncMock(return_value=None)
+        coord._handle_file_wait_result = AsyncMock(return_value=False)
+        coord._episode_runtimes_for_job = AsyncMock(return_value=[0] * 36)
+        coord._handle_extras = AsyncMock(return_value=True)
+        coord._converge_job_to_matching = AsyncMock()
+        coord._match_single_file_inner = AsyncMock()
+
+        async with _unit_session_factory() as session:
+            job, target = await _seed(session, title_index=0, duration_seconds=24 * 60)
+            job.subtitle_status = "completed"
+            session.add(job)
+            await session.commit()
+            job_id, title_id = job.id, target.id
+
+        from pathlib import Path
+
+        await coord._match_after_subtitle_wait(job_id, title_id, Path("B1_t00.mkv"))
+
+        coord._handle_extras.assert_not_awaited()
+        coord._match_single_file_inner.assert_awaited_once()
+        kwargs = coord._match_single_file_inner.await_args.kwargs
+        assert kwargs["roster_size"] == 36
+        assert kwargs["conjoined_hint"] is None
 
 
 @pytest.mark.unit
