@@ -1607,7 +1607,6 @@ class JobManager:
         outcome: str,
         *,
         respect_auto_eject: bool = True,
-        rearm_on_failed_eject: bool = True,
     ) -> bool:
         """Finished with the drive: eject if configured, re-arm the sentinel, notify.
 
@@ -1618,13 +1617,15 @@ class JobManager:
         auto-eject off no tray opens, but the disc is still copied and the user
         still wants to know.
 
-        ``rearm_on_failed_eject`` exists because eject_disc returns False
-        unconditionally on macOS and for a Linux drive id that fails
-        _OPTICAL_DRIVE_RE. The automatic call sites must re-arm the sentinel
-        regardless, or the next disc is never detected on those platforms. The
-        user-initiated path passes False: it reports `ejected` straight back to
-        the UI, so a drive that genuinely refused must leave the sentinel armed
-        to catch the disc when the user pops it by hand.
+        The sentinel is re-armed (``notify_ejected``) ONLY when ``eject_disc``
+        actually succeeded. When the tray fails to open, the disc is still
+        physically in the drive: resetting ``_drive_states`` to False would
+        cause the next two polls to see ``False -> True`` and fire a spurious
+        ``inserted`` event for the same disc, spawning duplicate jobs whenever
+        the finished job has already reached ``REVIEW_NEEDED``, ``COMPLETED``,
+        or ``FAILED`` (#1007). Leaving the sentinel state at True matches
+        ``auto_eject_enabled=False``: the disc stays ignored until the user
+        removes it by hand (``True -> False``) and inserts the next one.
 
         Returns whether the tray actually opened.
         """
@@ -1646,13 +1647,11 @@ class JobManager:
 
         ejected = False
         if should_eject:
-            raised = False
             try:
                 ejected = await asyncio.to_thread(eject_disc, drive_id)
             except (OSError, RuntimeError) as e:
-                raised = True
                 logger.warning(f"Job {safe_job}: could not eject disc from {safe_drive}: {e}")
-            if ejected or (rearm_on_failed_eject and not raised):
+            if ejected:
                 self._drive_monitor.notify_ejected(drive_id)
             else:
                 logger.warning(
@@ -1764,7 +1763,6 @@ class JobManager:
             drive_id,
             RIP_OUTCOME_STOPPED_EARLY,
             respect_auto_eject=False,
-            rearm_on_failed_eject=False,
         )
         logger.info(
             f"Job {safe_job}: disc ejected mid-rip; finished titles continue, "
