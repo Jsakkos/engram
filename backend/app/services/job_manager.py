@@ -894,8 +894,10 @@ class JobManager:
                     )
                     return
 
-                last_created = self._last_job_created_at.get(drive_letter, 0)
-                if time.monotonic() - last_created < 15:
+                # None, not 0, for a drive with no job yet: the monotonic clock
+                # counts from boot, so 0 reads as "just now" for the first 15s.
+                last_created = self._last_job_created_at.get(drive_letter)
+                if last_created is not None and time.monotonic() - last_created < 15:
                     logger.info(
                         f"Skipping job creation for {drive_letter}: "
                         f"cooldown ({time.monotonic() - last_created:.0f}s since last)"
