@@ -12,6 +12,7 @@ All notable changes to Engram will be documented in this file.
 ### Fixed
 
 - A disc already in the drive when the computer starts is no longer ignored. If Engram saw it within 15 seconds of boot, it was skipped as a repeat of a job that never existed, and had to be re-inserted.
+- A DVD can be ripped from its backup. MakeMKV writes a DVD's backup as one disc image rather than a folder, which Engram filed under a name MakeMKV would not open, so every DVD copied to disk first stopped in review with no titles. The image is now kept as an `.iso` inside the backup folder and read from there.
 
 - A disc labelled like `SHOW_DISC_1_XYZ`, whose full name TMDB does not know, is looked up as "Show" before "Xyz", which could match an unrelated film. A disc holding one title of three hours or more, named after a TMDB series, is now ripped as TV with its episodes joined, and asks you to confirm, instead of being taken for a movie.
 - After switching the AI provider in Settings, the key saved for the previous provider no longer shows as saved, and **Test Connection** no longer sends it to the new provider (#547).

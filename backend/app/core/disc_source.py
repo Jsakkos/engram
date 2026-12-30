@@ -42,6 +42,25 @@ _BARE_DRIVE_RE = re.compile(r"^(?:[A-Za-z]:\\?|/dev/[A-Za-z0-9/]+)$")
 NOSCAN = "--noscan"
 
 
+def backup_image(folder: Path | str) -> Path | None:
+    """The disc image a DVD's backup folder holds, or None for any other folder.
+
+    ``makemkvcon backup`` writes a Blu-ray as a folder but a DVD as one ISO
+    file, which ``ExtractorService.backup_disc`` files inside the backup folder.
+    MakeMKV has to be pointed at the image itself: given the folder it finds no
+    titles. A folder with a disc structure of its own is read as that, whatever
+    else the disc happened to hold.
+    """
+    try:
+        entries = list(Path(folder).iterdir())
+    except OSError:
+        return None
+    if any(e.name.upper() in ("BDMV", "VIDEO_TS") for e in entries):
+        return None
+    images = [e for e in entries if e.suffix.lower() == ".iso" and e.is_file()]
+    return images[0] if len(images) == 1 else None
+
+
 class SourceKind(StrEnum):
     """What kind of thing a job reads from."""
 
@@ -159,10 +178,15 @@ class DiscSource:
         """The argument makemkvcon actually accepts.
 
         An ISO is read through the same ``file:`` source as a folder; the ISO
-        kind exists for Engram's own bookkeeping, not for MakeMKV's.
+        kind exists for Engram's own bookkeeping, not for MakeMKV's. A DVD's
+        backup folder is read through the image inside it (``backup_image``).
         """
         if self.kind is SourceKind.ISO:
             return f"file:{self.value}"
+        if self.kind is SourceKind.BACKUP:
+            image = backup_image(self.value)
+            if image is not None:
+                return f"file:{image}"
         return self.spec
 
     @property

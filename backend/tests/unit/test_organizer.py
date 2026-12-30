@@ -370,6 +370,64 @@ class TestTVOrderingProjection:
             )
         assert result["final_path"].name == "Firefly - S01E11.mkv"
 
+    def test_projection_logs_renumbering_and_annotates_file_exists_conflict(self, tmp_path, caplog):
+        """Regression for #1008: DVD projection must log and explain FILE_EXISTS."""
+        import logging
+
+        library = tmp_path / "library"
+        existing = (
+            library
+            / "Teenage Mutant Ninja Turtles"
+            / "Season 04"
+            / "Teenage Mutant Ninja Turtles - S04E01.mkv"
+        )
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"already-there")
+
+        source = tmp_path / "source.mkv"
+        source.write_bytes(b"x" * 16)
+
+        with (
+            caplog.at_level(logging.INFO, logger="app.core.organizer"),
+            patch("app.core.episode_ordering.project_episode", return_value=(4, 1)),
+        ):
+            result = organize_tv_episode(
+                source_file=source,
+                show_name="Teenage Mutant Ninja Turtles",
+                episode_code="S03E13",
+                library_path=library,
+                conflict_resolution="ask",
+                tmdb_id="160",
+                ordering="dvd",
+            )
+
+        assert result["success"] is False
+        assert result["error_code"] == "FILE_EXISTS"
+        assert "projected from S03E13 to S04E01 via dvd ordering" in result["error"]
+        assert "Projected S03E13 -> S04E01 (ordering=dvd)" in caplog.text
+
+    def test_file_exists_without_projection_has_no_projection_note(self, tmp_path):
+        library = tmp_path / "library"
+        existing = library / "Show" / "Season 03" / "Show - S03E13.mkv"
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"already-there")
+
+        source = tmp_path / "source.mkv"
+        source.write_bytes(b"x" * 16)
+
+        result = organize_tv_episode(
+            source_file=source,
+            show_name="Show",
+            episode_code="S03E13",
+            library_path=library,
+            conflict_resolution="ask",
+            tmdb_id="160",
+            ordering="aired",
+        )
+        assert result["success"] is False
+        assert result["error_code"] == "FILE_EXISTS"
+        assert "projected" not in result["error"]
+
 
 class TestNamingHelpers:
     """format_tv_show_folder, widened placeholders, episode-filename year."""
