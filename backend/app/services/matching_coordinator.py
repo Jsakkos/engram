@@ -1806,7 +1806,11 @@ class MatchingCoordinator:
                     job_id, job_tmdb_id, job_detected_title, job_detected_season
                 )
                 roster_size = len(runtimes) or None
-                if runtimes and title_duration:
+                # TMDB/TVDB substitute 0 for missing episode runtimes (#1011).
+                # Absent runtime evidence must not exclude a real episode (or
+                # let an incomplete list exclude the episode whose runtime is
+                # unknown), while roster_size above still keeps the episode count.
+                if runtimes and title_duration and all(rt and rt > 0 for rt in runtimes):
                     title_minutes = title_duration / 60
                     if not _duration_matches_episode_runtime(title_minutes, runtimes):
                         # Before filing this as an extra, check whether it looks

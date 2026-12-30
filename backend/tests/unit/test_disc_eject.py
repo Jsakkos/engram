@@ -689,40 +689,76 @@ async def test_release_drive_notifies_even_when_auto_eject_is_off(monkeypatch):
 
 
 @pytest.mark.unit
-async def test_release_drive_rearms_sentinel_on_a_falsy_eject_by_default(monkeypatch):
-    """eject_disc returns False unconditionally on macOS and for a Linux drive
-    id that fails the optical-drive regex. The automatic sites must still
-    re-arm the sentinel there, or the next disc is never detected."""
+async def test_release_drive_skips_rearm_on_failed_eject(monkeypatch):
+    """When eject_disc returns False the disc is still physically in the drive.
+    Re-arming the sentinel would flip _drive_states to False and fire a spurious
+    'inserted' event two polls later, spawning duplicate jobs (#1007)."""
     from app.core.discord_notifier import RIP_OUTCOME_COMPLETE
 
     job_id = await _seed_job_in_state(JobState.RIPPING)
     stubs = _install_eject_stubs(monkeypatch, eject_ok=False)
     monkeypatch.setattr(job_manager, "_send_discord_notification", AsyncMock())
 
-    await job_manager._release_drive(job_id, "Z:", RIP_OUTCOME_COMPLETE)
+    ejected = await job_manager._release_drive(job_id, "Z:", RIP_OUTCOME_COMPLETE)
 
-    assert stubs.notified == ["Z:"]
+    assert ejected is False
+    assert stubs.notified == []
 
 
 @pytest.mark.unit
-async def test_release_drive_skips_rearm_on_failed_eject_when_asked(monkeypatch):
-    """The user-initiated path reports `ejected` back to the UI and must leave
-    the sentinel armed so it sees the disc when popped by hand."""
-    from app.core.discord_notifier import RIP_OUTCOME_STOPPED_EARLY
+async def test_failed_eject_does_not_retrigger_sentinel_for_same_disc(monkeypatch):
+    """End-to-end regression for #1007: after a failed eject, polling with the
+    same disc still in the drive must not fire 'inserted'; manually removing the
+    disc and inserting a new one still fires 'removed' then 'inserted'."""
+    from unittest.mock import patch
 
-    job_id = await _seed_job_in_state(JobState.RIPPING)
-    stubs = _install_eject_stubs(monkeypatch, eject_ok=False)
+    from app.core import sentinel
+    from app.core.discord_notifier import RIP_OUTCOME_BACKED_UP
+    from app.core.sentinel import DriveMonitor
+
+    job_id = await _seed_job_in_state(JobState.BACKING_UP)
+    monitor = DriveMonitor()
+    notify = AsyncMock()
+    monkeypatch.setattr(monitor, "_notify", notify)
+    monitor._drive_states["/dev/sr0"] = True
+
+    monkeypatch.setattr(job_manager, "_drive_monitor", monitor)
+    monkeypatch.setattr("app.core.sentinel.eject_disc", lambda drive: False)
     monkeypatch.setattr(job_manager, "_send_discord_notification", AsyncMock())
 
-    await job_manager._release_drive(
-        job_id,
-        "Z:",
-        RIP_OUTCOME_STOPPED_EARLY,
-        respect_auto_eject=False,
-        rearm_on_failed_eject=False,
-    )
+    ejected = await job_manager._release_drive(job_id, "/dev/sr0", RIP_OUTCOME_BACKED_UP)
+    assert ejected is False
+    assert monitor._drive_states["/dev/sr0"] is True
 
-    assert stubs.notified == []
+    # Same disc stays in the drive: two polls must not fire a spurious 'inserted'.
+    with (
+        patch.object(sentinel, "get_optical_drives", return_value=["/dev/sr0"]),
+        patch.object(sentinel, "is_disc_present", return_value=True),
+        patch.object(sentinel, "get_volume_label", return_value="AWKWARD_S1D2"),
+    ):
+        await monitor._check_drives()
+        await monitor._check_drives()
+    notify.assert_not_called()
+
+    # User removes the disc by hand -> 'removed'.
+    with (
+        patch.object(sentinel, "get_optical_drives", return_value=["/dev/sr0"]),
+        patch.object(sentinel, "is_disc_present", return_value=False),
+    ):
+        await monitor._check_drives()
+        await monitor._check_drives()
+    notify.assert_awaited_once_with("removed", "/dev/sr0", "")
+    notify.reset_mock()
+
+    # User inserts the next disc -> 'inserted'.
+    with (
+        patch.object(sentinel, "get_optical_drives", return_value=["/dev/sr0"]),
+        patch.object(sentinel, "is_disc_present", return_value=True),
+        patch.object(sentinel, "get_volume_label", return_value="AWKWARD_S1D3"),
+    ):
+        await monitor._check_drives()
+        await monitor._check_drives()
+    notify.assert_awaited_once_with("inserted", "/dev/sr0", "AWKWARD_S1D3")
 
 
 # --- call-site coverage -----------------------------------------------------
