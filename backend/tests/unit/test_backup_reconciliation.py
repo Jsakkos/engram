@@ -1,27 +1,34 @@
 """Re-map DiscTitle.title_index onto a re-scan of the backup."""
 
+import pytest
+
 from app.core.extractor import TitleInfo
 from app.models import DiscTitle
 from app.services.backup_reconcile import ReconcileOutcome, reconcile_titles
 
 
-def _title(index: int, duration: int, source: str = "", segments: str = "") -> DiscTitle:
+def _title(
+    index: int, duration: int, source: str = "", segments: str = "", size: int = 0
+) -> DiscTitle:
     return DiscTitle(
         job_id=1,
         title_index=index,
         duration_seconds=duration,
         source_filename=source,
         segment_map=segments,
+        file_size_bytes=size,
     )
 
 
-def _scanned(index: int, duration: int, source: str = "", segments: str = "") -> TitleInfo:
+def _scanned(
+    index: int, duration: int, source: str = "", segments: str = "", size: int = 0
+) -> TitleInfo:
     return TitleInfo(
         index=index,
         duration_seconds=duration,
         source_filename=source,
         segment_map=segments,
-        size_bytes=0,
+        size_bytes=size,
         chapter_count=0,
     )
 
@@ -131,6 +138,61 @@ class TestRemapped:
         result = reconcile_titles(db, scan)
         assert result.outcome is ReconcileOutcome.REMAPPED
         assert result.remap == {0: 5, 1: 6, 2: 7}
+
+
+class TestDuplicatePlaylists:
+    """MakeMKV kept one of two equal playlists on the disc, the other in the backup."""
+
+    def test_the_twin_playlist_is_the_same_title(self):
+        db = [
+            _title(0, 1766, "00115.mpls", "43", 7_400),
+            _title(1, 3411, "00117.mpls", "45", 14_458),
+        ]
+        scan = [
+            _scanned(0, 3411, "00117.mpls", "45", 14_458),
+            _scanned(3, 1766, "00148.mpls", "43", 7_400),
+        ]
+        result = reconcile_titles(db, scan)
+        assert result.outcome is ReconcileOutcome.REMAPPED
+        assert result.remap == {0: 3, 1: 0}
+
+    @pytest.mark.parametrize(
+        ("duration", "segments", "size"),
+        [
+            pytest.param(1766, "44", 7_400, id="other-segments"),
+            pytest.param(1766, "43", 7_401, id="other-size"),
+            pytest.param(1790, "43", 7_400, id="other-duration"),
+        ],
+    )
+    def test_a_playlist_that_differs_is_not_a_twin(self, duration, segments, size):
+        db = [_title(0, 1766, "00115.mpls", "43", 7_400)]
+        scan = [_scanned(0, duration, "00148.mpls", segments, size)]
+        assert reconcile_titles(db, scan).outcome is ReconcileOutcome.AMBIGUOUS
+
+    @pytest.mark.parametrize(
+        ("segments", "size"),
+        [pytest.param("", 7_400, id="no-segments"), pytest.param("43", 0, id="no-size")],
+    )
+    def test_missing_metadata_proves_nothing(self, segments, size):
+        db = [_title(0, 1766, "00115.mpls", segments, size)]
+        scan = [_scanned(0, 1766, "00148.mpls", segments, size)]
+        assert reconcile_titles(db, scan).outcome is ReconcileOutcome.AMBIGUOUS
+
+    def test_two_possible_twins_are_ambiguous(self):
+        db = [_title(0, 1766, "00115.mpls", "43", 7_400)]
+        scan = [
+            _scanned(0, 1766, "00148.mpls", "43", 7_400),
+            _scanned(1, 1766, "00149.mpls", "43", 7_400),
+        ]
+        assert reconcile_titles(db, scan).outcome is ReconcileOutcome.AMBIGUOUS
+
+    def test_a_twin_another_title_already_matches_is_ambiguous(self):
+        db = [
+            _title(0, 1766, "00115.mpls", "43", 7_400),
+            _title(1, 1766, "00148.mpls", "43", 7_400),
+        ]
+        scan = [_scanned(0, 1766, "00148.mpls", "43", 7_400)]
+        assert reconcile_titles(db, scan).outcome is ReconcileOutcome.AMBIGUOUS
 
 
 class TestOrderingIndependence:

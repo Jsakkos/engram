@@ -802,3 +802,76 @@ class TestUncorroboratedIdentityFlag:
         assert result.content_type == ContentType.MOVIE
         assert result.needs_review is True
         assert result.identity_unconfirmed is True
+
+
+class TestJoinedEpisodes:
+    """A TV DVD whose episodes are one title of several hours."""
+
+    @staticmethod
+    def _analyze(minutes, content_type=ContentType.TV, name="Showname", **settings):
+        signal = TmdbSignal(content_type=content_type, confidence=0.85, tmdb_id=1, tmdb_name=name)
+        config = _default_config()
+        for key, value in settings.items():
+            setattr(config, key, value)
+        return DiscAnalyst(config=config).analyze(
+            _make_titles(minutes), volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+
+    def test_with_splitting_off_the_question_names_the_setting(self):
+        result = self._analyze([221], split_joined_episodes=False)
+
+        assert "split_joined_episodes" in result.review_reason
+        assert "by hand" not in result.review_reason
+
+    def test_a_very_long_title_on_a_disc_named_after_a_series_is_tv(self):
+        result = self._analyze([221])
+
+        assert result.content_type == ContentType.TV
+        assert result.tmdb_id == 1
+        assert result.detected_name == "Showname"
+        # Ripped first, with the question open: identity_unconfirmed keeps it moving.
+        assert result.needs_review is True
+        assert result.identity_unconfirmed is True
+        assert "joined episodes" in result.review_reason
+        assert "Wrong title?" in result.review_reason
+        # It is the disc's only copy of the episodes, not a redundant Play-All.
+        assert result.play_all_title_indices == []
+
+    def test_a_title_with_a_chapter_group_per_episode_needs_no_question(self):
+        titles = _make_titles([221])
+        titles[0].chapter_count = 27
+        titles[0].segment_map = ",".join(f"{n}-{n + 2}" for n in range(1, 27, 3))
+        signal = TmdbSignal(
+            content_type=ContentType.TV, confidence=0.85, tmdb_id=1, tmdb_name="Showname"
+        )
+        result = DiscAnalyst(config=_default_config()).analyze(
+            titles, volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+        assert result.content_type == ContentType.TV
+        assert result.needs_review is False
+
+    def test_how_long_a_joined_title_must_be_is_a_setting(self):
+        signal = TmdbSignal(
+            content_type=ContentType.TV, confidence=0.85, tmdb_id=1, tmdb_name="Showname"
+        )
+        config = _default_config()
+        config.analyst_joined_episodes_min_duration = 4 * 3600
+        result = DiscAnalyst(config=config).analyze(
+            _make_titles([221]), volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+        assert result.content_type == ContentType.MOVIE
+
+    def test_a_feature_length_title_still_asks(self):
+        result = self._analyze([110])
+
+        assert result.content_type == ContentType.MOVIE
+        assert result.needs_review is True
+
+    def test_a_long_title_with_featurettes_is_not_joined_episodes(self):
+        assert self._analyze([215, 45, 30, 5]).content_type == ContentType.MOVIE
+
+    def test_a_long_movie_stays_a_movie(self):
+        assert self._analyze([221], ContentType.MOVIE).content_type == ContentType.MOVIE
+
+    def test_an_unrelated_series_does_not_decide(self):
+        assert self._analyze([221], name="Something Else").content_type == ContentType.MOVIE

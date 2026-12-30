@@ -185,6 +185,26 @@ The `conflict_resolution_default` field accepts one of four values:
 - `"overwrite"` -- replace existing files
 - `"rename"` -- keep both by writing a numbered `(vN)` variant
 
+### TV DVDs With Joined Episodes
+
+Some TV DVDs hold all their episodes in one long title. When its chapters come in
+one group per episode, Engram splits it into a file per episode without
+re-encoding, and the episodes wait in the Review Queue with suggested numbers.
+These are set through `PUT /api/config` or a settings file; durations are in
+seconds.
+
+| Field | Description | Default |
+|-------|-------------|---------|
+| `split_joined_episodes` | Split such titles; off, they are matched whole | `true` |
+| `split_min_title_duration` | A shorter title is never split | `4200` (70 min) |
+| `split_min_episodes` | The fewest chapter groups to take for episodes | `3` |
+| `analyst_tv_min_duration` | The shortest an episode can be | `1080` (18 min) |
+| `analyst_tv_max_duration` | The longest an episode can be | `4200` (70 min) |
+| `analyst_tv_duration_variance` | How much the episodes' lengths may differ | `120` (2 min) |
+| `analyst_joined_episodes_min_duration` | A lone title this long, on a disc named after a series, is taken for joined episodes rather than a movie, and waits in review if it cannot be split | `10800` (3 h) |
+
+The three `analyst_tv_*` thresholds also decide whether a disc is a TV disc at all.
+
 ### AI-Powered Title Resolution
 
 `ai_identification_enabled` (default: `false`) — when enabled, Engram sends the disc volume label and any collected metadata to your configured AI provider to help resolve ambiguous or unrecognised disc titles.
@@ -192,7 +212,7 @@ The `conflict_resolution_default` field accepts one of four values:
 | Field | Description | Notes |
 |-------|-------------|-------|
 | `ai_identification_enabled` | Enable AI-assisted disc title resolution | Requires `ai_provider`, plus `ai_api_key` for a hosted provider |
-| `ai_provider` | AI provider to use | Hosted: `anthropic`, `openai`, `openrouter`, `gemini`. Local: `ollama`, `lmstudio` |
+| `ai_provider` | AI provider to use | Hosted: `anthropic`, `openai`, `openrouter`, `trustedrouter`, `gemini`. Local: `ollama`, `lmstudio` |
 | `ai_api_key` | API key for the selected provider | Redacted in API responses. Not needed for a local provider |
 | `ai_model` | Model override | Blank uses Engram's default for the provider. Set this when your key has no access to that default. **Required** for a local provider, which has no default |
 | `ai_local_base_url` | Address of a local AI server | Local providers only. Blank uses the provider's conventional port |

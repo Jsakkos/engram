@@ -608,7 +608,7 @@ class TestRerunMatching:
             calls.append(("prefetch", job.id, job.detected_title, job.detected_season))
             job_manager._matching._subtitle_ready[job.id] = asyncio.Event()
 
-        async def dispatch(jid, source_preference=None):
+        async def dispatch(jid, source_preference=None, **_kwargs):
             ready = job_manager._matching._subtitle_ready[jid]
             calls.append(("dispatch", ready is not stale and not ready.is_set()))
 

@@ -272,12 +272,12 @@ def generate_name_variations(name: str) -> list[str]:
     if len(variations) == 0:
         words = name.split()
         if len(words) > 1:
-            without_first = " ".join(words[1:])
-            if without_first and len(without_first) > 2:
-                variations.append(without_first)
-            without_last = " ".join(words[:-1])
-            if without_last and len(without_last) > 2 and without_last != without_first:
-                variations.append(without_last)
+            shortened = [" ".join(words[1:]), " ".join(words[:-1])]
+            # A leftover this short is likelier a release code than the title:
+            # "Showname Xyz" is Showname, and "Xyz" alone matches unrelated films.
+            if len(shortened[0]) <= 3 < len(shortened[1]):
+                shortened.reverse()
+            variations.extend(v for v in shortened if len(v) > 2)
 
     # Deduplicate
     seen = {name}

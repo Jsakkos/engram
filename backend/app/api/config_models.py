@@ -36,6 +36,11 @@ class ConfigUpdate(BaseModel):
     analyst_tv_min_duration: int | None = None
     analyst_tv_max_duration: int | None = None
     analyst_movie_dominance_threshold: float | None = None
+    analyst_joined_episodes_min_duration: int | None = Field(default=None, ge=0)
+    # Splitting a title of joined episodes
+    split_joined_episodes: bool | None = None
+    split_min_title_duration: int | None = Field(default=None, ge=0)
+    split_min_episodes: int | None = Field(default=None, ge=2)
     # Ripping coordination
     ripping_file_poll_interval: float | None = None
     ripping_stability_checks: int | None = None
