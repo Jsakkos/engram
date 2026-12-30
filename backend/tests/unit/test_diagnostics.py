@@ -78,6 +78,45 @@ class TestBugReport:
         assert "ffmpeg version 6.1.1" in data["markdown"]
         assert data["github_url"].startswith("https://github.com/")
 
+    async def test_report_and_bundle_include_episode_ordering_preference(
+        self, client, fake_tools, monkeypatch
+    ):
+        """Regression for #1008: diagnostics must surface episode_ordering_preference."""
+        from types import SimpleNamespace
+
+        from app.services import config_service
+
+        real_get_config = config_service.get_config
+
+        async def _dvd_config():
+            cfg = await real_get_config()
+            return SimpleNamespace(
+                staging_path=cfg.staging_path,
+                library_movies_path=cfg.library_movies_path,
+                library_tv_path=cfg.library_tv_path,
+                max_concurrent_matches=cfg.max_concurrent_matches,
+                conflict_resolution_default=cfg.conflict_resolution_default,
+                extras_policy=cfg.extras_policy,
+                always_review=cfg.always_review,
+                discdb_enabled=cfg.discdb_enabled,
+                makemkv_min_title_length=cfg.makemkv_min_title_length,
+                episode_ordering_preference="dvd",
+            )
+
+        monkeypatch.setattr("app.services.config_service.get_config", _dvd_config)
+        monkeypatch.setattr("app.api.routes._read_job_tagged_logs", lambda *a, **k: ([], False))
+
+        resp = await client.get("/api/diagnostics/report")
+        assert resp.status_code == 200
+        assert resp.json()["config"]["episode_ordering_preference"] == "dvd"
+
+        job = await _seed_job(volume_label="SEASON_04")
+        bundle_resp = await client.get(f"/api/diagnostics/report/{job.id}/bundle")
+        assert bundle_resp.status_code == 200
+        zf = zipfile.ZipFile(io.BytesIO(bundle_resp.content))
+        report_md = zf.read("report.md").decode()
+        assert "**episode_ordering_preference**: dvd" in report_md
+
     async def test_report_includes_job_context(self, client, fake_tools):
         from app.models.disc_job import JobState
 

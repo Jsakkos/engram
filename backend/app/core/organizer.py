@@ -1105,6 +1105,8 @@ def organize_tv_episode(
     # A TheTVDB-numbered job ("tvdb") is never projected: its code is already the
     # output number.
     out_season, out_episodes = season_num, list(episode_nums)
+    was_projected = False
+    projected_code: str | None = None
     if ordering not in ("aired", "tvdb") and tmdb_id:
         from app.core.episode_ordering import project_episode
 
@@ -1124,6 +1126,14 @@ def organize_tv_episode(
         if len(seasons) == 1:
             out_season = seasons.pop()
             out_episodes = projected
+            if (out_season, out_episodes) != (season_num, list(episode_nums)):
+                was_projected = True
+                projected_code = f"S{out_season:02d}E{out_episodes[0]:02d}" + "".join(
+                    f"-E{e:02d}" for e in out_episodes[1:]
+                )
+                logger.info(
+                    f"Projected {episode_code} -> {projected_code} (ordering={ordering})"
+                )
         else:
             logger.warning(
                 f"{ordering} ordering splits {episode_code} across seasons "
@@ -1171,6 +1181,14 @@ def organize_tv_episode(
     # Check if destination exists and handle conflict
     dest_file, early = resolve_conflict(dest_file, conflict_resolution)
     if early:
+        if was_projected and early.get("error_code") == "FILE_EXISTS":
+            early = {
+                **early,
+                "error": (
+                    f"{early['error']} "
+                    f"(projected from {episode_code} to {projected_code} via {ordering} ordering)"
+                ),
+            }
         return {**early, "final_path": None}
 
     try:
