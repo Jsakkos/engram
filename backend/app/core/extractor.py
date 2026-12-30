@@ -491,6 +491,31 @@ def _last_msg_text(output: str) -> str | None:
     return last
 
 
+# "Backup done but %1 files failed hash check": files that could not be read, or that
+# do not match the disc's own hashes. MakeMKV still exits 0, so only this message tells.
+_BACKUP_INCOMPLETE_CODE = "5079"
+# "Failed to save title <file on the disc> to file <path>".
+_BACKUP_UNSAVED_FILE_RE = re.compile(r'^MSG:5003,\d+,\d+,"[^"]*","[^"]*","([^"]*)"', re.MULTILINE)
+# How many unsaved files the failure names.
+_BACKUP_UNSAVED_FILES_SHOWN = 3
+
+
+def _incomplete_backup_reason(output: str) -> str | None:
+    """MakeMKV's report that files of a backup are missing or damaged, or None."""
+    text = None
+    for line in output.splitlines():
+        if line.startswith(f"MSG:{_BACKUP_INCOMPLETE_CODE},"):
+            text = _last_msg_text(line) or "Backup done but some files failed hash check"
+    if text is None:
+        return None
+    unsaved = list(dict.fromkeys(_BACKUP_UNSAVED_FILE_RE.findall(output)))
+    if not unsaved:
+        return text
+    shown = ", ".join(unsaved[:_BACKUP_UNSAVED_FILES_SHOWN])
+    more = len(unsaved) - _BACKUP_UNSAVED_FILES_SHOWN
+    return f"{text} (not copied: {shown}{f' and {more} more' if more > 0 else ''})"
+
+
 # Robot-mode line prefixes. Anything else in a rip's output is plain text, which
 # (with stderr merged into stdout) is where a crash or library error lands.
 _ROBOT_PREFIXES = (
@@ -2132,7 +2157,8 @@ class MakeMKVExtractor:
         """Write a full decrypted copy of the disc to ``dest``.
 
         Writes to ``<dest>.partial`` and renames on success, so a killed or
-        crashed backup never leaves something that looks complete. On failure
+        crashed backup never leaves something that looks complete. A copy
+        MakeMKV reports missing or damaged files in is a failure too. On failure
         the ``.partial`` is left in place: a partial backup of a dying disc has
         salvage value, and discarding it is the user's call.
 
@@ -2261,8 +2287,11 @@ class MakeMKVExtractor:
                 logger.info(f"Job {safe_job}: backup cancelled by user")
                 return BackupResult(success=False, error_message="Backup cancelled by user")
 
-            if returncode != 0 or not partial.exists():
-                reason = _last_msg_text(output) or f"makemkvcon backup exited {returncode}"
+            incomplete = _incomplete_backup_reason(output)
+            if returncode != 0 or incomplete or not partial.exists():
+                reason = (
+                    incomplete or _last_msg_text(output) or f"makemkvcon backup exited {returncode}"
+                )
                 kept_note = ""
                 if partial.exists():
                     kept_note = (

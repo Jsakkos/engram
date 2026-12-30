@@ -90,6 +90,18 @@ def backup_destination(job: DiscJob, config: AppConfig) -> Path | None:
     return root / "Unidentified" / label
 
 
+def alternative_destinations(dest: Path, job: DiscJob) -> list[Path]:
+    """Folders for ``job`` when ``dest`` holds a different disc, best first.
+
+    ``dest`` comes from the identity alone, so discs of one set that share a
+    wrong or incomplete identity all get the same one. The volume label usually
+    tells them apart; the job id always does.
+    """
+    fallback = _job_fallback(job)
+    label = _safe_name(job.volume_label or "") or fallback
+    return [dest.with_name(f"{dest.name} - {name}") for name in dict.fromkeys((label, fallback))]
+
+
 def has_room_for_backup(dest: Path, needed_bytes: int) -> bool:
     """Whether ``dest``'s filesystem has room for the backup, with margin.
 
@@ -139,6 +151,11 @@ def reconcile_backup_location(job: DiscJob, config: AppConfig) -> Path | None:
 
     desired = backup_destination(job, config)
     if desired is None or desired == current:
+        return None
+    if current in alternative_destinations(desired, job):
+        # Already filed under this identity, beside another disc of the set.
+        # That disc may still be copying: taking its folder name now would make
+        # it adopt this disc's backup when it finishes.
         return None
     if desired.exists():
         # Legitimately another disc of the same set. Merging blindly would

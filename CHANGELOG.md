@@ -4,14 +4,23 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- A TV DVD that holds its episodes joined in one long title, with a chapter group per episode, is now split into one file per episode without re-encoding. The episodes wait in review, numbered by their order on the disc and counting on from the set's earlier discs, for you to confirm. A disc like this no longer asks whether it is a show or a film. The limits are settings (`split_joined_episodes`, `split_min_title_duration`, `split_min_episodes`, `analyst_joined_episodes_min_duration`).
+- **TrustedRouter** is available as an AI provider for title resolution and episode matching, next to OpenRouter. Pick it in Settings > Data Sharing > AI assistance and paste its key. Leave **Model** blank for the default, `anthropic/claude-haiku-4.5`, or enter any chat model id from its list.
+
 ### Fixed
 
 - A DVD can be ripped from its backup. MakeMKV writes a DVD's backup as one disc image rather than a folder, which Engram filed under a name MakeMKV would not open, so every DVD copied to disk first stopped in review with no titles. The image is now kept as an `.iso` inside the backup folder and read from there.
 
-### Fixed
-
+- A disc labelled like `SHOW_DISC_1_XYZ`, whose full name TMDB does not know, is looked up as "Show" before "Xyz", which could match an unrelated film. A disc holding one title of three hours or more, named after a TMDB series, is now ripped as TV with its episodes joined, and asks you to confirm, instead of being taken for a movie.
+- After switching the AI provider in Settings, the key saved for the previous provider no longer shows as saved, and **Test Connection** no longer sends it to the new provider (#547).
+- With backups on, discs of one set that were identified as the same thing (a box set taken for one movie, say) no longer share a backup folder, as long as their fingerprints or volume labels differ. The second disc used to take the first one's backup as its own and be ejected without being copied. It now gets a folder of its own, named after its volume label.
 - The naming preview in Settings now shows an unpadded season folder such as `Season {season}` as `Season 1`, not the raw placeholder. A season folder format the organizer would reject previews as the `Season 01` it falls back to. Files on disk were always named correctly (#994).
 - When MakeMKV cannot read a disc (the drive is held by another program, or MakeMKV cannot open the disc), the job's error now quotes MakeMKV's own reason and the exit code instead of "No titles found on disc", which made a scan failure look like an empty disc. The raw output is in the job's diagnostics bundle as `scan.log`. A missing MakeMKV program now fails the job with the path it looked in and a pointer to the MakeMKV path setting, and an unexpected error during the scan is named too, rather than both reading as an empty disc (#996).
+- Specials (season 0) are no longer treated as having no season. An episode TheDiscDB lists as `S00E01` keeps that number instead of losing it, and a disc's extras are filed under the season of its episodes when the disc's own season is unknown, rather than always under Season 1.
+- A disc copy with missing or damaged files is no longer kept as a complete backup. When a drive disconnects or cannot read part of a Blu-ray, MakeMKV finishes with "Backup done but 2 files failed hash check" and a success exit code, which Engram took for a whole copy; putting the disc back in then reused it. That now counts as a failed backup: it stays under its `.partial` name, the reason names the first of any files missing, and Engram tries to rip the disc directly. Copies kept by earlier versions are not checked again; delete such a folder to have the disc copied anew.
+- With **Back up disc before ripping** on, a Blu-ray that lists the same video under two playlists no longer stops in review with "its tracks could not be matched". MakeMKV can keep one playlist when reading the disc and its twin when reading the backup; Engram now accepts the twin when its segments, duration and size are the same.
 
 ## [0.48.0] - 2026-12-20
 

@@ -133,6 +133,41 @@ class TestCompleteJsonOpenRouter:
         assert body["model"] == "anthropic/claude-haiku-4-5-20251001"
 
 
+class TestCompleteJsonTrustedRouter:
+    @pytest.mark.asyncio
+    async def test_trustedrouter_success(self):
+        from app.core.ai_client import complete_json
+
+        schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+        mock = _mock_httpx({"choices": [{"message": {"content": '{"ok": true}'}}]})
+        with patch("app.core.ai_client.httpx.AsyncClient", return_value=mock):
+            result = await complete_json(
+                prompt="x", schema=schema, provider="trustedrouter", api_key="sk-tr-x"
+            )
+
+        assert result == {"ok": True}
+        call = mock.post.await_args
+        assert call.args[0] == "https://api.trustedrouter.com/v1/chat/completions"
+        assert call.kwargs["headers"]["Authorization"] == "Bearer sk-tr-x"
+        assert call.kwargs["headers"]["X-Title"] == "Engram"
+        body = call.kwargs["json"]
+        assert body["model"] == "anthropic/claude-haiku-4.5"
+        assert body["response_format"] == {"type": "json_object"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("provider", ["openai", "openrouter", "ollama"])
+    async def test_app_title_goes_to_trustedrouter_only(self, provider):
+        from app.core.ai_client import complete_json
+
+        mock = _mock_httpx({"choices": [{"message": {"content": '{"ok": true}'}}]})
+        with patch("app.core.ai_client.httpx.AsyncClient", return_value=mock):
+            await complete_json(
+                prompt="x", schema=None, provider=provider, api_key="k", model="some-model"
+            )
+
+        assert set(mock.post.await_args.kwargs["headers"]) == {"Authorization", "Content-Type"}
+
+
 class TestCompleteJsonGemini:
     @pytest.mark.asyncio
     async def test_gemini_success(self):
@@ -461,6 +496,7 @@ class TestClassifyProviderError:
             ("openai", "OpenAI"),
             ("anthropic", "Anthropic"),
             ("openrouter", "OpenRouter"),
+            ("trustedrouter", "TrustedRouter"),
             ("gemini", "Gemini"),
         ],
     )
@@ -1070,7 +1106,13 @@ class TestLocalProviderVocabulary:
     def test_known_providers_covers_remote_and_local(self):
         from app.core.ai_client import KNOWN_PROVIDERS
 
-        assert {"anthropic", "openai", "openrouter", "gemini"} <= KNOWN_PROVIDERS
+        assert {
+            "anthropic",
+            "openai",
+            "openrouter",
+            "trustedrouter",
+            "gemini",
+        } <= KNOWN_PROVIDERS
         assert {"ollama", "lmstudio"} <= KNOWN_PROVIDERS
 
 

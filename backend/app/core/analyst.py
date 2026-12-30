@@ -9,6 +9,11 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from app.core.joined_episodes import (
+    SPLITTING_OFF_HELP,
+    WHOLE_TITLE_HELP,
+    episode_chapter_groups,
+)
 from app.models.disc_job import ContentType
 
 logger = logging.getLogger(__name__)
@@ -116,7 +121,6 @@ _NUMBER_WORDS: dict[str, str] = {  # 1-10; sufficient for fan-style abbreviation
     "ten": "10",
 }
 _ACRONYM_STOPWORDS: frozenset[str] = frozenset({"of", "and", "a", "an"})
-
 
 # Trailing annotation tokens users append to a finished rip's label
 # (e.g. "DS9S3D2 ok"). Stripped trailing-only in _parse_volume_label so the
@@ -697,6 +701,42 @@ class DiscAnalyst:
             # Moderate-high confidence: label + Play All detection
             result = self._tv_result(titles, effective_name, detected_season, play_all, 0.75)
             return self._apply_tmdb_signal(result, tmdb_signal)
+
+        # CONFLICT RESOLUTION 3: some TV DVDs hold their episodes as one joined
+        # title. Too long for a feature, on a disc named after a series.
+        if (
+            movie_result
+            and not movie_result.get("ambiguous")
+            and not any(
+                t.duration_seconds >= self._get_config().analyst_tv_min_duration
+                for t in titles
+                if t is not movie_result["main_title"]
+            )
+            and movie_result["main_title"].duration_seconds
+            >= self._get_config().analyst_joined_episodes_min_duration
+            and tmdb_signal
+            and tmdb_signal.content_type == ContentType.TV
+            and tmdb_signal.tmdb_name
+            and effective_name
+            and _names_are_similar(effective_name, tmdb_signal.tmdb_name)
+        ):
+            logger.info("Single very long title on a disc named after a series: preferring TV.")
+            result = self._tv_result(titles, effective_name, detected_season, [], 0.75)
+            result = self._apply_tmdb_signal(result, tmdb_signal)
+            if not result.needs_review and not episode_chapter_groups(
+                movie_result["main_title"], self._get_config()
+            ):
+                # A long film can share a series' name, so rip first and ask.
+                result.needs_review = True
+                result.identity_unconfirmed = True
+                hours = movie_result["main_title"].duration_seconds / 3600
+                splitting = self._get_config().split_joined_episodes
+                result.review_reason = (
+                    f"The disc's one title runs {hours:.1f} hours and is named after the "
+                    f"series '{tmdb_signal.tmdb_name}': joined episodes, or a long film? "
+                    f"{WHOLE_TITLE_HELP if splitting else SPLITTING_OFF_HELP}"
+                )
+            return result
 
         # No conflict: Clear Movie
         if movie_result:
