@@ -11,8 +11,10 @@ All notable changes to Engram will be documented in this file.
 ### Fixed
 
 - After switching the AI provider in Settings, the key saved for the previous provider no longer shows as saved, and **Test Connection** no longer sends it to the new provider (#547).
+- With backups on, discs of one set that were identified as the same thing (a box set taken for one movie, say) no longer share a backup folder, as long as their fingerprints or volume labels differ. The second disc used to take the first one's backup as its own and be ejected without being copied. It now gets a folder of its own, named after its volume label.
 - The naming preview in Settings now shows an unpadded season folder such as `Season {season}` as `Season 1`, not the raw placeholder. A season folder format the organizer would reject previews as the `Season 01` it falls back to. Files on disk were always named correctly (#994).
 - When MakeMKV cannot read a disc (the drive is held by another program, or MakeMKV cannot open the disc), the job's error now quotes MakeMKV's own reason and the exit code instead of "No titles found on disc", which made a scan failure look like an empty disc. The raw output is in the job's diagnostics bundle as `scan.log`. A missing MakeMKV program now fails the job with the path it looked in and a pointer to the MakeMKV path setting, and an unexpected error during the scan is named too, rather than both reading as an empty disc (#996).
+- With **Back up disc before ripping** on, a Blu-ray that lists the same video under two playlists no longer stops in review with "its tracks could not be matched". MakeMKV can keep one playlist when reading the disc and its twin when reading the backup; Engram now accepts the twin when its segments, duration and size are the same.
 
 ## [0.48.0] - 2026-12-20
 
