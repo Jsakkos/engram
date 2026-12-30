@@ -6,9 +6,12 @@ result now carries ``os_error`` so the job message can name the cause, and a
 spent quota no longer disables OpenSubtitles until the server restarts.
 """
 
+import json
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
+from opensubtitlescom import OpenSubtitles
 
 import app.matcher.testing_service as ts
 from tests.unit.test_testing_service_degraded import _mock_config, _scheduler_run
@@ -97,6 +100,35 @@ class TestDescribeOsError:
     def test_empty_message_falls_back_to_type_name(self):
         assert ts._describe_os_error(TimeoutError()) == "TimeoutError"
 
+    def test_surfaces_api_json_message_from_wrapped_http_error(self):
+        """opensubtitlescom discards the JSON body in str(exc); _describe_os_error
+        should extract the server's message from __context__.response (#1006)."""
+        resp = requests.Response()
+        resp.status_code = 400
+        resp._content = json.dumps(
+            {
+                "message": (
+                    "Error, invalid username/password - remember to use your "
+                    "username and not your email to authenticate"
+                ),
+                "status": 400,
+            }
+        ).encode()
+        resp.url = "https://api.opensubtitles.com/api/v1/login"
+
+        client = OpenSubtitles("Engram v0", "key")
+        with patch("opensubtitlescom.opensubtitles.requests.post", return_value=resp):
+            try:
+                client.login("user@example.com", "pw")
+            except Exception as exc:  # noqa: BLE001
+                err = exc
+            else:
+                raise AssertionError("library did not raise")
+
+        described = ts._describe_os_error(err)
+        assert described.startswith("HTTP 400: ")
+        assert "username and not your email" in described
+
 
 @pytest.mark.unit
 class TestOsFailureExpiry:
@@ -154,3 +186,39 @@ class TestOsFailureExpiry:
         assert ts._OS.failed is True
         assert ts._OS.failure_reason == "login failed: 401 Unauthorized"
         assert ts._OS.retry_at is None
+
+    @patch("opensubtitlescom.OpenSubtitles")
+    def test_strips_api_key_and_username_whitespace_not_password(self, mock_os_api):
+        """Copy-pasted keys/usernames with whitespace must be stripped before
+        calling OpenSubtitles, while password whitespace is preserved (#1006)."""
+        client = Mock()
+        client.user_downloads_remaining = 20
+        mock_os_api.return_value = client
+
+        cfg = self._config()
+        cfg.opensubtitles_api_key = "  my-key \n"
+        cfg.opensubtitles_username = " my-user "
+        cfg.opensubtitles_password = " pw with space "
+
+        assert ts._get_os_client(cfg) is client
+        assert mock_os_api.call_args.args[1] == "my-key"
+        client.login.assert_called_once_with("my-user", " pw with space ")
+
+    @patch("opensubtitlescom.OpenSubtitles")
+    def test_reset_os_client_clears_sticky_login_failure(self, mock_os_api):
+        """After fixing credentials in Settings, reset_os_client lets the next
+        call log in without restarting Engram (#1006)."""
+        bad_client = Mock()
+        mock_os_api.return_value = bad_client
+        with patch.object(ts, "os_api_call", side_effect=Exception("400 Bad Request")):
+            assert ts._os_client_and_reason(self._config())[0] is None
+        assert ts._OS.failed is True
+
+        ts.reset_os_client()
+        assert ts._OS.failed is False
+        assert ts._OS.failure_reason is None
+
+        good_client = Mock()
+        good_client.user_downloads_remaining = 20
+        mock_os_api.return_value = good_client
+        assert ts._get_os_client(self._config()) is good_client

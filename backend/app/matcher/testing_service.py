@@ -29,6 +29,8 @@ from app.matcher.asr_provider import get_asr_provider
 from app.matcher.numbering_crosswalk import is_segmented_marker
 from app.matcher.os_api_retry import (
     _RETRYABLE_EXCEPTIONS,
+    _api_error_message,
+    _http_status_code,
     is_invalid_file_id_error,
     os_api_call,
     os_download_temp_name,
@@ -218,11 +220,40 @@ def probe_os_quota(config) -> int | None:
 
 
 def _describe_os_error(exc: BaseException) -> str:
-    """One-line, length-capped text of an OpenSubtitles failure for a job message."""
-    text = " ".join(str(exc).split()) or type(exc).__name__
+    """One-line, length-capped text of an OpenSubtitles failure for a job message.
+
+    Prefers the server's JSON ``message`` field when available (for example,
+    HTTP 400 when an email address is entered instead of an opensubtitles.com
+    username) because ``opensubtitlescom`` discards the response body when
+    formatting ``str(exc)`` (#1006).
+    """
+    api_msg = _api_error_message(exc)
+    if api_msg:
+        status = _http_status_code(exc)
+        raw = f"HTTP {status}: {api_msg}" if status is not None else api_msg
+    else:
+        raw = str(exc)
+    text = " ".join(raw.split()) or type(exc).__name__
     if len(text) > _OS_ERROR_MAX_CHARS:
         text = text[: _OS_ERROR_MAX_CHARS - 3].rstrip() + "..."
     return text
+
+
+def reset_os_client() -> None:
+    """Clear the cached OpenSubtitles client and any sticky login failure.
+
+    Called when the user updates OpenSubtitles credentials in Settings so a
+    prior failure (e.g. HTTP 400/401) or stale token does not stick until
+    Engram is restarted (#1006).
+    """
+    with _OS_LOGIN_LOCK:
+        _OS.client = None
+        _OS.login_time = 0.0
+        _OS.failed = False
+        _OS.failure_reason = None
+        _OS.retry_at = None
+        _OS.last_quota = None
+        _OS.last_logged_remaining = None
 
 
 def _mark_os_failed(reason: str, *, retry_after: float | None = None) -> None:
@@ -299,19 +330,23 @@ def _os_client_and_reason(config) -> tuple[object | None, str | None]:
         # original pre-refactor contract. Constructing outside the try
         # would propagate that AttributeError to the caller unhandled.
         try:
-            client = _OSApi(_USER_AGENT, config.opensubtitles_api_key)
+            api_key = config.opensubtitles_api_key.strip()
+            username = config.opensubtitles_username.strip()
+            password = config.opensubtitles_password
+            client = _OSApi(_USER_AGENT, api_key)
             os_api_call(
                 client.login,
-                config.opensubtitles_username,
-                config.opensubtitles_password,
+                username,
+                password,
             )
         except Exception as e:
+            detail = _describe_os_error(e)
             logger.warning(
-                f"OpenSubtitles API login failed after retries ({e}); "
+                f"OpenSubtitles API login failed ({detail}); "
                 "using scrapers for the rest of this run",
                 exc_info=True,
             )
-            reason = f"login failed: {_describe_os_error(e)}"
+            reason = f"login failed: {detail}"
             _mark_os_failed(reason)
             return None, reason
 
@@ -945,8 +980,8 @@ def download_subtitles(
         )
 
     if not season_fully_cached and (
-        config.opensubtitles_api_key
-        and config.opensubtitles_username
+        (config.opensubtitles_api_key or "").strip()
+        and (config.opensubtitles_username or "").strip()
         and config.opensubtitles_password
     ):
         _os_client, os_error = _os_client_and_reason(config)

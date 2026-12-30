@@ -148,6 +148,23 @@ class TestUpdateConfig:
         await update_config(staging_path="/changed/path")
         assert called["count"] == 0, "non-TMDB update must not clear TMDB caches"
 
+    async def test_opensubtitles_update_resets_cached_client(self, monkeypatch):
+        """Updating OpenSubtitles credentials clears any sticky login failure (#1006)."""
+        from app.matcher import testing_service
+
+        called = {"count": 0}
+
+        def fake_reset():
+            called["count"] += 1
+
+        monkeypatch.setattr(testing_service, "reset_os_client", fake_reset)
+
+        await update_config(opensubtitles_username="new-user")
+        assert called["count"] == 1
+
+        await update_config(staging_path="/unrelated")
+        assert called["count"] == 1, "unrelated update must not reset OpenSubtitles client"
+
 
 class TestEnsurePathsExist:
     """Tests for ensure_paths_exist()."""

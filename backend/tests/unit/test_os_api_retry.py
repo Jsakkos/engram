@@ -6,12 +6,20 @@ capped exponential fallback when absent, max-attempts re-raises, and the
 cap clamps a runaway header value.
 """
 
+import json
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
+from opensubtitlescom import OpenSubtitles
 from opensubtitlescom.exceptions import OpenSubtitlesException
 
-from app.matcher.os_api_retry import _RETRY_AFTER_CAP_SECONDS, _parse_retry_after, os_api_call
+from app.matcher.os_api_retry import (
+    _RETRY_AFTER_CAP_SECONDS,
+    _parse_retry_after,
+    is_non_retryable_client_error,
+    os_api_call,
+)
 
 
 # All test exceptions inherit from OpenSubtitlesException so they match the
@@ -140,6 +148,56 @@ class TestOsApiCall:
         with pytest.raises(ValueError, match="max_attempts must be >= 1"):
             os_api_call(callable_, max_attempts=0)
         callable_.assert_not_called()
+
+    @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+    def test_does_not_retry_permanent_4xx_client_errors(self, status):
+        """HTTP 400/401/403/404/422 are permanent client/auth errors and must
+        not burn 35s of exponential backoff on /login (#1006)."""
+        resp = requests.Response()
+        resp.status_code = status
+        resp._content = json.dumps({"message": f"client error {status}"}).encode()
+        resp.url = "https://api.opensubtitles.com/api/v1/login"
+
+        client = OpenSubtitles("Engram v0", "key")
+        with patch("opensubtitlescom.opensubtitles.requests.post", return_value=resp):
+            try:
+                client.login("user@example.com", "pw")
+            except OpenSubtitlesException as exc:
+                raised = exc
+            else:
+                raise AssertionError("library did not raise")
+
+        assert is_non_retryable_client_error(raised)
+        callable_ = Mock(side_effect=raised)
+        with patch("app.matcher.os_api_retry.time.sleep") as sleep:
+            with pytest.raises(OpenSubtitlesException):
+                os_api_call(callable_, max_attempts=4, base_delay=5.0)
+        assert callable_.call_count == 1
+        sleep.assert_not_called()
+
+    @pytest.mark.parametrize("status", [429, 500, 502, 503])
+    def test_still_retries_429_and_5xx_errors(self, status):
+        """Rate limits (429) and transient server errors (5xx) stay retryable."""
+        resp = requests.Response()
+        resp.status_code = status
+        resp._content = json.dumps({"message": "retry me"}).encode()
+        resp.url = "https://api.opensubtitles.com/api/v1/login"
+
+        client = OpenSubtitles("Engram v0", "key")
+        with patch("opensubtitlescom.opensubtitles.requests.post", return_value=resp):
+            try:
+                client.login("user", "pw")
+            except OpenSubtitlesException as exc:
+                raised = exc
+            else:
+                raise AssertionError("library did not raise")
+
+        assert not is_non_retryable_client_error(raised)
+        callable_ = Mock(side_effect=[raised, "ok"])
+        with patch("app.matcher.os_api_retry.time.sleep") as sleep:
+            assert os_api_call(callable_, max_attempts=4, base_delay=5.0) == "ok"
+        assert callable_.call_count == 2
+        sleep.assert_called_once_with(5.0)
 
 
 @pytest.mark.unit

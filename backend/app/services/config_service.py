@@ -267,6 +267,16 @@ async def update_config(**kwargs) -> AppConfig:
         if (kwargs.get("tvdb_api_key") or "").strip():
             _reset_tvdb_token()
 
+        # Updated OpenSubtitles credentials must clear any cached token or sticky
+        # login failure so the next job tries the new credentials immediately (#1006).
+        if (
+            (kwargs.get("opensubtitles_api_key") or "").strip()
+            or "opensubtitles_username" in kwargs
+            and kwargs["opensubtitles_username"] is not None
+            or (kwargs.get("opensubtitles_password") or "").strip()
+        ):
+            _reset_opensubtitles_client()
+
         # Bridge a changed MakeMKV key into MakeMKV's own settings.conf so
         # makemkvcon picks it up — Engram's config DB and MakeMKV's settings
         # file are otherwise unconnected. No-op for blank keys.
@@ -285,6 +295,12 @@ def _reset_tvdb_token() -> None:
     with tvdb_client._token_lock:
         tvdb_client._token_state.token = None
         tvdb_client._token_state.key = None
+
+
+def _reset_opensubtitles_client() -> None:
+    from app.matcher.testing_service import reset_os_client
+
+    reset_os_client()
 
 
 async def clear_tvdb_api_key() -> AppConfig:
