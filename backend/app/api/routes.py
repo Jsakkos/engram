@@ -3860,6 +3860,7 @@ async def _collect_environment() -> dict:
             "always_review": config.always_review,
             "discdb_enabled": config.discdb_enabled,
             "makemkv_min_title_length": config.makemkv_min_title_length,
+            "episode_ordering_preference": config.episode_ordering_preference,
         },
     }
 
