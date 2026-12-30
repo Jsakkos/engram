@@ -1131,9 +1131,7 @@ def organize_tv_episode(
                 projected_code = f"S{out_season:02d}E{out_episodes[0]:02d}" + "".join(
                     f"-E{e:02d}" for e in out_episodes[1:]
                 )
-                logger.info(
-                    f"Projected {episode_code} -> {projected_code} (ordering={ordering})"
-                )
+                logger.info(f"Projected {episode_code} -> {projected_code} (ordering={ordering})")
         else:
             logger.warning(
                 f"{ordering} ordering splits {episode_code} across seasons "

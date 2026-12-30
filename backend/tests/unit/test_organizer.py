@@ -370,9 +370,7 @@ class TestTVOrderingProjection:
             )
         assert result["final_path"].name == "Firefly - S01E11.mkv"
 
-    def test_projection_logs_renumbering_and_annotates_file_exists_conflict(
-        self, tmp_path, caplog
-    ):
+    def test_projection_logs_renumbering_and_annotates_file_exists_conflict(self, tmp_path, caplog):
         """Regression for #1008: DVD projection must log and explain FILE_EXISTS."""
         import logging
 
