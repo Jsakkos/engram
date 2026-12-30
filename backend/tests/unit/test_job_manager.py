@@ -699,7 +699,7 @@ def rip_env(monkeypatch, tmp_path):
     import app.core.discdb_exporter as exporter_mod
     import app.core.sentinel as sentinel_mod
 
-    monkeypatch.setattr(sentinel_mod, "eject_disc", lambda drive_id: None)
+    monkeypatch.setattr(sentinel_mod, "eject_disc", lambda drive_id: True)
     monkeypatch.setattr(exporter_mod, "get_makemkv_log_dir", lambda job_id: tmp_path)
     monkeypatch.setattr(jm_mod.state_machine, "_on_terminal_callbacks", [])
     return tmp_path
