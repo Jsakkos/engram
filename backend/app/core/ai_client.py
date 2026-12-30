@@ -1,10 +1,10 @@
 """Shared AI client for structured-JSON completions across providers.
 
-Wraps anthropic, openai, openrouter, trustedrouter, gemini, and the local servers
-(ollama, lmstudio) behind a single `complete_json` entry point. Each provider adapter
-handles its own authentication and structured-JSON convention (prompt-only for
-anthropic, response_format for openai/openrouter/trustedrouter and the local
-servers, which speak the same OpenAI-compatible contract, responseSchema for
+Wraps anthropic, openai, openrouter, trustedrouter, martllm, gemini, and the local
+servers (ollama, lmstudio) behind a single `complete_json` entry point. Each provider
+adapter handles its own authentication and structured-JSON convention (prompt-only
+for anthropic, response_format for openai/openrouter/trustedrouter/martllm and the
+local servers, which speak the same OpenAI-compatible contract, responseSchema for
 gemini).
 """
 
@@ -25,6 +25,7 @@ ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 TRUSTEDROUTER_API_URL = "https://api.trustedrouter.com/v1/chat/completions"
+MARTLLM_API_URL = "https://api.martllm.com/v1/chat/completions"
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 DEFAULT_MODELS = {
@@ -33,6 +34,8 @@ DEFAULT_MODELS = {
     "openrouter": "anthropic/claude-haiku-4-5-20251001",
     # Same model; TrustedRouter publishes it under this id, without the date.
     "trustedrouter": "anthropic/claude-haiku-4.5",
+    # MartLLM does not serve Claude; DeepSeek V3 takes response_format there.
+    "martllm": "deepseek/deepseek-chat",
     "gemini": "gemini-2.5-flash-lite",
 }
 
@@ -129,7 +132,7 @@ def _is_safe_model_name(model: str) -> bool:
     return bool(_MODEL_NAME_RE.match(model))
 
 
-# Display names for all seven provider slugs. The slugs themselves are lowercase
+# Display names for all eight provider slugs. The slugs themselves are lowercase
 # identifiers, and these sentences are read by users, so "OpenAI accepted the
 # key" beats "openai accepted the key". Mirrors AI_PROVIDER_LABELS in the
 # frontend's ConfigWizard, though that map still only covers the four remote
@@ -139,6 +142,7 @@ _PROVIDER_LABELS = {
     "openai": "OpenAI",
     "openrouter": "OpenRouter",
     "trustedrouter": "TrustedRouter",
+    "martllm": "MartLLM",
     "gemini": "Gemini",
     "ollama": "Ollama",
     "lmstudio": "LM Studio",
@@ -497,6 +501,12 @@ async def complete_json(
                 schema,
                 timeout,
                 extra_headers={"X-Title": "Engram"},
+            )
+    elif provider == "martllm":
+
+        def factory():
+            return _call_openai_compatible(
+                prompt, api_key, MARTLLM_API_URL, model, max_tokens, schema, timeout
             )
     elif provider == "gemini":
 

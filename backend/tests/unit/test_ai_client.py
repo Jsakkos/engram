@@ -168,6 +168,27 @@ class TestCompleteJsonTrustedRouter:
         assert set(mock.post.await_args.kwargs["headers"]) == {"Authorization", "Content-Type"}
 
 
+class TestCompleteJsonMartLLM:
+    @pytest.mark.asyncio
+    async def test_martllm_success(self):
+        from app.core.ai_client import complete_json
+
+        schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+        mock = _mock_httpx({"choices": [{"message": {"content": '{"ok": true}'}}]})
+        with patch("app.core.ai_client.httpx.AsyncClient", return_value=mock):
+            result = await complete_json(
+                prompt="x", schema=schema, provider="martllm", api_key="mart_x"
+            )
+
+        assert result == {"ok": True}
+        call = mock.post.await_args
+        assert call.args[0] == "https://api.martllm.com/v1/chat/completions"
+        assert call.kwargs["headers"]["Authorization"] == "Bearer mart_x"
+        body = call.kwargs["json"]
+        assert body["model"] == "deepseek/deepseek-chat"
+        assert body["response_format"] == {"type": "json_object"}
+
+
 class TestCompleteJsonGemini:
     @pytest.mark.asyncio
     async def test_gemini_success(self):
@@ -497,6 +518,7 @@ class TestClassifyProviderError:
             ("anthropic", "Anthropic"),
             ("openrouter", "OpenRouter"),
             ("trustedrouter", "TrustedRouter"),
+            ("martllm", "MartLLM"),
             ("gemini", "Gemini"),
         ],
     )
@@ -1111,6 +1133,7 @@ class TestLocalProviderVocabulary:
             "openai",
             "openrouter",
             "trustedrouter",
+            "martllm",
             "gemini",
         } <= KNOWN_PROVIDERS
         assert {"ollama", "lmstudio"} <= KNOWN_PROVIDERS

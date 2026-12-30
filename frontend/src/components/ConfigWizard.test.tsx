@@ -527,6 +527,25 @@ describe('ConfigWizard — local AI provider settings', () => {
         });
     });
 
+    it('offers MartLLM with its own key and model hints, and saves the choice', async () => {
+        await openAiAssistance();
+        await selectProvider('MartLLM');
+
+        const key = await screen.findByLabelText(/MartLLM API Key/i);
+        expect(key).toHaveAttribute('placeholder', 'mart_...');
+        expect(screen.getByLabelText('Model (optional)')).toHaveAttribute('placeholder', 'deepseek/deepseek-chat');
+
+        fireEvent.change(key, { target: { value: 'mart_new' } });
+        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+        const fetchMock = globalThis.fetch as unknown as Mock;
+        await waitFor(() => {
+            const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+            expect(put).toBeDefined();
+            expect(JSON.parse(put![1].body)).toMatchObject({ ai_provider: 'martllm', ai_api_key: 'mart_new' });
+        });
+    });
+
     it('does not offer the key saved for one provider to another one', async () => {
         mockApi({ ai_provider: 'openrouter', ai_api_key: '***' });
         await openAiAssistance();

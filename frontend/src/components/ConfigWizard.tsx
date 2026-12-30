@@ -84,6 +84,7 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
     openai: 'OpenAI',
     openrouter: 'OpenRouter',
     trustedrouter: 'TrustedRouter',
+    martllm: 'MartLLM',
     gemini: 'Google Gemini',
     ollama: 'Ollama',
     lmstudio: 'LM Studio',
@@ -94,6 +95,7 @@ const AI_KEY_PLACEHOLDERS: Record<string, string> = {
     openai: 'sk-...',
     openrouter: 'sk-or-...',
     trustedrouter: 'sk-tr-...',
+    martllm: 'mart_...',
     gemini: 'AIzaSy...',
 };
 
@@ -107,6 +109,7 @@ const AI_DEFAULT_MODELS: Record<string, string> = {
     openai: 'gpt-4o-mini',
     openrouter: 'anthropic/claude-haiku-4-5-20251001',
     trustedrouter: 'anthropic/claude-haiku-4.5',
+    martllm: 'deepseek/deepseek-chat',
     gemini: 'gemini-2.5-flash-lite',
 };
 
@@ -1762,6 +1765,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                             { value: 'openai', label: 'OpenAI' },
                                             { value: 'openrouter', label: 'OpenRouter' },
                                             { value: 'trustedrouter', label: 'TrustedRouter' },
+                                            { value: 'martllm', label: 'MartLLM' },
                                             { value: 'gemini', label: 'Google Gemini' },
                                             { value: 'ollama', label: 'Ollama (local)' },
                                             { value: 'lmstudio', label: 'LM Studio (local)' },
