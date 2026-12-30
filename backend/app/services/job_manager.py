@@ -5019,6 +5019,7 @@ class JobManager:
 
         Returns True when the job was sent to REVIEW_NEEDED (caller should stop).
         """
+        from app.core.analyst import MainFeatureDecision
         from app.services.config_service import get_config
 
         # job_id reaches this method from the /jobs/{job_id}/... review path param
@@ -5044,6 +5045,26 @@ class JobManager:
             )
 
         decision = await self._resolve_movie_feature(job, ripped_titles)
+
+        # TheDiscDB knows the picked title as bonus content (Extra, Featurette,
+        # Trailer, ...) and tagged no feature on the disc: a bonus disc, which
+        # takes the same review as one the movie's runtime gives away (#813).
+        # An untyped title ("") says nothing either way, so it stays the feature.
+        picked_type = next(
+            (m.title_type for m in discdb_maps if m.index == decision.feature_index), ""
+        )
+        if decision.feature_index is not None and picked_type not in ("", "Episode"):
+            decision = MainFeatureDecision(
+                feature_index=None,
+                candidate_indices=[t.title_index for t in ripped_titles],
+                needs_review=True,
+                no_feature=True,
+                review_reason=(
+                    f"TheDiscDB lists no main movie on this disc, and its longest title as "
+                    f"bonus content ({picked_type}). This looks like a bonus disc: "
+                    "file every title as an extra, or select the feature if it is here."
+                ),
+            )
 
         for dt in ripped_titles:
             if dt.title_index in decision.extra_indices:
