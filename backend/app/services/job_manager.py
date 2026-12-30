@@ -2788,8 +2788,7 @@ class JobManager:
 
         ``target`` is a contribution_correction.NewTarget.
         """
-        import re as _re
-
+        from app.core.episode_codes import extras_season, parse_episode_code
         from app.core.organizer import organize_tv_episode, organize_tv_extras
         from app.services.config_service import get_config
         from app.services.contribution_correction import ContributionCorrectionService
@@ -2840,14 +2839,16 @@ class JobManager:
                 title.is_extra = False
                 title.organized_to = str(result["final_path"])
             else:  # extra or discard — both land in Extras
-                season = job.detected_season
-                if season is None and title.matched_episode:
-                    m = _re.match(r"S(\d{1,2})E", title.matched_episode)
-                    season = int(m.group(1)) if m else 1
+                codes = [title.matched_episode]
+                if not parse_episode_code(title.matched_episode):
+                    rows = await session.execute(
+                        select(DiscTitle.matched_episode).where(DiscTitle.job_id == job_id)
+                    )
+                    codes = rows.scalars().all()
                 result = organize_tv_extras(
                     current,
                     show,
-                    season or 1,
+                    extras_season(job.detected_season, codes),
                     library_path=library_tv_path,
                     disc_number=job.disc_number or 1,
                     title_index=title.title_index,

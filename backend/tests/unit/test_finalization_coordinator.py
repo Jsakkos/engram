@@ -340,6 +340,44 @@ class TestFinalizeDiscJob:
         assert len(organized) == 1, f"expected the extra under Extras/, got {organized}"
         assert job.state == JobState.COMPLETED
 
+    @pytest.mark.parametrize("detected_season", [0, None])
+    @pytest.mark.parametrize("path", ["finalize", "review", "process_matched"])
+    async def test_a_specials_disc_files_its_extras_under_season_zero(
+        self, tmp_path, monkeypatch, detected_season, path
+    ):
+        from app.models import AppConfig
+
+        tv_lib = tmp_path / "TV"
+        tv_lib.mkdir()
+        fake_config = AppConfig(library_tv_path=str(tv_lib))
+        monkeypatch.setattr("app.services.config_service.get_config_sync", lambda: fake_config)
+
+        special = tmp_path / "show_t00.mkv"
+        extra = tmp_path / "show_t01.mkv"
+        special.write_text("")
+        extra.write_text("")
+        job_id = await _seed_job(
+            [
+                (0, "S00E01", str(special), TitleState.MATCHED),
+                (1, "extra", str(extra), TitleState.MATCHED),
+            ],
+            staging=str(tmp_path),
+            detected_season=detected_season,
+            state=JobState.MATCHING if path == "finalize" else JobState.REVIEW_NEEDED,
+        )
+
+        coord = _make_coord()
+        if path == "finalize":
+            await coord.finalize_disc_job(job_id)
+        elif path == "review":
+            _, titles = await _load(job_id)
+            await coord.apply_review(job_id, titles[1].id, episode_code="extra")
+        else:
+            await coord.process_matched_titles(job_id)
+
+        extras = [p.parent.parent.name for p in tv_lib.rglob("Extras/*.mkv")]
+        assert extras == ["Season 00"]
+
     async def test_multiple_extras_organize_without_false_conflict(self, tmp_path, monkeypatch):
         """Several ``"extra"``-tagged MATCHED titles share the synthetic "extra"
         code but are NOT an episode collision: each must organize to a distinct
