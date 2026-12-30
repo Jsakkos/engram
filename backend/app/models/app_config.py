@@ -209,7 +209,7 @@ class AppConfig(SQLModel, table=True):
 
     # AI-powered disc identification
     ai_identification_enabled: bool = False  # Enable AI-powered title resolution
-    # "anthropic" | "openai" | "openrouter" | "gemini" | "ollama" | "lmstudio"
+    # "anthropic" | "openai" | "openrouter" | "trustedrouter" | "gemini" | "ollama" | "lmstudio"
     ai_provider: str = "anthropic"
     ai_api_key: str = ""  # API key for the selected provider
     # Optional model override; "" means "use ai_client.DEFAULT_MODELS[provider]".

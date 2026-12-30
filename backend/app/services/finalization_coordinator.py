@@ -14,7 +14,11 @@ from types import SimpleNamespace
 from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
-from app.core.episode_codes import canonical_assignment_code, normalize_episode_code
+from app.core.episode_codes import (
+    canonical_assignment_code,
+    extras_season,
+    normalize_episode_code,
+)
 from app.core.errors import OrganizationError
 from app.core.joined_episodes import is_episode_part
 from app.core.languages import language_name
@@ -1527,7 +1531,7 @@ class FinalizationCoordinator:
             _staging_path = job.staging_path
             _detected_title = job.detected_title
             _volume_label = job.volume_label
-            _detected_season = job.detected_season
+            _extras_season = extras_season(job.detected_season, [t.matched_episode for t in titles])
             _disc_number = job.disc_number
 
             # Capture the MATCHED winners as plain values so the blocking move loop
@@ -1634,7 +1638,7 @@ class FinalizationCoordinator:
                     organize_tv_extras,
                     source_file,
                     _detected_title or _volume_label,
-                    _detected_season or 1,
+                    _extras_season,
                     library_path=_lib_path,
                     disc_number=_disc_number or 1,
                     extra_index=extra_index,
@@ -2501,6 +2505,9 @@ class FinalizationCoordinator:
         missing_files: list[str] = []
 
         extra_index = 1
+        _extras_season = extras_season(
+            job.detected_season, [t.matched_episode for t in resolved_titles]
+        )
         for disc_title in resolved_titles:
             if disc_title.output_filename and disc_title.matched_episode != "skip":
                 # Skip already-organized titles
@@ -2521,7 +2528,7 @@ class FinalizationCoordinator:
                             organize_tv_extras,
                             source_file,
                             job.detected_title or job.volume_label,
-                            job.detected_season or 1,
+                            _extras_season,
                             library_path=_lib_path,
                             disc_number=job.disc_number or 1,
                             extra_index=extra_index,
@@ -2749,6 +2756,11 @@ class FinalizationCoordinator:
             conflict_count = 0
             failure_count = 0
             extra_index = 1
+            # Every title votes, including episodes an earlier sweep filed.
+            codes = await session.execute(
+                select(DiscTitle.matched_episode).where(DiscTitle.job_id == job_id)
+            )
+            _extras_season = extras_season(job.detected_season, codes.scalars().all())
 
             for disc_title in matched_titles:
                 if not disc_title.output_filename:
@@ -2770,7 +2782,7 @@ class FinalizationCoordinator:
                         organize_tv_extras,
                         source_file,
                         job.detected_title or job.volume_label,
-                        job.detected_season or 1,
+                        _extras_season,
                         library_path=_lib_path,
                         disc_number=job.disc_number or 1,
                         extra_index=extra_index,

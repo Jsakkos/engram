@@ -212,7 +212,7 @@ The three `analyst_tv_*` thresholds also decide whether a disc is a TV disc at a
 | Field | Description | Notes |
 |-------|-------------|-------|
 | `ai_identification_enabled` | Enable AI-assisted disc title resolution | Requires `ai_provider`, plus `ai_api_key` for a hosted provider |
-| `ai_provider` | AI provider to use | Hosted: `anthropic`, `openai`, `openrouter`, `gemini`. Local: `ollama`, `lmstudio` |
+| `ai_provider` | AI provider to use | Hosted: `anthropic`, `openai`, `openrouter`, `trustedrouter`, `gemini`. Local: `ollama`, `lmstudio` |
 | `ai_api_key` | API key for the selected provider | Redacted in API responses. Not needed for a local provider |
 | `ai_model` | Model override | Blank uses Engram's default for the provider. Set this when your key has no access to that default. **Required** for a local provider, which has no default |
 | `ai_local_base_url` | Address of a local AI server | Local providers only. Blank uses the provider's conventional port |

@@ -12,6 +12,7 @@ import pytest
 from app.core.episode_codes import (
     canonical_assignment_code,
     episode_parts,
+    extras_season,
     first_episode,
     format_episode_code,
     is_multi_episode,
@@ -155,3 +156,19 @@ class TestCanonicalAssignmentCode:
     def test_malformed_codes_are_rejected(self, code):
         with pytest.raises(ValueError):
             canonical_assignment_code(code)
+
+
+@pytest.mark.parametrize(
+    ("detected", "codes", "expected"),
+    [
+        (0, ["S01E01"], 0),
+        (2, [], 2),
+        (None, ["S00E01", "extra", None], 0),
+        (None, ["S03E01-E02", "S03E03"], 3),
+        (None, ["S01E01", "S02E01"], 1),
+        (None, ["S00E01", "S02E01", "S02E02"], 2),
+        (None, ["extra"], 1),
+    ],
+)
+def test_extras_season(detected, codes, expected):
+    assert extras_season(detected, codes) == expected

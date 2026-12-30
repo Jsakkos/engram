@@ -12,6 +12,7 @@ or *explicitly* reduced to its first part — never silently truncated.
 """
 
 import re
+from collections.abc import Iterable
 
 # Full-code form: a season, a first episode, and any number of "-E07"/"E07" tails.
 # Anchored — a bare prefix match is exactly the silent-truncation bug this module
@@ -48,6 +49,20 @@ def parse_episode_code(code: str | None) -> tuple[int, list[int]] | None:
     if not episodes:
         return None
     return season, episodes
+
+
+def extras_season(detected_season: int | None, codes: Iterable[str | None]) -> int:
+    """The season a disc's extras are filed under.
+
+    The disc's own season, else the one season its episodes agree on, else 1.
+    Season 0 is a real season (specials), never "unknown", but a special among
+    a season's episodes does not disagree with them.
+    """
+    if detected_season is not None:
+        return detected_season
+    seasons = {parsed[0] for code in codes if (parsed := parse_episode_code(code))}
+    seasons = seasons - {0} or seasons
+    return seasons.pop() if len(seasons) == 1 else 1
 
 
 def format_episode_code(season: int, episodes: list[int] | tuple[int, ...]) -> str:
