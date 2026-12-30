@@ -35,7 +35,7 @@ DEFAULT_MODELS = {
     # Same model; TrustedRouter publishes it under this id, without the date.
     "trustedrouter": "anthropic/claude-haiku-4.5",
     # MartLLM does not serve Claude; DeepSeek V3 takes response_format there.
-    "martllm": "deepseek/deepseek-chat",
+    "martllm": "google/gemini-3.1-flash-lite",
     "gemini": "gemini-2.5-flash-lite",
 }
 
@@ -135,8 +135,7 @@ def _is_safe_model_name(model: str) -> bool:
 # Display names for all eight provider slugs. The slugs themselves are lowercase
 # identifiers, and these sentences are read by users, so "OpenAI accepted the
 # key" beats "openai accepted the key". Mirrors AI_PROVIDER_LABELS in the
-# frontend's ConfigWizard, though that map still only covers the four remote
-# providers until a later task adds the two local ones there.
+# frontend's ConfigWizard.
 _PROVIDER_LABELS = {
     "anthropic": "Anthropic",
     "openai": "OpenAI",
@@ -263,7 +262,7 @@ def _classify_status(provider: str, exc: httpx.HTTPStatusError) -> ProviderError
     except Exception:  # noqa: BLE001 — a body we cannot read must not mask the status
         body = ""
 
-    # OpenRouter and TrustedRouter signal exhausted credit with 402, unlike OpenAI's 429.
+    # OpenRouter, TrustedRouter and MartLLM signal exhausted credit with 402, unlike OpenAI's 429.
     if status == 402:
         return "no_credits"
     if status in (401, 403):

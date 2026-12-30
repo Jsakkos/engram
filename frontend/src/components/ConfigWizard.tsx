@@ -99,6 +99,12 @@ const AI_KEY_PLACEHOLDERS: Record<string, string> = {
     gemini: 'AIzaSy...',
 };
 
+// Key formats a provider still accepts besides the one in its placeholder.
+// MartLLM keys made before 2026-12-17 start with ull_ and stay valid.
+const AI_KEY_OLDER_PREFIXES: Record<string, string[]> = {
+    martllm: ['ull_'],
+};
+
 // Shown as the model-field placeholder so the user can see what they are
 // overriding. Mirrors DEFAULT_MODELS in backend/app/core/ai_client.py — the
 // backend is authoritative, this is a label only. The local providers are
@@ -109,7 +115,7 @@ const AI_DEFAULT_MODELS: Record<string, string> = {
     openai: 'gpt-4o-mini',
     openrouter: 'anthropic/claude-haiku-4-5-20251001',
     trustedrouter: 'anthropic/claude-haiku-4.5',
-    martllm: 'deepseek/deepseek-chat',
+    martllm: 'google/gemini-3.1-flash-lite',
     gemini: 'gemini-2.5-flash-lite',
 };
 
@@ -932,7 +938,8 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
         // wrong-provider key is the common mistake after switching providers.
         // Local providers have no key at all, so the hint does not apply.
         const expectedPrefix = local ? '' : AI_KEY_PLACEHOLDERS[config.aiProvider]?.replace('...', '');
-        if (key && expectedPrefix && !key.startsWith(expectedPrefix)) {
+        const olderPrefixes = AI_KEY_OLDER_PREFIXES[config.aiProvider] ?? [];
+        if (key && expectedPrefix && !key.startsWith(expectedPrefix) && !olderPrefixes.some(p => key.startsWith(p))) {
             setAiValidation({
                 status: 'invalid',
                 error: `That does not look like a ${AI_PROVIDER_LABELS[config.aiProvider] || config.aiProvider} key (expected it to start with "${expectedPrefix}")`,

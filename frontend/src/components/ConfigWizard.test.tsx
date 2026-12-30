@@ -533,7 +533,7 @@ describe('ConfigWizard — local AI provider settings', () => {
 
         const key = await screen.findByLabelText(/MartLLM API Key/i);
         expect(key).toHaveAttribute('placeholder', 'mart_...');
-        expect(screen.getByLabelText('Model (optional)')).toHaveAttribute('placeholder', 'deepseek/deepseek-chat');
+        expect(screen.getByLabelText('Model (optional)')).toHaveAttribute('placeholder', 'google/gemini-3.1-flash-lite');
 
         fireEvent.change(key, { target: { value: 'mart_new' } });
         fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
@@ -544,6 +544,24 @@ describe('ConfigWizard — local AI provider settings', () => {
             expect(put).toBeDefined();
             expect(JSON.parse(put![1].body)).toMatchObject({ ai_provider: 'martllm', ai_api_key: 'mart_new' });
         });
+    });
+
+    it('accepts an older ull_ MartLLM key for Test Connection and still flags a wrong-provider key', async () => {
+        await openAiAssistance();
+        await selectProvider('MartLLM');
+        const key = await screen.findByLabelText(/MartLLM API Key/i);
+        const fetchMock = globalThis.fetch as unknown as Mock;
+        const validateCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/validate/ai'));
+
+        fireEvent.change(key, { target: { value: 'sk-or-wrong' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+        expect(await screen.findByText(/does not look like a MartLLM key/i)).toBeInTheDocument();
+        expect(validateCalls()).toHaveLength(0);
+
+        fireEvent.change(key, { target: { value: 'ull_older' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+        await waitFor(() => expect(validateCalls()).toHaveLength(1));
+        expect(JSON.parse(validateCalls()[0][1].body)).toMatchObject({ provider: 'martllm', api_key: 'ull_older' });
     });
 
     it('does not offer the key saved for one provider to another one', async () => {

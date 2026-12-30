@@ -7,7 +7,7 @@ All notable changes to Engram will be documented in this file.
 ### Added
 
 - **TrustedRouter** is available as an AI provider for title resolution and episode matching, next to OpenRouter. Pick it in Settings > Data Sharing > AI assistance and paste its key. Leave **Model** blank for the default, `anthropic/claude-haiku-4.5`, or enter any chat model id from its list.
-- **MartLLM** is available as an AI provider for title resolution and episode matching. Pick it in Settings > Data Sharing > AI assistance and paste a key from [martllm.com](https://martllm.com/signup?ref=agent:engram&next=/dashboard/keys). Leave **Model** blank for the default, `deepseek/deepseek-chat`, or enter any chat model id from <https://api.martllm.com/v1/models>.
+- **MartLLM** is available as an AI provider for title resolution and episode matching. Pick it in Settings > Data Sharing > AI assistance and paste a key from <https://martllm.com>. Leave **Model** blank for the default, `google/gemini-3.1-flash-lite`, or enter any chat model id from <https://api.martllm.com/v1/models> (#1027, thanks @al-global-tech!).
 
 ### Fixed
 

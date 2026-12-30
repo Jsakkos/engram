@@ -64,6 +64,8 @@ use it from another device.
 
 Anthropic, OpenAI, OpenRouter, TrustedRouter, and MartLLM also work and remain useful for [AI-powered title resolution](../getting-started/configuration.md), so you don't need to switch providers if you've already configured one of those.
 
+MartLLM is a marketplace: it passes each request to one of the third-party providers that serve the model you picked, and that provider receives the prompt (the episode transcript and the TMDB synopses) under its own terms. MartLLM does not train on requests and does not keep prompt text for new keys.
+
 ## Accuracy expectations
 
 The LLM matcher relies on the distinctiveness of TMDB synopses, so accuracy varies sharply by show type.

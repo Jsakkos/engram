@@ -185,7 +185,7 @@ class TestCompleteJsonMartLLM:
         assert call.args[0] == "https://api.martllm.com/v1/chat/completions"
         assert call.kwargs["headers"]["Authorization"] == "Bearer mart_x"
         body = call.kwargs["json"]
-        assert body["model"] == "deepseek/deepseek-chat"
+        assert body["model"] == "google/gemini-3.1-flash-lite"
         assert body["response_format"] == {"type": "json_object"}
 
 
@@ -454,6 +454,9 @@ class TestClassifyProviderError:
             ("openai", 401, '{"error":{"code":"invalid_api_key"}}', "bad_key"),
             ("openai", 404, '{"error":{"code":"model_not_found"}}', "model_unavailable"),
             ("openrouter", 402, '{"error":{"message":"Insufficient credits"}}', "no_credits"),
+            ("martllm", 402, '{"error":{"code":"insufficient_credits","type":"insufficient_quota"}}', "no_credits"),
+            ("martllm", 402, '{"error":{"code":"key_spend_cap_exceeded","type":"insufficient_quota"}}', "no_credits"),
+            ("martllm", 429, '{"error":{"type":"rate_limit_error"}}', "rate_limited"),
             ("anthropic", 401, '{"error":{"type":"authentication_error"}}', "bad_key"),
             ("anthropic", 429, '{"error":{"type":"rate_limit_error"}}', "rate_limited"),
             ("gemini", 429, '{"error":{"status":"RESOURCE_EXHAUSTED"}}', "rate_limited"),
