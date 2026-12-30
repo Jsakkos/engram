@@ -1023,6 +1023,23 @@ class TestSeasonPinning:
             await session.refresh(job)
             assert job.detected_season == 3
 
+    async def test_a_special_does_not_block_the_pin(self, monkeypatch):
+        coord = _make_coord()
+        monkeypatch.setattr(ws_manager, "broadcast_job_update", AsyncMock())
+
+        async with _unit_session_factory() as session:
+            job = await _seed_pin_job(
+                session,
+                [
+                    (TitleState.MATCHED, "S00E01"),
+                    (TitleState.MATCHED, "S03E01"),
+                    (TitleState.MATCHED, "S03E02"),
+                ],
+            )
+            await coord._maybe_pin_converged_season(session, job.id)
+            await session.refresh(job)
+            assert job.detected_season == 3
+
     async def test_matched_disagreement_blocks_pin(self, monkeypatch):
         coord = _make_coord()
         broadcast = AsyncMock()
