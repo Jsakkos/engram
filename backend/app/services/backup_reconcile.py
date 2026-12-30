@@ -33,6 +33,12 @@ a different title. Instead the ``(source_filename, segment_map)`` pair is the
 only hashed part of the key, and duration is checked with an explicit
 ``abs(a - b) <= tolerance`` against each candidate that shares that pair.
 
+**Duplicate playlists.** A Blu-ray often lists the same clips under two
+playlists. MakeMKV keeps the first one it reads and skips the other, and a
+folder can list its files in another order than the disc does, so the backup
+scan may name the twin. A stored title whose name is missing therefore also
+matches a backup title with the same segments, duration and exact size.
+
 **Not ``output_index``.** ``DiscTitle.output_index`` is the disc-native ``_tNN``
 number and is a better *rip target* than ``title_index`` (see
 ``ripping_helpers.expected_native_index``), but it is a poor *identity* signal
@@ -92,6 +98,19 @@ def _identity_key(source_filename: str | None, segment_map: str | None) -> tuple
 
 def _same_duration(a: int, b: int) -> bool:
     return abs(a - b) <= _DURATION_TOLERANCE_S
+
+
+def _is_duplicate_playlist(db: Any, sc: Any) -> bool:
+    """True when ``sc`` is the same content as ``db`` under another playlist name."""
+    segments = (db.segment_map or "").strip()
+    size = db.file_size_bytes or 0
+    return (
+        size > 0
+        and size == (getattr(sc, "size_bytes", None) or 0)
+        and segments != ""
+        and segments == (getattr(sc, "segment_map", None) or "").strip()
+        and _same_duration(db.duration_seconds, sc.duration_seconds)
+    )
 
 
 def _is_identical(db_titles: list[Any], scanned_titles: list[Any]) -> bool:
@@ -200,6 +219,8 @@ def reconcile_titles(db_titles: list[Any], scanned_titles: list[Any]) -> Reconci
             for sc in buckets.get(key, [])
             if _same_duration(db.duration_seconds, sc.duration_seconds)
         ]
+        if not candidates:
+            candidates = [sc for sc in scanned_titles if _is_duplicate_playlist(db, sc)]
         if not candidates:
             return ReconcileResult(
                 ReconcileOutcome.AMBIGUOUS,
