@@ -103,6 +103,21 @@ class AppConfig(SQLModel, table=True):
     analyst_tv_min_duration: int = 18 * 60  # 18 minutes minimum for TV episodes
     analyst_tv_max_duration: int = 70 * 60  # 70 minutes maximum for TV episodes
     analyst_movie_dominance_threshold: float = 0.6  # 60% threshold for movie detection
+    # A lone title at least this long, on a disc named after a TMDB series, is
+    # taken for joined episodes rather than a movie.
+    analyst_joined_episodes_min_duration: int = Field(
+        default=3 * 60 * 60, sa_column_kwargs={"server_default": text("10800")}
+    )
+
+    # Splitting a title of joined episodes. How long an episode may be, and how
+    # much the episodes may differ, are the analyst_tv_* thresholds above.
+    split_joined_episodes: bool = Field(
+        default=True, sa_column_kwargs={"server_default": text("1")}
+    )
+    split_min_title_duration: int = Field(  # a shorter title is never split
+        default=70 * 60, sa_column_kwargs={"server_default": text("4200")}
+    )
+    split_min_episodes: int = Field(default=3, sa_column_kwargs={"server_default": text("3")})
 
     # Ripping Coordination
     ripping_file_poll_interval: float = 5.0  # Seconds between file readiness checks

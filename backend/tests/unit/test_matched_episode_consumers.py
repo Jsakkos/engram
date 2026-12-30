@@ -20,6 +20,7 @@ CLASSIFIED = {
     # Uses the stored code as the output number; correct in either namespace.
     "core/organizer.py": "display-safe",
     "core/discord_notifier.py": "display-safe",
+    # Counts on from a stored number to suggest the next; a person confirms it.
     "services/job_manager.py": "display-safe",
     # The parser itself.
     "core/episode_codes.py": "parser",

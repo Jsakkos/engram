@@ -6,10 +6,12 @@ All notable changes to Engram will be documented in this file.
 
 ### Added
 
+- A TV DVD that holds its episodes joined in one long title, with a chapter group per episode, is now split into one file per episode without re-encoding. The episodes wait in review, numbered by their order on the disc and counting on from the set's earlier discs, for you to confirm. A disc like this no longer asks whether it is a show or a film. The limits are settings (`split_joined_episodes`, `split_min_title_duration`, `split_min_episodes`, `analyst_joined_episodes_min_duration`).
 - **TrustedRouter** is available as an AI provider for title resolution and episode matching, next to OpenRouter. Pick it in Settings > Data Sharing > AI assistance and paste its key. Leave **Model** blank for the default, `anthropic/claude-haiku-4.5`, or enter any chat model id from its list.
 
 ### Fixed
 
+- A disc labelled like `SHOW_DISC_1_XYZ`, whose full name TMDB does not know, is looked up as "Show" before "Xyz", which could match an unrelated film. A disc holding one title of three hours or more, named after a TMDB series, is now ripped as TV with its episodes joined, and asks you to confirm, instead of being taken for a movie.
 - After switching the AI provider in Settings, the key saved for the previous provider no longer shows as saved, and **Test Connection** no longer sends it to the new provider (#547).
 - With backups on, discs of one set that were identified as the same thing (a box set taken for one movie, say) no longer share a backup folder, as long as their fingerprints or volume labels differ. The second disc used to take the first one's backup as its own and be ejected without being copied. It now gets a folder of its own, named after its volume label.
 - The naming preview in Settings now shows an unpadded season folder such as `Season {season}` as `Season 1`, not the raw placeholder. A season folder format the organizer would reject previews as the `Season 01` it falls back to. Files on disk were always named correctly (#994).
