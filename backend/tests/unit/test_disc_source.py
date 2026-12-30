@@ -221,3 +221,29 @@ class TestStr:
         # str() is for humans reading logs, so it shows what the user picked;
         # makemkv_arg is what the subprocess needs.
         assert str(DiscSource.parse("iso:/b/x.iso")) == "iso:/b/x.iso"
+
+
+class TestBackupImage:
+    """A DVD's backup folder holds one ISO, which MakeMKV must be pointed at."""
+
+    def test_a_folder_holding_one_iso_is_read_through_it(self, tmp_path):
+        (tmp_path / "Movie.iso").write_bytes(b"x")
+        s = DiscSource.for_backup(tmp_path)
+        assert s.makemkv_arg == f"file:{tmp_path / 'Movie.iso'}"
+        assert s.spec == f"file:{tmp_path}"
+
+    @pytest.mark.parametrize("structure", ["BDMV", "VIDEO_TS"])
+    def test_a_disc_structure_wins_over_an_iso_beside_it(self, tmp_path, structure):
+        (tmp_path / structure).mkdir()
+        (tmp_path / "extra.iso").write_bytes(b"x")
+        assert DiscSource.for_backup(tmp_path).makemkv_arg == f"file:{tmp_path}"
+
+    def test_no_image_or_several_leave_the_folder_as_the_source(self, tmp_path):
+        assert DiscSource.for_backup(tmp_path).makemkv_arg == f"file:{tmp_path}"
+        (tmp_path / "a.iso").write_bytes(b"x")
+        (tmp_path / "b.iso").write_bytes(b"x")
+        assert DiscSource.for_backup(tmp_path).makemkv_arg == f"file:{tmp_path}"
+
+    def test_a_missing_folder_is_left_to_makemkv_to_report(self, tmp_path):
+        gone = tmp_path / "gone"
+        assert DiscSource.for_backup(gone).makemkv_arg == f"file:{gone}"
