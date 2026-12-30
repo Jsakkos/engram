@@ -14,8 +14,13 @@ from types import SimpleNamespace
 from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
-from app.core.episode_codes import canonical_assignment_code, normalize_episode_code
+from app.core.episode_codes import (
+    canonical_assignment_code,
+    extras_season,
+    normalize_episode_code,
+)
 from app.core.errors import OrganizationError
+from app.core.joined_episodes import is_episode_part
 from app.core.languages import language_name
 from app.core.organizer import check_library_writable
 from app.core.security import sanitize_log_value
@@ -78,6 +83,69 @@ def _language_review_summary(titles) -> str | None:
     verb = "has" if len(refused) == 1 else "have"
     languages = f" ({', '.join(names)})" if names else ""
     return f"{len(refused)} {verb} no English audio{languages}."
+
+
+def _matched_candidates(titles) -> list:
+    """The episode tracks the matcher was given: not a joined title or its parts."""
+    return [
+        t
+        for t in titles
+        if t.is_selected
+        and not t.is_extra
+        and not is_episode_part(t)
+        and not _title_details(t).get("split_failed")
+    ]
+
+
+def _is_unconfirmed_part(title) -> bool:
+    """A split episode whose number is still only suggested by the disc's order."""
+    return (
+        is_episode_part(title) and title.state == TitleState.REVIEW and title.match_confidence < 1
+    )
+
+
+SPLIT_FROM = "split from a long title"
+
+
+def split_review_summary(job, titles) -> str | None:
+    """One review-reason sentence for a joined title that was split, or was not."""
+    failed = [
+        d["reason"]
+        for t in titles
+        if t.state == TitleState.REVIEW and t.match_confidence < 1
+        if (d := _title_details(t)).get("split_failed") and d.get("reason")
+    ]
+    if failed:
+        return " ".join(failed)
+    parts = [t for t in titles if _is_unconfirmed_part(t)]
+    if not parts:
+        return None
+    saved = any(
+        is_episode_part(t)
+        and t.match_confidence >= 1
+        and t.matched_episode not in ("skip", "extra")
+        for t in titles
+    )
+    if any(t.matched_episode is None for t in parts):
+        if saved:
+            return f'Some episodes {SPLIT_FROM} have no number: pick it, then press "Save".'
+        first = "the first one's number"
+        if job.detected_season is None:
+            first = f"the season and {first}"
+        return (
+            f"{len(parts)} episodes were {SPLIT_FROM}. Where disc {job.disc_number} starts in "
+            f'the season is not known: pick {first} and press "Save". The others are then '
+            "numbered in order for you to check."
+        )
+    if saved:
+        return (
+            f"{len(parts)} more episodes {SPLIT_FROM} are numbered by their order. "
+            'Check the numbers, then press "Save".'
+        )
+    return (
+        f"{len(parts)} episodes were {SPLIT_FROM} and numbered by their order, as disc "
+        f'{job.disc_number} of the set. Check the numbers, then press "Save".'
+    )
 
 
 def _ordering_for_title(match_details, ordering: str, namespace: str | None = None) -> str:
@@ -152,7 +220,7 @@ def _detect_wrong_season(job, titles) -> bool:
     if job.subtitle_status not in ("completed", "partial"):
         return False
 
-    episode_candidates = [t for t in titles if t.is_selected and not t.is_extra]
+    episode_candidates = _matched_candidates(titles)
     if len(episode_candidates) < 2:
         return False
     if not all(t.matched_episode is None for t in episode_candidates):
@@ -201,7 +269,7 @@ def _detect_wrong_show(job, titles) -> dict | None:
         return None
 
     # Episode-candidate titles = the selected, non-extra tracks we tried to match.
-    episode_candidates = [t for t in titles if t.is_selected and not t.is_extra]
+    episode_candidates = _matched_candidates(titles)
     if len(episode_candidates) < 2:
         return None
     if not all(t.matched_episode is None for t in episode_candidates):
@@ -252,7 +320,7 @@ def _no_reference_subtitles(job, titles) -> bool:
         return False
     if job.subtitle_status in ("completed", "partial"):
         return False
-    episode_candidates = [t for t in titles if t.is_selected and not t.is_extra]
+    episode_candidates = _matched_candidates(titles)
     return bool(episode_candidates) and all(t.matched_episode is None for t in episode_candidates)
 
 
@@ -783,7 +851,7 @@ class FinalizationCoordinator:
         session.add(job)
         await session.commit()
 
-        candidates = [t for t in titles if t.is_selected and not t.is_extra]
+        candidates = _matched_candidates(titles)
         dispatched: list[int] = []
         for t in candidates:
             try:
@@ -1242,6 +1310,7 @@ class FinalizationCoordinator:
             language_note = _language_review_summary(matchable)
             if language_note:
                 reason = f"{reason}. {language_note}"
+            reason = split_review_summary(job, matchable) or reason
             await self._park_in_review(session, job, reason)
         elif has_matched:
             try:
@@ -1462,7 +1531,7 @@ class FinalizationCoordinator:
             _staging_path = job.staging_path
             _detected_title = job.detected_title
             _volume_label = job.volume_label
-            _detected_season = job.detected_season
+            _extras_season = extras_season(job.detected_season, [t.matched_episode for t in titles])
             _disc_number = job.disc_number
 
             # Capture the MATCHED winners as plain values so the blocking move loop
@@ -1569,7 +1638,7 @@ class FinalizationCoordinator:
                     organize_tv_extras,
                     source_file,
                     _detected_title or _volume_label,
-                    _detected_season or 1,
+                    _extras_season,
                     library_path=_lib_path,
                     disc_number=_disc_number or 1,
                     extra_index=extra_index,
@@ -2381,13 +2450,16 @@ class FinalizationCoordinator:
         result = await session.execute(
             select(DiscTitle).where(
                 DiscTitle.job_id == job_id,
-                DiscTitle.matched_episode.is_(None),
                 DiscTitle.state.notin_(
                     [TitleState.COMPLETED, TitleState.FAILED, TitleState.SKIPPED]
                 ),
             )
         )
-        unresolved = result.scalars().all()
+        unresolved = [
+            t
+            for t in result.scalars().all()
+            if t.matched_episode is None or _is_unconfirmed_part(t)
+        ]
 
         if unresolved:
             await session.commit()
@@ -2433,6 +2505,9 @@ class FinalizationCoordinator:
         missing_files: list[str] = []
 
         extra_index = 1
+        _extras_season = extras_season(
+            job.detected_season, [t.matched_episode for t in resolved_titles]
+        )
         for disc_title in resolved_titles:
             if disc_title.output_filename and disc_title.matched_episode != "skip":
                 # Skip already-organized titles
@@ -2453,7 +2528,7 @@ class FinalizationCoordinator:
                             organize_tv_extras,
                             source_file,
                             job.detected_title or job.volume_label,
-                            job.detected_season or 1,
+                            _extras_season,
                             library_path=_lib_path,
                             disc_number=job.disc_number or 1,
                             extra_index=extra_index,
@@ -2670,7 +2745,7 @@ class FinalizationCoordinator:
                     ),
                 )
             )
-            matched_titles = result.scalars().all()
+            matched_titles = [t for t in result.scalars().all() if not _is_unconfirmed_part(t)]
 
             # Resolve output ordering once for this sweep (#200); filename-only projection.
             ordering, ordering_group_id = await resolve_show_ordering(job.tmdb_id, session)
@@ -2681,6 +2756,11 @@ class FinalizationCoordinator:
             conflict_count = 0
             failure_count = 0
             extra_index = 1
+            # Every title votes, including episodes an earlier sweep filed.
+            codes = await session.execute(
+                select(DiscTitle.matched_episode).where(DiscTitle.job_id == job_id)
+            )
+            _extras_season = extras_season(job.detected_season, codes.scalars().all())
 
             for disc_title in matched_titles:
                 if not disc_title.output_filename:
@@ -2702,7 +2782,7 @@ class FinalizationCoordinator:
                         organize_tv_extras,
                         source_file,
                         job.detected_title or job.volume_label,
-                        job.detected_season or 1,
+                        _extras_season,
                         library_path=_lib_path,
                         disc_number=job.disc_number or 1,
                         extra_index=extra_index,
@@ -2800,10 +2880,13 @@ class FinalizationCoordinator:
                     DiscTitle.state.not_in(
                         [TitleState.COMPLETED, TitleState.FAILED, TitleState.SKIPPED]
                     ),
-                    DiscTitle.matched_episode.is_(None),
                 )
             )
-            unresolved = unresolved_result.scalars().all()
+            unresolved = [
+                t
+                for t in unresolved_result.scalars().all()
+                if t.matched_episode is None or _is_unconfirmed_part(t)
+            ]
 
             # A title whose move failed still has a matched_episode, so the
             # "unresolved" query above cannot see it. Without failure_count the

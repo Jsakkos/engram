@@ -42,6 +42,27 @@ class TestReconcileBackupLocation:
         assert (expected / "backup.mkv").exists()
         assert not old_dir.exists()
 
+    def test_a_folder_beside_another_disc_stays_put(self, tmp_path):
+        """The other disc may still be copying, so its name is not free to take."""
+        current = tmp_path / "TV" / "Show" / "Season 01" / "Disc 1 - SET_DISC_2"
+        current.mkdir(parents=True)
+        (current / "disc.iso").write_text("data")
+        job = _job(
+            volume_label="SET_DISC_2",
+            content_type=ContentType.TV,
+            tmdb_name="Show",
+            detected_season=1,
+            disc_number=1,
+            backup_path=str(current),
+        )
+
+        assert reconcile_backup_location(job, _config(backup_path=str(tmp_path))) is None
+        assert current.is_dir()
+
+        job.disc_number = 2
+        moved = reconcile_backup_location(job, _config(backup_path=str(tmp_path)))
+        assert moved == current.with_name("Disc 2")
+
     def test_noop_when_destination_matches(self, tmp_path):
         root = tmp_path
         dest_dir = root / "TV" / "Correct Show" / "Season 01" / "Disc 1"

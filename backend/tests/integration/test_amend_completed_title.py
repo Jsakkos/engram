@@ -112,6 +112,43 @@ async def test_amend_to_extra_moves_file_and_clears_episode(tmp_path, monkeypatc
         assert job.state == JobState.COMPLETED
 
 
+@pytest.mark.parametrize("season", [0, 3])
+async def test_amending_an_extra_keeps_the_season_of_the_discs_episodes(
+    tmp_path, monkeypatch, season
+):
+    """With no season on the job, an extra follows the disc's episodes, not Season 01."""
+    from app.models.app_config import AppConfig
+    from app.services import config_service
+
+    job_id, title_id, lib = await _seed_completed_tv(tmp_path)
+    async with async_session() as session:
+        job = await session.get(DiscJob, job_id)
+        job.detected_season = None
+        title = await session.get(DiscTitle, title_id)
+        title.matched_episode = "extra"
+        title.is_extra = True
+        session.add(
+            DiscTitle(
+                job_id=job_id,
+                title_index=1,
+                duration_seconds=2800,
+                matched_episode=f"S{season:02d}E01",
+                state=TitleState.COMPLETED,
+            )
+        )
+        await session.commit()
+
+    cfg = AppConfig(library_tv_path=str(lib))
+    monkeypatch.setattr(config_service, "get_config", AsyncMock(return_value=cfg))
+    monkeypatch.setattr(config_service, "get_config_sync", lambda: cfg)
+
+    await job_manager.amend_title_assignment(job_id, title_id, NewTarget(kind="extra"))
+
+    async with async_session() as session:
+        title = await session.get(DiscTitle, title_id)
+        assert Path(title.organized_to).parent.parent.name == f"Season {season:02d}"
+
+
 async def test_amend_to_episode_moves_file_and_updates_episode(tmp_path, monkeypatch):
     job_id, title_id, lib = await _seed_completed_tv(tmp_path)
 

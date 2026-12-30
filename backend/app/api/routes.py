@@ -350,6 +350,10 @@ class ConfigResponse(BaseModel):
     analyst_tv_min_duration: int
     analyst_tv_max_duration: int
     analyst_movie_dominance_threshold: float
+    analyst_joined_episodes_min_duration: int
+    split_joined_episodes: bool
+    split_min_title_duration: int
+    split_min_episodes: int
     # Ripping coordination
     ripping_file_poll_interval: float
     ripping_stability_checks: int
@@ -2034,6 +2038,10 @@ async def get_config() -> ConfigResponse:
         analyst_tv_min_duration=config.analyst_tv_min_duration,
         analyst_tv_max_duration=config.analyst_tv_max_duration,
         analyst_movie_dominance_threshold=config.analyst_movie_dominance_threshold,
+        analyst_joined_episodes_min_duration=config.analyst_joined_episodes_min_duration,
+        split_joined_episodes=config.split_joined_episodes,
+        split_min_title_duration=config.split_min_title_duration,
+        split_min_episodes=config.split_min_episodes,
         # Ripping coordination
         ripping_file_poll_interval=config.ripping_file_poll_interval,
         ripping_stability_checks=config.ripping_stability_checks,
@@ -4834,7 +4842,8 @@ async def rematch_job(
 
     from app.services.job_manager import job_manager
 
-    await job_manager.rerun_matching(job.id, request.source_preference)
+    # The same show and season, so the numbers of split episodes still hold.
+    await job_manager.rerun_matching(job.id, request.source_preference, keep_parts=True)
 
     return {"status": "rematching", "job_id": job.id}
 

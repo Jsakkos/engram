@@ -481,14 +481,16 @@ async def _match_against_mapping(
         return await session.get(DiscTitle, title.id)
 
 
-def _episode_mapping(episode: int, episodes: list[int] | None = None, index: int = 0):
+def _episode_mapping(
+    episode: int, episodes: list[int] | None = None, index: int = 0, season: int = 1
+):
     from app.core.discdb_classifier import DiscDbTitleMapping
 
     return DiscDbTitleMapping(
         index=index,
         title_type="Episode",
         episode_title="Mapped",
-        season=1,
+        season=season,
         episode=episode,
         episodes=episodes or [episode],
         duration_seconds=2400,
@@ -533,6 +535,27 @@ async def test_below_floor_asr_still_takes_the_discdb_mapping(monkeypatch):
     assert title.state == TitleState.MATCHED
     assert title.matched_episode == "S01E09"
     assert title.match_source == "discdb"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("confidence", "needs_review", "state", "episode"),
+    [
+        pytest.param(0.3, True, TitleState.MATCHED, "S00E02", id="fallback-takes-it"),
+        pytest.param(0.85, False, TitleState.REVIEW, "S01E01", id="confident-match-is-held"),
+    ],
+)
+async def test_a_season_zero_mapping_counts(monkeypatch, confidence, needs_review, state, episode):
+    """Season 0 is a season: a special's mapping is used like any other."""
+    title = await _match_against_mapping(
+        monkeypatch,
+        _episode_mapping(2, season=0),
+        episode_code="S01E01",
+        confidence=confidence,
+        needs_review=needs_review,
+    )
+    assert title.state == state
+    assert title.matched_episode == episode
 
 
 @pytest.mark.asyncio
