@@ -11,6 +11,7 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
+- Every extra on a movie disc is recorded with the place it was filed. When several short extras finished ripping together, one could be moved to `Extras/` but left in History with no location, because the movie was filed before Engram had noted that extra's file.
 - A movie's bonus disc that TheDiscDB recognizes goes to review as a bonus disc instead of having its longest featurette filed as the movie. Until now that needed a TMDB key, for the movie's runtime.
 - A disc already in the drive when the computer starts is no longer ignored. If Engram saw it within 15 seconds of boot, it was skipped as a repeat of a job that never existed, and had to be re-inserted.
 - A DVD can be ripped from its backup. MakeMKV writes a DVD's backup as one disc image rather than a folder, which Engram filed under a name MakeMKV would not open, so every DVD copied to disk first stopped in review with no titles. The image is now kept as an `.iso` inside the backup folder and read from there.

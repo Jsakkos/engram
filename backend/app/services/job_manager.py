@@ -9,6 +9,7 @@ Coordinates between the Sentinel, and the extracted coordinators:
 """
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import shutil
@@ -4087,6 +4088,25 @@ class JobManager:
             _titles_marked_ripping: set[int] = set()
             _progress_lock = asyncio.Lock()
             _background_tasks: set[asyncio.Task] = set()
+            _title_callbacks: list[concurrent.futures.Future] = []
+
+            async def _wait_for_title_callbacks():
+                """Let every finished title record its file before the job moves on.
+
+                The rip can return while ``_on_title_ripped`` is still running for
+                its last titles. A movie filed then has no filename to look a moved
+                extra up by, and records the title as completed with no path.
+                """
+                pending = [asyncio.wrap_future(f) for f in _title_callbacks if not f.done()]
+                _title_callbacks.clear()
+                if not pending:
+                    return
+                _, late = await asyncio.wait(pending, timeout=30)
+                if late:
+                    logger.warning(
+                        f"Job {safe_job}: {len(late)} title callback(s) still running "
+                        f"30s after the rip; continuing without them"
+                    )
 
             # Title complete callback — called from extractor thread
             def on_title_complete(idx: int, path: Path):
@@ -4111,6 +4131,7 @@ class JobManager:
                         )
 
                 future.add_done_callback(_check_result)
+                _title_callbacks.append(future)
 
             # Error callback — called from extractor thread on stall
             def on_title_error(cmd_idx: int, reason: str):
@@ -4334,6 +4355,7 @@ class JobManager:
                 except asyncio.CancelledError:
                     # Expected: the monitor task was just cancelled above.
                     pass
+            await _wait_for_title_callbacks()
 
             # User ejected the disc mid-rip. Salvage and skip both the per-title
             # fallback (the disc is gone; each retry would cost a full stall
@@ -4476,6 +4498,7 @@ class JobManager:
                         except asyncio.CancelledError:
                             # Expected: the monitor task was just cancelled above.
                             pass
+                    await _wait_for_title_callbacks()
                     # Stall bookkeeping below now refers to the fallback's per-title
                     # command order, not the original full title list.
                     stall_title_list = missing
