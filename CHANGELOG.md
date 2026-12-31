@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-29
+
+_Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._
+
 ### Added
 
 - A TV DVD that holds its episodes joined in one long title, with a chapter group per episode, is now split into one file per episode without re-encoding. The episodes wait in review, numbered by their order on the disc and counting on from the set's earlier discs, for you to confirm. A disc like this no longer asks whether it is a show or a film. The limits are settings (`split_joined_episodes`, `split_min_title_duration`, `split_min_episodes`, `analyst_joined_episodes_min_duration`).
