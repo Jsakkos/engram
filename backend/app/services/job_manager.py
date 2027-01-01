@@ -48,6 +48,7 @@ from app.core.joined_episodes import (
     SplitError,
     episode_chapter_groups,
     is_episode_part,
+    may_hold_episodes,
     split_episodes,
 )
 from app.core.log_context import job_log_context, with_job_log_context
@@ -1440,7 +1441,7 @@ class JobManager:
                     self._finalization.note_left_as_filed(job_id, left_as_filed)
 
                 for title, file_path in rematchable:
-                    if job.content_type == ContentType.TV and episode_chapter_groups(title, config):
+                    if job.content_type == ContentType.TV and may_hold_episodes(title, config):
                         sent = await self._dispatch_title_match(job_id, title.id, file_path)
                         if sent or title.id in self._splitting:
                             continue
@@ -5489,6 +5490,7 @@ class JobManager:
                     self._inflight_match_dispatch.discard(title_id)
                     return False
                 groups = episode_chapter_groups(title, config)
+                check_chapters = may_hold_episodes(title, config)
         except Exception:
             self._inflight_match_dispatch.discard(title_id)
             raise
@@ -5497,7 +5499,7 @@ class JobManager:
         # mapping (disc order, not aired order) is applied only as a low-confidence
         # fallback inside _match_single_file_inner.
         # match_single_file self-tags the job log context.
-        if groups:
+        if check_chapters:
             self._splitting.add(title_id)
             work = self._split_or_match(job_id, title_id, file_path, groups)
         else:
@@ -5538,6 +5540,7 @@ class JobManager:
                     min_seconds=config.analyst_tv_min_duration,
                     max_seconds=config.analyst_tv_max_duration,
                     max_spread=config.analyst_tv_duration_variance,
+                    min_episodes=config.split_min_episodes,
                     stop=stop,
                 )
             except asyncio.CancelledError:
@@ -5545,7 +5548,7 @@ class JobManager:
                 raise
             except SplitError as e:
                 error = (
-                    f"This title holds {len(groups)} episodes, but splitting it failed: {e}. "
+                    f"This title holds {len(groups) or 'several'} episodes, but splitting it failed: {e}. "
                     'Press "Re-match all" to try again.'
                 )
                 logger.error(
@@ -5567,7 +5570,7 @@ class JobManager:
                         shutil.rmtree(parts[0].path.parent, ignore_errors=True)
                     return
                 too_long = title.duration_seconds >= config.analyst_joined_episodes_min_duration
-                if not parts and error is None and too_long:
+                if groups and not parts and error is None and too_long:
                     error = (
                         "This title is too long for one episode, and its chapters are not "
                         f"alike enough to split it. {WHOLE_TITLE_HELP}"

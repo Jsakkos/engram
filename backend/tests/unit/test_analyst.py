@@ -837,6 +837,20 @@ class TestJoinedEpisodes:
         # It is the disc's only copy of the episodes, not a redundant Play-All.
         assert result.play_all_title_indices == []
 
+    def test_without_a_map_the_question_says_the_rip_can_still_be_split(self):
+        titles = _make_titles([221])
+        titles[0].chapter_count = 72
+        titles[0].segment_map = "(1,3),5-8,(9,11)"
+        signal = TmdbSignal(
+            content_type=ContentType.TV, confidence=0.85, tmdb_id=1, tmdb_name="Showname"
+        )
+        result = DiscAnalyst(config=_default_config()).analyze(
+            titles, volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+        assert result.identity_unconfirmed is True
+        assert "confirm the series" in result.review_reason
+        assert "by hand" not in result.review_reason
+
     def test_a_title_with_a_chapter_group_per_episode_needs_no_question(self):
         titles = _make_titles([221])
         titles[0].chapter_count = 27

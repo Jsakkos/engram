@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- More TV DVDs with their episodes joined in one long title are split. Some discs list a last moment of black that the ripped file has no chapter for, and some interleave two versions of the video (two languages of credits, say), so their chapter map could not be used and the title stayed whole. Engram now also looks at the chapter times in the ripped file, and splits where the same opening and ending repeat in every episode.
+
 ## [0.49.0] - 2026-12-29
 
 _Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._

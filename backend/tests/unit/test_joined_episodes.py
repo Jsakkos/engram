@@ -84,14 +84,173 @@ def test_splitting_can_be_turned_off():
     assert je.episode_chapter_groups(_title(), AppConfig(split_joined_episodes=False)) == []
 
 
-def _make_joined(path, seconds=9, chapters=9):
-    """A title of 1 s chapters, with a keyframe every half second."""
+def test_a_last_moment_left_out_of_the_chapters_is_dropped_from_the_map():
+    title = _title("1-3,4-6,7-9,10,11", chapters=10)
+    assert je.episode_chapter_groups(title, AppConfig()) == [(1, 3), (4, 6), (7, 9), (10, 10)]
+
+
+INTERLEAVED = "(1,3),5-8,(9,11),(13,15),17-20,(21,23),25-27"
+
+
+@pytest.mark.parametrize("segment_map", [INTERLEAVED, "1-24", "", "1-3,4-6,7-9"])
+def test_a_long_title_is_worth_checking_without_a_usable_map(segment_map):
+    title = _title(segment_map, chapters=24)
+    assert je.episode_chapter_groups(title, AppConfig()) == []
+    assert je.may_hold_episodes(title, AppConfig())
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        _title(INTERLEAVED, chapters=24, minutes=66),
+        _title(INTERLEAVED, chapters=8),
+        _title(INTERLEAVED, chapters=None),
+        _title(INTERLEAVED, chapters=24, source="00001.mpls"),
+        _title(INTERLEAVED, chapters=24, suggested="X_t00_part01.mkv"),
+    ],
+)
+def test_titles_not_worth_checking(title):
+    assert not je.may_hold_episodes(title, AppConfig())
+    assert not je.may_hold_episodes(
+        _title(INTERLEAVED, chapters=24), AppConfig(split_joined_episodes=False)
+    )
+
+
+# Chapter lengths, in seconds, as on real discs.
+FIVE_EACH = [
+    90,
+    592,
+    598,
+    90,
+    32,
+    90,
+    661,
+    529,
+    90,
+    32,
+    90,
+    571,
+    619,
+    90,
+    32,
+    90,
+    613,
+    463,
+    206,
+    91,
+]
+FIVE_EACH_GROUPS = [(1, 5), (6, 10), (11, 15), (16, 20)]
+EIGHT_EACH = [
+    *(100.0, 53.1, 287.2, 222.7, 376.2, 341.3, 89.5, 30.0),
+    *(100.0, 67.2, 267.1, 352.7, 333.7, 259.8, 89.5, 30.0),
+    *(100.0, 61.7, 345.2, 226.1, 341.8, 305.7, 89.5, 30.0),
+    *(100.0, 29.3, 291.8, 313.9, 283.1, 362.4, 89.5, 30.0),
+]
+EIGHT_EACH_GROUPS = [(1, 8), (9, 16), (17, 24), (25, 32)]
+UNLIKE = [
+    *(90, 610, 610, 90, 90, 675, 675, 90, 90, 620, 620, 90),
+    *(90, 660, 660, 90, 90, 630, 630, 90, 90, 650, 650, 90),
+]
+FILM = [412, 388, 501, 297, 455, 620, 342, 518, 377, 466, 590, 434]
+
+
+def _episodes(monkeypatch, tmp_path, lengths, groups):
+    """First and last chapter of the episodes split_episodes would cut."""
+    chapters, start = [], 0.0
+    for length in lengths:
+        chapters.append({"start_time": str(start), "end_time": str(start + length)})
+        start += length
+    found = []
+
+    def find(*args):
+        found.extend(real(*args))
+        return []
+
+    real = je._find_episodes
+    monkeypatch.setattr(je, "_probe", lambda *a: {"chapters": chapters})
+    monkeypatch.setattr(je, "_find_episodes", find)
+    limits = {"min_seconds": 18 * 60, "max_seconds": 70 * 60, "max_spread": 120}
+    assert je.split_episodes(tmp_path / "X_t00.mkv", groups, **limits) == []
+    return found
+
+
+@pytest.mark.parametrize(
+    ("lengths", "groups", "expected"),
+    [
+        (FIVE_EACH, FIVE_EACH_GROUPS, FIVE_EACH_GROUPS),
+        # The map ends in a moment the file has no chapter for, or a tiny one.
+        (FIVE_EACH, [*FIVE_EACH_GROUPS, (21, 21)], FIVE_EACH_GROUPS),
+        ([*FIVE_EACH, 0.5], [*FIVE_EACH_GROUPS, (21, 21)], FIVE_EACH_GROUPS),
+        ([*FIVE_EACH, 0.5], [*FIVE_EACH_GROUPS[:3], (16, 21)], FIVE_EACH_GROUPS),
+        # No usable map: the opening and ending repeat.
+        (EIGHT_EACH, [], EIGHT_EACH_GROUPS),
+        ([*EIGHT_EACH, 0.5, 0.5, 0.1], [], EIGHT_EACH_GROUPS),
+    ],
+)
+def test_episodes_found_in_the_files_chapters(monkeypatch, tmp_path, lengths, groups, expected):
+    assert _episodes(monkeypatch, tmp_path, lengths, groups) == expected
+
+
+@pytest.mark.parametrize(
+    ("lengths", "groups"),
+    [
+        (FILM, []),
+        ([300] * 20, []),  # chapters at fixed intervals
+        ([300] * 20, [*FIVE_EACH_GROUPS, (21, 21)]),
+        (EIGHT_EACH[:16], []),  # two episodes: too few to be sure
+        (EIGHT_EACH[:-1], []),
+        ([8, *FIVE_EACH[1:4], 9] * 4, []),  # repeats too short to be an opening
+        # Episodes too unlike, or too short, are not paired into longer ones.
+        (UNLIKE, []),
+        (UNLIKE, [(n, n + 3) for n in range(1, 25, 4)]),
+        ([90, 300, 420, 90] * 6, []),
+        ([90, 810] * 6, []),
+        # A logo first, and no preview last: every group starts with a preview.
+        ([12, *[90, 592, 598, 90, 30] * 3, 90, 592, 598, 90], []),
+        # No recap in the first episode: every group ends with the next one's.
+        ([*[90, 592, 598, 90, 45] * 3, 90, 592, 598, 90, 25], []),
+        # A chapter missing from the first episode puts the map's cuts one off.
+        ([90, 1190, *FIVE_EACH[3:]], [*FIVE_EACH_GROUPS, (21, 21)]),
+        ([90, 1190, *FIVE_EACH[3:], 90], [*FIVE_EACH_GROUPS, (21, 21)]),
+    ],
+)
+def test_chapters_that_prove_nothing(monkeypatch, tmp_path, lengths, groups):
+    assert _episodes(monkeypatch, tmp_path, lengths, groups) == []
+
+
+def test_unreadable_chapters_only_matter_for_a_title_with_a_map(monkeypatch, tmp_path):
+    def probe(*args):
+        raise je.SplitError("ffprobe could not run: timed out")
+
+    monkeypatch.setattr(je, "_probe", probe)
+    assert je.split_episodes(tmp_path / "X_t00.mkv", [], **LIMITS) == []
+    with pytest.raises(je.SplitError):
+        je.split_episodes(tmp_path / "X_t00.mkv", [(1, 3), (4, 6), (7, 9)], **LIMITS)
+
+
+@needs_ffmpeg
+def test_split_without_a_map_keeps_a_tiny_last_chapter_in_the_last_episode(tmp_path, monkeypatch):
+    monkeypatch.setattr(je, "_MARK_MIN_SECONDS", 9)
+    monkeypatch.setattr(je, "_MARK_MIN_VARIETY", 9)
+    source = _make_joined(tmp_path / "X_t00.mkv", lengths=[10, 30, 10] * 3 + [2.4])
+    limits = {"min_seconds": 49, "max_seconds": 60, "max_spread": 5}
+    parts = je.split_episodes(source, [], **limits)
+    assert [(p.duration_seconds, p.chapter_count) for p in parts] == [(50, 3), (50, 3), (52, 3)]
+    for stream in ("v", "a"):
+        assert b"".join(_packets(p.path, stream) for p in parts) == _packets(source, stream)
+
+
+def _make_joined(path, seconds=9, chapters=9, lengths=None):
+    """A title of chapters, of 1 s unless told, with a keyframe every half second."""
+    lengths = lengths or [1] * chapters
+    starts = [sum(lengths[:n]) for n in range(len(lengths) + 1)]
+    seconds = max(seconds, starts[-1])
     meta = path.with_suffix(".txt")
     meta.write_text(
         ";FFMETADATA1\n"
         + "".join(
-            f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={i * 1000}\nEND={(i + 1) * 1000}\n"
-            for i in range(chapters)
+            f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(start * 1000)}\nEND={round(end * 1000)}\n"
+            for start, end in zip(starts, starts[1:], strict=False)
         )
     )
     subprocess.run(
@@ -297,6 +456,26 @@ async def test_joined_title_becomes_one_title_per_episode(tmp_path, monkeypatch,
     # The parts are not the disc's titles, so they are not sent anywhere as such.
     assert generate_export(job, rows, None) is None
     assert "as disc 1 of the set" in job.review_reason
+
+
+@pytest.mark.asyncio
+async def test_a_title_without_a_usable_map_is_split_by_its_chapters(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, title_id = await _seed(tmp_path, segment_map=INTERLEAVED, chapter_count=24)
+    await _dispatch(tmp_path, job_id, title_id)
+    _, rows = await _rows(job_id)
+    assert [r.matched_episode for r in rows] == ["S01E01", "S01E02", "S01E03"]
+    quiet.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_very_long_title_without_episodes_is_matched_whole(tmp_path, monkeypatch, quiet):
+    monkeypatch.setattr(JM, "split_episodes", lambda *a, **k: [])
+    job_id, title_id = await _seed(
+        tmp_path, segment_map="1-24", chapter_count=24, duration_seconds=4 * 3600
+    )
+    source = await _dispatch(tmp_path, job_id, title_id)
+    quiet.assert_called_once_with(job_id, title_id, source)
 
 
 @pytest.mark.asyncio

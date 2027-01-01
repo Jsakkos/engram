@@ -3,7 +3,10 @@
 Some TV DVDs, older anime above all, have no title per episode: one title of
 hours plays them all, with chapters at the opening, the episode and the ending
 of each. MakeMKV's segment map groups those chapters by episode ("1-3,4-6,7-9"),
-so the cuts need no guessing. The split copies the streams, never re-encodes.
+so the cuts need no guessing. Where the map does not fit, as on a disc with two
+versions of the video interleaved, chapters that repeat from one episode to the
+next (an opening and an ending of one length) give the cuts instead. The split
+copies the streams, never re-encodes.
 """
 
 from __future__ import annotations
@@ -27,6 +30,16 @@ logger = logging.getLogger(__name__)
 # rounded chapter time can fall just past its own keyframe.
 _CUT_LEAD_SECONDS = 0.1
 
+# A title can end in chapters of a moment's black, which belong to no episode.
+_LEFTOVER_SECONDS = 5.0
+
+# A chapter at the same place in every episode, such as the opening, is a mark:
+# at least this long, and equal to this within rounding.
+_MARK_MIN_SECONDS = 20.0
+_MARK_TOLERANCE = 1.0
+# Chapters at fixed intervals would all be marks, and prove nothing.
+_MARK_MIN_VARIETY = 60.0
+
 _PROBE_TIMEOUT = 60
 _COPY_TIMEOUT = 1800
 
@@ -41,6 +54,14 @@ WHOLE_TITLE_HELP = (
     'If it is a film, press "Wrong title?" (or "Edit ID") on the dashboard and make it a movie. '
     "If it is episodes, Engram cannot tell where each starts: split the file by hand, import "
     "the parts from a folder of their own, then cancel this disc."
+)
+
+
+# Said before the rip, when only the file's chapters can tell.
+UNMAPPED_TITLE_HELP = (
+    'If it is a film, press "Wrong title?" (or "Edit ID") on the dashboard and make it a movie. '
+    "If it is episodes, confirm the series: Engram then looks in the ripped file for chapters "
+    "that repeat in every episode, and splits it there."
 )
 
 
@@ -101,6 +122,9 @@ def episode_chapter_groups(title, config) -> list[tuple[int, int]]:
         if first != (groups[-1][1] + 1 if groups else 1) or last < first:
             return []
         groups.append((first, last))
+    # The map can list a last moment that MakeMKV leaves out of the chapters.
+    while groups and groups[-1][0] > (title.chapter_count or 0):
+        groups.pop()
     if len(groups) < config.split_min_episodes or groups[-1][1] != title.chapter_count:
         return []
     # An ordinary episode can have chapter groups too, for its acts.
@@ -108,6 +132,73 @@ def episode_chapter_groups(title, config) -> list[tuple[int, int]]:
     if title.duration_seconds < shortest:
         return []
     return groups
+
+
+def may_hold_episodes(title, config) -> bool:
+    """Whether a title is worth checking for joined episodes once it is ripped.
+
+    Wider than :func:`episode_chapter_groups`: without a usable map, only the
+    chapter times in the file can tell.
+    """
+    if episode_chapter_groups(title, config):
+        return True
+    if not config.split_joined_episodes or is_episode_part(title):
+        return False
+    if (title.source_filename or "").lower().endswith((".mpls", ".m2ts")):
+        return False
+    episodes = config.split_min_episodes
+    shortest = max(config.split_min_title_duration, episodes * config.analyst_tv_min_duration)
+    return title.duration_seconds >= shortest and (title.chapter_count or 0) >= 3 * episodes
+
+
+def _lengths(groups, chapters) -> list[float]:
+    starts = [chapters[first - 1][0] for first, _ in groups]
+    ends = [*starts[1:], chapters[-1][1]]
+    return [end - start for start, end in zip(starts, ends, strict=True)]
+
+
+def _marks(groups, chapters) -> set[int]:
+    """The places in a group whose chapter has one length in every group."""
+    sizes = {last - first + 1 for first, last in groups}
+    if len(sizes) != 1:
+        return set()
+    rows = [[end - start for start, end in chapters[first - 1 : last]] for first, last in groups]
+    if any(max(row) - min(row) < _MARK_MIN_VARIETY for row in rows):
+        return set()
+    return {
+        place
+        for place, column in enumerate(zip(*rows, strict=True))
+        if min(column) >= _MARK_MIN_SECONDS and max(column) - min(column) <= _MARK_TOLERANCE
+    }
+
+
+def _find_episodes(chapters, groups, mapped_exactly, min_episodes, alike):
+    """The episodes' chapter groups: the map's, or repeating ones without a map, or ``[]``."""
+    count = len(chapters)
+    if mapped_exactly:
+        fitted = [(first, min(last, count)) for first, last in groups if first <= count]
+        return fitted if len(fitted) >= min_episodes and alike(fitted) else []
+    if groups:
+        fitted = [(first, last) for first, last in groups if first <= count]
+        # A chapter missing from the middle would shift every later cut; episodes
+        # that all start with the same opening rule that out.
+        fits = (
+            len(fitted) >= min_episodes
+            and fitted[-1][1] == count
+            and alike(fitted)
+            and 0 in _marks(fitted, chapters)
+        )
+        return fitted if fits else []
+    for size in range(2, count // min_episodes + 1):
+        if count % size:
+            continue
+        repeating = [(n + 1, n + size) for n in range(0, count, size)]
+        marks = _marks(repeating, chapters)
+        if marks:
+            # The smallest repeat is the episode: a larger one is several. Marks
+            # at both ends show that the groups start where the episodes do.
+            return repeating if {0, size - 1} <= marks and alike(repeating) else []
+    return []
 
 
 def _run(cmd: list[str], timeout: int, cwd: Path | None = None) -> str:
@@ -138,38 +229,54 @@ def split_episodes(
     min_seconds: float,
     max_seconds: float,
     max_spread: float,
+    min_episodes: int = 3,
     stop: threading.Event | None = None,
 ) -> list[EpisodePart]:
     """Cut ``source`` at its episode groups, leaving ``source`` in place.
 
+    ``groups`` are the disc's map, or ``[]`` without a usable one: chapters that
+    repeat from episode to episode are looked for then.
+
     The episodes go to a folder of their own beside ``source``: the disc may
     still be ripping, and a new file next to it would pass for a ripped title.
 
-    Returns ``[]``, having written nothing, when the groups are not alike and
+    Returns ``[]``, having written nothing, when no groups are alike and
     episode-length. Raises :class:`SplitError` when a split fails, or ``stop``
     was set meanwhile; no part is left behind then.
     """
-    chapters = [
-        (float(c["start_time"]), float(c["end_time"]))
-        for c in _probe(source, "-show_chapters").get("chapters", [])
-    ]
-    if len(chapters) != groups[-1][1]:
+    try:
+        probed = _probe(source, "-show_chapters").get("chapters", [])
+    except SplitError as e:
+        if groups:
+            raise
+        # Nothing says the title holds episodes, so it is matched as usual.
+        logger.warning(f"{sanitize_log_value(source.name)}: chapters not read: {e}")
+        return []
+    chapters = [(float(c["start_time"]), float(c["end_time"])) for c in probed]
+    mapped_exactly = bool(groups) and len(chapters) == groups[-1][1]
+    leftover = min(_LEFTOVER_SECONDS, min_seconds / 20)
+    title_end = chapters[-1][1] if chapters else 0.0
+    while len(chapters) > 1 and chapters[-1][1] - chapters[-1][0] < leftover:
+        chapters.pop()
+
+    def alike(found) -> bool:
+        lengths = _lengths(found, chapters)
+        return (
+            min(lengths) >= min_seconds
+            and max(lengths) <= max_seconds
+            and max(lengths) - min(lengths) <= max_spread
+        )
+
+    groups = _find_episodes(chapters, groups, mapped_exactly, min_episodes, alike)
+    if not groups:
         logger.info(
-            f"{sanitize_log_value(source.name)}: chapters do not fit the disc's segment map; not splitting"
+            f"{sanitize_log_value(source.name)}: no chapter groups alike and episode-length; "
+            "not splitting"
         )
         return []
+    chapters[-1] = (chapters[-1][0], title_end)
     starts = [chapters[first - 1][0] for first, _ in groups]
-    ends = [*starts[1:], chapters[-1][1]]
-    lengths = [end - start for start, end in zip(starts, ends, strict=True)]
-    if (
-        min(lengths) < min_seconds
-        or max(lengths) > max_seconds
-        or max(lengths) - min(lengths) > max_spread
-    ):
-        logger.info(
-            f"{sanitize_log_value(source.name)}: chapter groups are not alike and episode-length; not splitting"
-        )
-        return []
+    lengths = _lengths(groups, chapters)
 
     names = [f"{source.stem}_part{n:02d}.mkv" for n in range(1, len(groups) + 1)]
     try:
