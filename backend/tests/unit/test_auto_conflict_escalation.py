@@ -67,6 +67,17 @@ class TestConflictHelpers:
         assert list(conflicts) == ["S01E03"]
         assert len(conflicts["S01E03"]) == 2
 
+    def test_detect_conflicts_includes_a_number_a_person_saved(self):
+        saved = SimpleNamespace(
+            state=TitleState.REVIEW,
+            matched_episode="S01E03",
+            match_confidence=1.0,
+            duration_seconds=1380,
+            is_extra=False,
+            match_details=None,
+        )
+        assert len(_detect_conflicts([_matched("S01E03"), saved])["S01E03"]) == 2
+
     def test_detect_conflicts_excludes_extras_and_non_rematchable_reviews(self):
         """Extras and titles parked in REVIEW for non-matching reasons (file_exists,
         forced_review, etc.) don't count as conflict candidates even with a
@@ -234,7 +245,8 @@ class TestEscalation:
         job_id = await _seed_conflict()
         calls: list[tuple] = []
 
-        async def fake(jid, ep, num_points=None, min_vote_count=None):
+        async def fake(jid, ep, num_points=None, min_vote_count=None, keep_saved=False):
+            assert keep_saved
             calls.append((num_points, min_vote_count))
             return {"dispatched": [1], "skipped": []}
 
@@ -253,7 +265,7 @@ class TestEscalation:
         job_id = await _seed_conflict(duration=6000)
         depths: list[int] = []
 
-        async def fake(jid, ep, num_points=None, min_vote_count=None):
+        async def fake(jid, ep, num_points=None, min_vote_count=None, keep_saved=False):
             depths.append(num_points)
             return {"dispatched": [1], "skipped": []}
 
@@ -280,7 +292,7 @@ class TestEscalation:
         job_id = await _seed_conflict(duration=6000)  # ladder = [37, 73, 145]
         depths: list[int] = []
 
-        async def fake(jid, ep, num_points=None, min_vote_count=None):
+        async def fake(jid, ep, num_points=None, min_vote_count=None, keep_saved=False):
             depths.append(num_points)
             return {"dispatched": [1], "skipped": []}
 
@@ -300,7 +312,7 @@ class TestEscalation:
     async def test_resolved_conflict_clears_state(self):
         job_id = await _seed_conflict()
 
-        async def fake(jid, ep, num_points=None, min_vote_count=None):
+        async def fake(jid, ep, num_points=None, min_vote_count=None, keep_saved=False):
             return {"dispatched": [1], "skipped": []}
 
         coord = _coord_with(fake)
@@ -325,7 +337,7 @@ class TestEscalation:
     async def test_no_dispatch_falls_through_without_looping(self):
         job_id = await _seed_conflict()
 
-        async def fake(jid, ep, num_points=None, min_vote_count=None):
+        async def fake(jid, ep, num_points=None, min_vote_count=None, keep_saved=False):
             # All contested files missing from staging.
             return {"dispatched": [], "skipped": [{"title_id": 1, "reason": "missing"}]}
 
@@ -380,7 +392,7 @@ class TestEscalation:
 
         calls: list[tuple] = []
 
-        async def fake(jid, ep, num_points=None, min_vote_count=None):
+        async def fake(jid, ep, num_points=None, min_vote_count=None, keep_saved=False):
             calls.append((ep, num_points))
             return {"dispatched": [1, 2], "skipped": []}
 

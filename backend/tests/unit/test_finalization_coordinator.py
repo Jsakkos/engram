@@ -705,7 +705,7 @@ class TestCheckJobCompletion:
         coord = _make_coord()
         coord.finalize_disc_job = AsyncMock()
 
-        async def fake_rematch(jid, ep, num_points=None, min_vote_count=None):
+        async def fake_rematch(jid, ep, num_points=None, min_vote_count=None, keep_saved=False):
             return {"dispatched": [1], "skipped": []}
 
         coord._rematch_conflict = fake_rematch

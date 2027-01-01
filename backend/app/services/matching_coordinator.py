@@ -1303,11 +1303,13 @@ class MatchingCoordinator:
         episode_code: str,
         num_points: int | None = None,
         min_vote_count: int | None = None,
+        keep_saved: bool = False,
     ) -> dict:
         """Re-run audio matching for every title currently claiming ``episode_code``.
 
         Used to break a same-episode collision: each contested title is re-matched
         (engram) with stricter parameters so the tie can resolve either way.
+        ``keep_saved`` leaves out the titles whose number a person saved.
         Returns ``{"dispatched": [ids], "skipped": [{"title_id", "reason"}]}`` so
         callers can tell the user which titles could not be re-matched (e.g. their
         ripped file is no longer in staging).
@@ -1327,6 +1329,7 @@ class MatchingCoordinator:
                 for t in result.scalars().all()
                 if _same_episode_code(t.matched_episode, episode_code)
                 and not (t.state == TitleState.REVIEW and not _is_rematchable_review(t))
+                and not (keep_saved and t.match_confidence >= 1)
             ]
 
         dispatched: list[int] = []

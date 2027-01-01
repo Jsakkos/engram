@@ -10,9 +10,12 @@ import re
 from dataclasses import dataclass, field
 
 from app.core.joined_episodes import (
+    NO_CHAPTERS_HELP,
     SPLITTING_OFF_HELP,
-    WHOLE_TITLE_HELP,
+    UNMAPPED_TITLE_HELP,
+    WHOLE_DISC_HELP,
     episode_chapter_groups,
+    may_hold_episodes,
 )
 from app.models.disc_job import ContentType
 
@@ -723,18 +726,24 @@ class DiscAnalyst:
             logger.info("Single very long title on a disc named after a series: preferring TV.")
             result = self._tv_result(titles, effective_name, detected_season, [], 0.75)
             result = self._apply_tmdb_signal(result, tmdb_signal)
-            if not result.needs_review and not episode_chapter_groups(
-                movie_result["main_title"], self._get_config()
-            ):
+            main_title, config = movie_result["main_title"], self._get_config()
+            if not result.needs_review and not episode_chapter_groups(main_title, config):
                 # A long film can share a series' name, so rip first and ask.
                 result.needs_review = True
                 result.identity_unconfirmed = True
-                hours = movie_result["main_title"].duration_seconds / 3600
-                splitting = self._get_config().split_joined_episodes
+                hours = main_title.duration_seconds / 3600
+                if may_hold_episodes(main_title, config):
+                    help_text = UNMAPPED_TITLE_HELP
+                elif (main_title.chapter_count or 0) < 2:
+                    help_text = NO_CHAPTERS_HELP
+                elif config.split_joined_episodes:
+                    help_text = WHOLE_DISC_HELP
+                else:
+                    help_text = SPLITTING_OFF_HELP
                 result.review_reason = (
                     f"The disc's one title runs {hours:.1f} hours and is named after the "
                     f"series '{tmdb_signal.tmdb_name}': joined episodes, or a long film? "
-                    f"{WHOLE_TITLE_HELP if splitting else SPLITTING_OFF_HELP}"
+                    f"{help_text}"
                 )
             return result
 

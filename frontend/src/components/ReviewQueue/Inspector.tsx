@@ -5,6 +5,7 @@ import { SvActionButton, SvBadge, SvLabel, SvNotice, SvPanel, sv } from '../../a
 import { FEATURES, EPISODE_CONFIG } from '../../config/constants';
 import type { DiscTitle } from '../../types';
 import { PlayerControls } from './PlayerControls';
+import { SplitTitleModal } from './SplitTitleModal';
 import { displayEpisodeCode, episodeParts, formatEpisodeCode, isRealCode, parseEpisodeCode, variantKey, VARIANT_LABEL_MAX_LENGTH } from './coverage';
 import type { Candidate, CoverageEntry } from './coverage';
 import type { LLMSuggestion, RosterEpisode } from './types';
@@ -63,6 +64,7 @@ export function Inspector({
     onDeepRematch,
     onTryLLMMatch,
     onAcceptLLMSuggestion,
+    onSplit,
     variant,
     variants = {},
     onVariantChange,
@@ -90,6 +92,8 @@ export function Inspector({
     onDeepRematch: (episodeCode: string) => void;
     onTryLLMMatch: (titleId: number, force?: boolean) => void;
     onAcceptLLMSuggestion: (titleId: number, episodeNumber: number) => void;
+    /** Called once a split has started. Absent hides the button. */
+    onSplit?: () => void;
     /** This title's variant label (#966): a second version of its episode. */
     variant?: string;
     /** Every title's variant label, so a labelled copy is not read as a conflict. */
@@ -605,6 +609,15 @@ export function Inspector({
                             <IcoRetry size={11} className={isMatching ? 'animate-spin' : ''} />
                             {isMatching ? 'Re-matching…' : 'Re-match'}
                         </SvActionButton>
+                        {onSplit && (
+                            <SplitTitleModal
+                                key={title.id}
+                                jobId={title.job_id}
+                                title={title}
+                                disabled={isMatching}
+                                onSplit={onSplit}
+                            />
+                        )}
                         {FEATURES.DISCDB_LOOKUP && title.discdb_match_details && title.match_details && (
                             <SvActionButton
                                 tone="magenta"

@@ -190,6 +190,8 @@ The `conflict_resolution_default` field accepts one of four values:
 Some TV DVDs hold all their episodes in one long title. When its chapters come in
 one group per episode, Engram splits it into a file per episode without
 re-encoding, and the episodes wait in the Review Queue with suggested numbers.
+Without usable groups, it splits where the chapters repeat: the same number in
+every episode, with the first and the last of the same length each time.
 These are set through `PUT /api/config` or a settings file; durations are in
 seconds.
 

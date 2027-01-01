@@ -4,6 +4,14 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- A long title that holds several episodes Engram can't tell apart can be split at chapters you choose, without re-encoding. While it waits in review, press **Split…** and enter the chapter each episode but the first starts at, such as `5, 9, 13`. The episodes then wait in review like those Engram splits itself. The API offers the same as `POST /api/jobs/{job_id}/titles/{title_id}/split`.
+
+### Fixed
+
+- More TV DVDs with their episodes joined in one long title are split. Some discs list a last moment of black that the ripped file has no chapter for, and some interleave two versions of the video (two languages of credits, say), so their chapter map could not be used and the title stayed whole. Engram now also looks at the chapter times in the ripped file, and splits where the same opening and ending repeat in every episode.
+
 ## [0.49.0] - 2026-12-29
 
 _Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._

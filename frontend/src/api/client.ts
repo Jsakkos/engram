@@ -270,6 +270,20 @@ export async function rematchTitle(
   });
 }
 
+/**
+ * Split a title in review into episodes. `startsAt` are the chapters the second
+ * episode on start at. Resolves once the split has started.
+ */
+export async function splitTitle(jobId: number, titleId: number, startsAt: number[]): Promise<void> {
+  return withDetail(
+    apiFetchVoid(`/api/jobs/${jobId}/titles/${titleId}/split`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ starts_at: startsAt }),
+    }),
+  );
+}
+
 /** One title's review decision in a {@link submitReviewBatch} call. */
 export interface ReviewDecisionPayload {
   title_id: number;

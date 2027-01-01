@@ -46,8 +46,10 @@ from app.core.extractor import (
 from app.core.joined_episodes import (
     WHOLE_TITLE_HELP,
     SplitError,
+    count_chapters,
     episode_chapter_groups,
     is_episode_part,
+    may_hold_episodes,
     split_episodes,
 )
 from app.core.log_context import job_log_context, with_job_log_context
@@ -1440,7 +1442,9 @@ class JobManager:
                     self._finalization.note_left_as_filed(job_id, left_as_filed)
 
                 for title, file_path in rematchable:
-                    if job.content_type == ContentType.TV and episode_chapter_groups(title, config):
+                    if title.id in self._splitting:
+                        continue
+                    if job.content_type == ContentType.TV and may_hold_episodes(title, config):
                         sent = await self._dispatch_title_match(job_id, title.id, file_path)
                         if sent or title.id in self._splitting:
                             continue
@@ -3039,6 +3043,103 @@ class JobManager:
             num_points=STRICT_SCAN_POINTS if deep else None,
             min_vote_count=STRICT_MIN_VOTES if deep else None,
             advisory=True,
+        )
+
+    async def split_title(self, job_id: int, title_id: int, starts_at: list[int]) -> None:
+        """Split a ripped title at the chapters a person chose.
+
+        ``starts_at`` are the chapters the second episode on start at. Raises
+        ValueError, having changed nothing, when the title can't be split now.
+        """
+        from app.services.config_service import get_config
+
+        if not starts_at or starts_at[0] < 2 or starts_at != sorted(set(starts_at)):
+            raise ValueError("Chapters must be in order, each one once, from chapter 2 on")
+        # A skipped match runs on, and would overwrite the first episode.
+        if title_id in self._inflight_match_dispatch or self._matching.has_live_match(title_id):
+            raise ValueError("This title is being matched: try again when it is done")
+        # Claimed with no await since the check, as in _dispatch_title_match.
+        self._inflight_match_dispatch.add(title_id)
+        dispatched = False
+        try:
+            async with async_session() as session:
+                job = await session.get(DiscJob, job_id)
+                title = await session.get(DiscTitle, title_id)
+                if job is None or title is None or title.job_id != job_id:
+                    raise ValueError(f"Job {job_id} or title {title_id} not found")
+                if job.content_type != ContentType.TV:
+                    raise ValueError("Only a TV disc's title can be split into episodes")
+                # A long title can also be matched as an extra, for its length.
+                splittable = (TitleState.REVIEW, TitleState.MATCHED)
+                if job.state != JobState.REVIEW_NEEDED or title.state not in splittable:
+                    raise ValueError("Only a title waiting in review can be split")
+                if is_episode_part(title):
+                    raise ValueError("This title is already an episode split from a longer one")
+                file_path = Path(title.output_filename) if title.output_filename else None
+                if file_path is None or not file_path.exists():
+                    raise ValueError("This title's ripped file is missing")
+            # A split deletes the file it cuts: never one in a person's own folder.
+            staging = (await get_config()).staging_path
+            if not staging or not file_path.resolve().is_relative_to(
+                Path(staging).expanduser().resolve()
+            ):
+                raise ValueError("Only a file in Engram's staging folder can be split")
+            await self._prewarmer.cancel_and_wait(job_id)
+            try:
+                chapters = await asyncio.to_thread(count_chapters, file_path)
+            except SplitError as e:
+                raise ValueError(f"This title's chapters could not be read: {e}") from e
+            if starts_at[-1] > chapters:
+                raise ValueError(
+                    f"There is no chapter {starts_at[-1]}: this title has {chapters} chapters"
+                )
+            async with async_session() as session:
+                job = await session.get(DiscJob, job_id)
+                title = await session.get(DiscTitle, title_id)
+                # Either can change while the chapters are read.
+                if (
+                    job is None
+                    or title is None
+                    or job.state != JobState.REVIEW_NEEDED
+                    or title.state not in splittable
+                    or self._matching.has_live_match(title_id)
+                ):
+                    raise ValueError("Only a title waiting in review can be split")
+                # Only now: a re-match leaves a title in this set to its split.
+                self._splitting.add(title_id)
+                title.state = TitleState.QUEUED
+                # What was decided about the whole title is not true of its first episode.
+                title.matched_episode = None
+                title.match_confidence = 0.0
+                title.match_details = None
+                title.match_source = None
+                title.discdb_match_details = None
+                title.conflict_resolution = None
+                title.existing_file_path = None
+                title.edition = None
+                title.is_extra = False
+                title.extra_description = None
+                title.chromaprint_blob = None
+                title.chromaprint_extracted_at = None
+                job.state = JobState.MATCHING
+                job.conflict_status = None
+                job.updated_at = datetime.now(UTC)
+                await session.commit()
+                content_type = job.content_type.value
+            task = asyncio.create_task(
+                self._split_or_match(job_id, title_id, file_path, [], starts_at=starts_at)
+            )
+            self._match_tasks[title_id] = task
+            task.add_done_callback(
+                lambda t, jid=job_id, tid=title_id: self._on_match_dispatch_done(t, jid, tid)
+            )
+            dispatched = True
+        finally:
+            if not dispatched:
+                self._inflight_match_dispatch.discard(title_id)
+                self._splitting.discard(title_id)
+        await ws_manager.broadcast_job_update(
+            job_id, JobState.MATCHING.value, content_type=content_type, conflict_status=""
         )
 
     async def rematch_conflict(self, job_id: int, episode_code: str) -> dict:
@@ -5489,6 +5590,7 @@ class JobManager:
                     self._inflight_match_dispatch.discard(title_id)
                     return False
                 groups = episode_chapter_groups(title, config)
+                check_chapters = may_hold_episodes(title, config)
         except Exception:
             self._inflight_match_dispatch.discard(title_id)
             raise
@@ -5497,7 +5599,7 @@ class JobManager:
         # mapping (disc order, not aired order) is applied only as a low-confidence
         # fallback inside _match_single_file_inner.
         # match_single_file self-tags the job log context.
-        if groups:
+        if check_chapters:
             self._splitting.add(title_id)
             work = self._split_or_match(job_id, title_id, file_path, groups)
         else:
@@ -5510,14 +5612,21 @@ class JobManager:
         return True
 
     async def _split_or_match(
-        self, job_id: int, title_id: int, file_path: Path, groups: list[tuple[int, int]]
+        self,
+        job_id: int,
+        title_id: int,
+        file_path: Path,
+        groups: list[tuple[int, int]],
+        *,
+        starts_at: list[int] | None = None,
     ) -> None:
         """Split a title of joined episodes into one title each, held for review.
 
         Chapters that turn out not to be episodes leave the title whole: matched
         as usual, or held for review when it is too long to be one episode.
         The episodes are not matched: their order on the disc suggests their
-        numbers, and a person confirms those.
+        numbers, and a person confirms those. ``starts_at`` are the chapters a
+        person chose to split at.
         """
         from app.services.config_service import get_config
 
@@ -5538,16 +5647,21 @@ class JobManager:
                     min_seconds=config.analyst_tv_min_duration,
                     max_seconds=config.analyst_tv_max_duration,
                     max_spread=config.analyst_tv_duration_variance,
+                    min_episodes=config.split_min_episodes,
+                    starts_at=starts_at,
                     stop=stop,
                 )
             except asyncio.CancelledError:
                 stop.set()  # the thread runs on, and must not leave its parts
                 raise
             except SplitError as e:
-                error = (
-                    f"This title holds {len(groups)} episodes, but splitting it failed: {e}. "
-                    'Press "Re-match all" to try again.'
-                )
+                if starts_at:
+                    error = f"Splitting this title at the chapters you chose failed: {e}."
+                else:
+                    error = (
+                        f"This title holds {len(groups) or 'several'} episodes, but splitting it failed: {e}. "
+                        'Press "Re-match all" to try again.'
+                    )
                 logger.error(
                     f"Job {sanitize_log_value(job_id)}: could not split {sanitize_log_value(file_path.name)}: {sanitize_log_value(e)}"
                 )
@@ -5565,9 +5679,16 @@ class JobManager:
                 ):
                     if parts:
                         shutil.rmtree(parts[0].path.parent, ignore_errors=True)
+                    # Any other job has its own way on.
+                    if (
+                        job is not None
+                        and job.content_type == ContentType.TV
+                        and job.state == JobState.MATCHING
+                    ):
+                        await self._finalization.check_job_completion(session, job_id)
                     return
                 too_long = title.duration_seconds >= config.analyst_joined_episodes_min_duration
-                if not parts and error is None and too_long:
+                if groups and not parts and error is None and too_long:
                     error = (
                         "This title is too long for one episode, and its chapters are not "
                         f"alike enough to split it. {WHOLE_TITLE_HELP}"

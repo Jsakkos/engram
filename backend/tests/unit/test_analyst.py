@@ -4,6 +4,8 @@ Tests TV vs Movie detection heuristics with various title patterns,
 including TMDB signal integration.
 """
 
+import pytest
+
 from app.core.analyst import DiscAnalyst, TitleInfo, _names_are_similar
 from app.core.tmdb_classifier import TmdbSignal
 from app.models.app_config import AppConfig
@@ -836,6 +838,36 @@ class TestJoinedEpisodes:
         assert "Wrong title?" in result.review_reason
         # It is the disc's only copy of the episodes, not a redundant Play-All.
         assert result.play_all_title_indices == []
+
+    def test_without_a_map_the_question_says_the_rip_can_still_be_split(self):
+        titles = _make_titles([221])
+        titles[0].chapter_count = 72
+        titles[0].segment_map = "(1,3),5-8,(9,11)"
+        signal = TmdbSignal(
+            content_type=ContentType.TV, confidence=0.85, tmdb_id=1, tmdb_name="Showname"
+        )
+        result = DiscAnalyst(config=_default_config()).analyze(
+            titles, volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+        assert result.identity_unconfirmed is True
+        assert "confirm the series" in result.review_reason
+        assert "by hand" not in result.review_reason
+
+    @pytest.mark.parametrize(
+        ("chapters", "says", "never"),
+        [(0, "by hand", "Split…"), (5, 'matched, press "Split…"', "by hand")],
+    )
+    def test_the_question_says_how_to_split_it(self, chapters, says, never):
+        titles = _make_titles([221])
+        titles[0].chapter_count = chapters
+        signal = TmdbSignal(
+            content_type=ContentType.TV, confidence=0.85, tmdb_id=1, tmdb_name="Showname"
+        )
+        result = DiscAnalyst(config=_default_config()).analyze(
+            titles, volume_label="SHOWNAME_DISC_1_XYZ", tmdb_signal=signal
+        )
+        assert says in result.review_reason
+        assert never not in result.review_reason
 
     def test_a_title_with_a_chapter_group_per_episode_needs_no_question(self):
         titles = _make_titles([221])

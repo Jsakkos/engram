@@ -11,14 +11,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlmodel import select
 
 from app.api.websocket import manager as ws_manager
 from app.core import joined_episodes as je
 from app.core.discdb_exporter import generate_export
+from app.database import get_session
+from app.main import app
 from app.models import AppConfig, DiscJob, JobState
 from app.models.disc_job import ContentType, DiscTitle, TitleState
+from app.services import config_service
 from app.services.failed_job_recovery import assess_staging_recovery
 from app.services.job_manager import job_manager
 from app.services.matching_coordinator import FileWaitResult
@@ -84,14 +88,173 @@ def test_splitting_can_be_turned_off():
     assert je.episode_chapter_groups(_title(), AppConfig(split_joined_episodes=False)) == []
 
 
-def _make_joined(path, seconds=9, chapters=9):
-    """A title of 1 s chapters, with a keyframe every half second."""
+def test_a_last_moment_left_out_of_the_chapters_is_dropped_from_the_map():
+    title = _title("1-3,4-6,7-9,10,11", chapters=10)
+    assert je.episode_chapter_groups(title, AppConfig()) == [(1, 3), (4, 6), (7, 9), (10, 10)]
+
+
+INTERLEAVED = "(1,3),5-8,(9,11),(13,15),17-20,(21,23),25-27"
+
+
+@pytest.mark.parametrize("segment_map", [INTERLEAVED, "1-24", "", "1-3,4-6,7-9"])
+def test_a_long_title_is_worth_checking_without_a_usable_map(segment_map):
+    title = _title(segment_map, chapters=24)
+    assert je.episode_chapter_groups(title, AppConfig()) == []
+    assert je.may_hold_episodes(title, AppConfig())
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        _title(INTERLEAVED, chapters=24, minutes=66),
+        _title(INTERLEAVED, chapters=8),
+        _title(INTERLEAVED, chapters=None),
+        _title(INTERLEAVED, chapters=24, source="00001.mpls"),
+        _title(INTERLEAVED, chapters=24, suggested="X_t00_part01.mkv"),
+    ],
+)
+def test_titles_not_worth_checking(title):
+    assert not je.may_hold_episodes(title, AppConfig())
+    assert not je.may_hold_episodes(
+        _title(INTERLEAVED, chapters=24), AppConfig(split_joined_episodes=False)
+    )
+
+
+# Chapter lengths, in seconds, as on real discs.
+FIVE_EACH = [
+    90,
+    592,
+    598,
+    90,
+    32,
+    90,
+    661,
+    529,
+    90,
+    32,
+    90,
+    571,
+    619,
+    90,
+    32,
+    90,
+    613,
+    463,
+    206,
+    91,
+]
+FIVE_EACH_GROUPS = [(1, 5), (6, 10), (11, 15), (16, 20)]
+EIGHT_EACH = [
+    *(100.0, 53.1, 287.2, 222.7, 376.2, 341.3, 89.5, 30.0),
+    *(100.0, 67.2, 267.1, 352.7, 333.7, 259.8, 89.5, 30.0),
+    *(100.0, 61.7, 345.2, 226.1, 341.8, 305.7, 89.5, 30.0),
+    *(100.0, 29.3, 291.8, 313.9, 283.1, 362.4, 89.5, 30.0),
+]
+EIGHT_EACH_GROUPS = [(1, 8), (9, 16), (17, 24), (25, 32)]
+UNLIKE = [
+    *(90, 610, 610, 90, 90, 675, 675, 90, 90, 620, 620, 90),
+    *(90, 660, 660, 90, 90, 630, 630, 90, 90, 650, 650, 90),
+]
+FILM = [412, 388, 501, 297, 455, 620, 342, 518, 377, 466, 590, 434]
+
+
+def _episodes(monkeypatch, tmp_path, lengths, groups):
+    """First and last chapter of the episodes split_episodes would cut."""
+    chapters, start = [], 0.0
+    for length in lengths:
+        chapters.append({"start_time": str(start), "end_time": str(start + length)})
+        start += length
+    found = []
+
+    def find(*args):
+        found.extend(real(*args))
+        return []
+
+    real = je._find_episodes
+    monkeypatch.setattr(je, "_probe", lambda *a: {"chapters": chapters})
+    monkeypatch.setattr(je, "_find_episodes", find)
+    limits = {"min_seconds": 18 * 60, "max_seconds": 70 * 60, "max_spread": 120}
+    assert je.split_episodes(tmp_path / "X_t00.mkv", groups, **limits) == []
+    return found
+
+
+@pytest.mark.parametrize(
+    ("lengths", "groups", "expected"),
+    [
+        (FIVE_EACH, FIVE_EACH_GROUPS, FIVE_EACH_GROUPS),
+        # The map ends in a moment the file has no chapter for, or a tiny one.
+        (FIVE_EACH, [*FIVE_EACH_GROUPS, (21, 21)], FIVE_EACH_GROUPS),
+        ([*FIVE_EACH, 0.5], [*FIVE_EACH_GROUPS, (21, 21)], FIVE_EACH_GROUPS),
+        ([*FIVE_EACH, 0.5], [*FIVE_EACH_GROUPS[:3], (16, 21)], FIVE_EACH_GROUPS),
+        # No usable map: the opening and ending repeat.
+        (EIGHT_EACH, [], EIGHT_EACH_GROUPS),
+        ([*EIGHT_EACH, 0.5, 0.5, 0.1], [], EIGHT_EACH_GROUPS),
+    ],
+)
+def test_episodes_found_in_the_files_chapters(monkeypatch, tmp_path, lengths, groups, expected):
+    assert _episodes(monkeypatch, tmp_path, lengths, groups) == expected
+
+
+@pytest.mark.parametrize(
+    ("lengths", "groups"),
+    [
+        (FILM, []),
+        ([300] * 20, []),  # chapters at fixed intervals
+        ([300] * 20, [*FIVE_EACH_GROUPS, (21, 21)]),
+        (EIGHT_EACH[:16], []),  # two episodes: too few to be sure
+        (EIGHT_EACH[:-1], []),
+        ([8, *FIVE_EACH[1:4], 9] * 4, []),  # repeats too short to be an opening
+        # Episodes too unlike, or too short, are not paired into longer ones.
+        (UNLIKE, []),
+        (UNLIKE, [(n, n + 3) for n in range(1, 25, 4)]),
+        ([90, 300, 420, 90] * 6, []),
+        ([90, 810] * 6, []),
+        # A logo first, and no preview last: every group starts with a preview.
+        ([12, *[90, 592, 598, 90, 30] * 3, 90, 592, 598, 90], []),
+        # No recap in the first episode: every group ends with the next one's.
+        ([*[90, 592, 598, 90, 45] * 3, 90, 592, 598, 90, 25], []),
+        # A chapter missing from the first episode puts the map's cuts one off.
+        ([90, 1190, *FIVE_EACH[3:]], [*FIVE_EACH_GROUPS, (21, 21)]),
+        ([90, 1190, *FIVE_EACH[3:], 90], [*FIVE_EACH_GROUPS, (21, 21)]),
+    ],
+)
+def test_chapters_that_prove_nothing(monkeypatch, tmp_path, lengths, groups):
+    assert _episodes(monkeypatch, tmp_path, lengths, groups) == []
+
+
+def test_unreadable_chapters_only_matter_for_a_title_with_a_map(monkeypatch, tmp_path):
+    def probe(*args):
+        raise je.SplitError("ffprobe could not run: timed out")
+
+    monkeypatch.setattr(je, "_probe", probe)
+    assert je.split_episodes(tmp_path / "X_t00.mkv", [], **LIMITS) == []
+    with pytest.raises(je.SplitError):
+        je.split_episodes(tmp_path / "X_t00.mkv", [(1, 3), (4, 6), (7, 9)], **LIMITS)
+
+
+@needs_ffmpeg
+def test_split_without_a_map_keeps_a_tiny_last_chapter_in_the_last_episode(tmp_path, monkeypatch):
+    monkeypatch.setattr(je, "_MARK_MIN_SECONDS", 9)
+    monkeypatch.setattr(je, "_MARK_MIN_VARIETY", 9)
+    source = _make_joined(tmp_path / "X_t00.mkv", lengths=[10, 30, 10] * 3 + [2.4])
+    limits = {"min_seconds": 49, "max_seconds": 60, "max_spread": 5}
+    parts = je.split_episodes(source, [], **limits)
+    assert [(p.duration_seconds, p.chapter_count) for p in parts] == [(50, 3), (50, 3), (52, 3)]
+    for stream in ("v", "a"):
+        assert b"".join(_packets(p.path, stream) for p in parts) == _packets(source, stream)
+
+
+def _make_joined(path, seconds=9, chapters=9, lengths=None):
+    """A title of chapters, of 1 s unless told, with a keyframe every half second."""
+    lengths = lengths or [1] * chapters
+    starts = [sum(lengths[:n]) for n in range(len(lengths) + 1)]
+    seconds = max(seconds, starts[-1])
     meta = path.with_suffix(".txt")
     meta.write_text(
         ";FFMETADATA1\n"
         + "".join(
-            f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={i * 1000}\nEND={(i + 1) * 1000}\n"
-            for i in range(chapters)
+            f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(start * 1000)}\nEND={round(end * 1000)}\n"
+            for start, end in zip(starts, starts[1:], strict=False)
         )
     )
     subprocess.run(
@@ -137,6 +300,24 @@ def test_split_is_lossless_and_keeps_chapters(tmp_path):
 
 
 @needs_ffmpeg
+def test_a_subtitle_shown_past_an_episodes_end_does_not_make_it_too_long(tmp_path):
+    cues = tmp_path / "cues.srt"
+    cues.write_text(
+        "1\n00:00:02,500 --> 00:00:08,000\nA\n\n2\n00:00:08,500 --> 00:00:14,000\nB\n\n"
+    )
+    plain = _make_joined(tmp_path / "plain.mkv")
+    source = tmp_path / "X_t00.mkv"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(plain), "-i", str(cues), "-map", "0", "-map", "1"]
+        + ["-map_chapters", "0", "-c", "copy", str(source)],
+        check=True,
+    )
+    parts = je.split_episodes(source, [(1, 3), (4, 6), (7, 9)], **LIMITS)
+    assert [p.duration_seconds for p in parts] == [3, 3, 3]
+    assert b"".join(_packets(p.path, "s") for p in parts) == _packets(source, "s")
+
+
+@needs_ffmpeg
 def test_a_percent_sign_in_the_name_is_only_a_name(tmp_path):
     source = _make_joined(tmp_path / "100% X_t00.mkv")
     parts = je.split_episodes(source, [(1, 3), (4, 6), (7, 9)], **LIMITS)
@@ -166,6 +347,26 @@ def test_a_stopped_split_leaves_only_the_source(tmp_path):
 def test_chapters_that_are_not_episodes_are_left_alone(tmp_path, groups, limits):
     source = _make_joined(tmp_path / "X_t00.mkv")
     assert je.split_episodes(source, groups, **limits) == []
+    assert [p.name for p in tmp_path.iterdir()] == ["X_t00.mkv"]
+
+
+@needs_ffmpeg
+def test_chosen_chapters_are_the_cuts(tmp_path):
+    # Lengths no automatic split would take, and a last chapter it would drop.
+    source = _make_joined(tmp_path / "X_t00.mkv", lengths=[1, 3, 1, 2, 2, 0.5])
+    parts = je.split_episodes(source, [], **{**LIMITS, "min_seconds": 100}, starts_at=[3, 6])
+    assert [p.chapter_count for p in parts] == [2, 3, 1]
+    lengths = [je._video_seconds(p.path) for p in parts]
+    assert lengths == pytest.approx([4, 5, 0.5], abs=0.3)
+    for stream in ("v", "a"):
+        assert b"".join(_packets(p.path, stream) for p in parts) == _packets(source, stream)
+
+
+@needs_ffmpeg
+def test_a_chosen_chapter_the_file_lacks_fails(tmp_path):
+    source = _make_joined(tmp_path / "X_t00.mkv")
+    with pytest.raises(je.SplitError, match="no chapter 10: the file has 9"):
+        je.split_episodes(source, [], **LIMITS, starts_at=[4, 10])
     assert [p.name for p in tmp_path.iterdir()] == ["X_t00.mkv"]
 
 
@@ -297,6 +498,26 @@ async def test_joined_title_becomes_one_title_per_episode(tmp_path, monkeypatch,
     # The parts are not the disc's titles, so they are not sent anywhere as such.
     assert generate_export(job, rows, None) is None
     assert "as disc 1 of the set" in job.review_reason
+
+
+@pytest.mark.asyncio
+async def test_a_title_without_a_usable_map_is_split_by_its_chapters(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, title_id = await _seed(tmp_path, segment_map=INTERLEAVED, chapter_count=24)
+    await _dispatch(tmp_path, job_id, title_id)
+    _, rows = await _rows(job_id)
+    assert [r.matched_episode for r in rows] == ["S01E01", "S01E02", "S01E03"]
+    quiet.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_very_long_title_without_episodes_is_matched_whole(tmp_path, monkeypatch, quiet):
+    monkeypatch.setattr(JM, "split_episodes", lambda *a, **k: [])
+    job_id, title_id = await _seed(
+        tmp_path, segment_map="1-24", chapter_count=24, duration_seconds=4 * 3600
+    )
+    source = await _dispatch(tmp_path, job_id, title_id)
+    quiet.assert_called_once_with(job_id, title_id, source)
 
 
 @pytest.mark.asyncio
@@ -858,3 +1079,343 @@ async def test_a_last_part_marked_extra_is_not_an_episode(tmp_path, monkeypatch,
     await job_manager.apply_review(first, rows[2].id, "extra")
     await job_manager._number_later_discs(first)
     assert _numbers((await _rows(second))[1]) == ["S01E12", "S01E13", "S01E14"]
+
+
+async def _whole_in_review(tmp_path, monkeypatch, staging="", **fields):
+    monkeypatch.setattr(JM, "count_chapters", lambda path: 12)
+    config = (await config_service.get_config()).model_copy(
+        update={"staging_path": str(tmp_path / staging)}
+    )
+    monkeypatch.setattr(config_service, "get_config", AsyncMock(return_value=config))
+    source = tmp_path / "X_t00.mkv"
+    source.write_bytes(b"joined")
+    job_id, title_id = await _seed(tmp_path, state=JobState.REVIEW_NEEDED, segment_map="")
+    fields = {"state": TitleState.REVIEW, "output_filename": str(source)} | fields
+    async with _unit_session_factory() as session:
+        title = await session.get(DiscTitle, title_id)
+        for name, value in fields.items():
+            setattr(title, name, value)
+        await session.commit()
+    return job_id, title_id
+
+
+@pytest.mark.asyncio
+async def test_a_title_in_review_is_split_at_chosen_chapters(tmp_path, monkeypatch, quiet):
+    asked = []
+    _fake_split(monkeypatch)
+    split = JM.split_episodes
+    monkeypatch.setattr(
+        JM, "split_episodes", lambda *a, **k: asked.append((a[1], k["starts_at"])) or split(*a, **k)
+    )
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    job, rows = await _rows(job_id)
+    assert asked == [([], [4, 7])]
+    assert job.state == JobState.REVIEW_NEEDED
+    assert [(r.state, r.matched_episode) for r in rows] == [
+        (TitleState.REVIEW, f"S01E0{n}") for n in (1, 2, 3)
+    ]
+    assert not (tmp_path / "X_t00.mkv").exists()
+    quiet.assert_not_awaited()
+    with pytest.raises(ValueError, match="already an episode"):
+        await job_manager.split_title(job_id, title_id, [2])
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_split_forgets_what_was_decided_about_the_whole(
+    tmp_path, monkeypatch, quiet
+):
+    _fake_split(monkeypatch)
+    decided = {
+        "conflict_resolution": "overwrite",
+        "edition": "Extended",
+        "is_extra": True,
+        "match_source": "user",
+        "chromaprint_blob": b"whole",
+    }
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch, **decided)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    first = (await _rows(job_id))[1][0]
+    assert {name: getattr(first, name) for name in decided} == {
+        "conflict_resolution": None,
+        "edition": None,
+        "is_extra": False,
+        "match_source": None,
+        "chromaprint_blob": None,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [None, "disk full"])
+async def test_a_chosen_split_leaves_saved_numbers_alone(tmp_path, monkeypatch, quiet, error):
+    _fake_split(monkeypatch, error=error)
+    rematch = AsyncMock()
+    monkeypatch.setattr(job_manager._finalization, "_rematch_title", rematch)
+    monkeypatch.setattr(job_manager._finalization, "_review_passes", {})  # as after a restart
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    await _add(
+        job_id,
+        title_index=1,
+        state=TitleState.REVIEW,
+        matched_episode="S01E09",
+        match_confidence=1.0,
+        duration_seconds=1500,
+    )
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    job, rows = await _rows(job_id)
+    rematch.assert_not_awaited()
+    assert job.state == JobState.REVIEW_NEEDED
+    assert [r.matched_episode for r in rows if r.title_index == 1] == ["S01E09"]
+
+
+@pytest.mark.asyncio
+async def test_two_versions_a_person_saved_are_not_matched_again(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    rematch = AsyncMock(return_value={"dispatched": [1]})
+    monkeypatch.setattr(job_manager._finalization, "_rematch_conflict", rematch)
+    monkeypatch.setattr(job_manager._finalization, "_conflict_passes", {})
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    saved = {"state": TitleState.REVIEW, "matched_episode": "S01E09", "match_confidence": 1.0}
+    await _add(job_id, title_index=1, **saved)
+    await _add(job_id, title_index=2, edition="4x3", **saved)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    rematch.assert_not_awaited()
+    assert (await _rows(job_id))[0].state == JobState.REVIEW_NEEDED
+
+
+@pytest.mark.asyncio
+async def test_a_clash_with_a_saved_number_matches_only_the_other(tmp_path, monkeypatch, quiet):
+    job_id, _ = await _seed(tmp_path)
+    claim = {"state": TitleState.MATCHED, "matched_episode": "S01E09"}
+    await _add(job_id, title_index=1, match_confidence=1.0, **claim)
+    await _add(job_id, title_index=2, match_confidence=0.9, **claim)
+    again = AsyncMock()
+    monkeypatch.setattr(job_manager._matching, "rematch_single_title", again)
+    ids = [r.id for r in (await _rows(job_id))[1] if r.matched_episode]
+    kept = await job_manager._matching.rematch_conflict(job_id, "S01E09", keep_saved=True)
+    assert kept["dispatched"] == ids[1:]
+    # A person who asks for it gets them all matched again.
+    assert (await job_manager._matching.rematch_conflict(job_id, "S01E09"))["dispatched"] == ids
+
+
+@pytest.mark.asyncio
+async def test_a_title_filed_during_its_split_does_not_hold_the_job(tmp_path, monkeypatch, quiet):
+    running, go_on = threading.Event(), threading.Event()
+    _fake_split(monkeypatch, meanwhile=lambda: (running.set(), go_on.wait(10)))
+    done = AsyncMock()
+    monkeypatch.setattr(job_manager._finalization, "check_job_completion", done)
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    assert await asyncio.to_thread(running.wait, 10)
+    async with _unit_session_factory() as session:
+        (await session.get(DiscTitle, title_id)).state = TitleState.COMPLETED
+        await session.commit()
+    go_on.set()
+    await _settled(title_id)
+    done.assert_awaited_once()
+    assert len((await _rows(job_id))[1]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content_type", "state"),
+    [
+        (ContentType.MOVIE, JobState.ORGANIZING),
+        (ContentType.MOVIE, JobState.REVIEW_NEEDED),
+        (ContentType.MOVIE, JobState.MATCHING),
+        (ContentType.TV, JobState.ORGANIZING),
+        (ContentType.TV, JobState.RIPPING),
+    ],
+)
+async def test_a_job_filed_during_a_split_is_left_alone(
+    tmp_path, monkeypatch, quiet, content_type, state
+):
+    running, go_on = threading.Event(), threading.Event()
+    _fake_split(monkeypatch, meanwhile=lambda: (running.set(), go_on.wait(10)))
+    done = AsyncMock()
+    monkeypatch.setattr(job_manager._finalization, "check_job_completion", done)
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    assert await asyncio.to_thread(running.wait, 10)
+    async with _unit_session_factory() as session:
+        job = await session.get(DiscJob, job_id)
+        job.content_type, job.state = content_type, state
+        (await session.get(DiscTitle, title_id)).state = TitleState.MATCHED
+        await session.commit()
+    go_on.set()
+    await _settled(title_id)
+    done.assert_not_awaited()
+    job, rows = await _rows(job_id)
+    assert job.state == state
+    assert len(rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_long_title_matched_as_an_extra_is_split(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    extra = {"state": TitleState.MATCHED, "matched_episode": "extra", "is_extra": True}
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch, **extra, match_confidence=1.0)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    assert [r.matched_episode for r in (await _rows(job_id))[1]] == ["S01E01", "S01E02", "S01E03"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("drive", ["import", "staging"])
+async def test_a_file_in_a_persons_own_folder_is_not_split(tmp_path, monkeypatch, quiet, drive):
+    _fake_split(monkeypatch)
+    mine = tmp_path / "staging-old" / "X_t00.mkv"  # beside the staging folder, not in it
+    mine.parent.mkdir()
+    mine.write_bytes(b"mine")
+    job_id, title_id = await _whole_in_review(
+        tmp_path, monkeypatch, staging="staging", output_filename=str(mine)
+    )
+    async with _unit_session_factory() as session:
+        (await session.get(DiscJob, job_id)).drive_id = drive
+        await session.commit()
+    with pytest.raises(ValueError, match="staging folder"):
+        await job_manager.split_title(job_id, title_id, [4, 7])
+    assert mine.read_bytes() == b"mine"
+
+
+@pytest.mark.asyncio
+async def test_a_title_whose_skipped_match_still_runs_is_not_split(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    live = [True]
+    monkeypatch.setattr(job_manager._matching, "has_live_match", lambda _: live[0])
+    with pytest.raises(ValueError, match="being matched"):
+        await job_manager.split_title(job_id, title_id, [4, 7])
+    assert (await _rows(job_id))[1][0].state == TitleState.REVIEW
+    live[0] = False
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    assert len((await _rows(job_id))[1]) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_title_being_split_is_not_split_twice(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    first = asyncio.create_task(job_manager.split_title(job_id, title_id, [4, 7]))
+    await asyncio.sleep(0)
+    with pytest.raises(ValueError, match="being matched"):
+        await job_manager.split_title(job_id, title_id, [4, 7])
+    await first
+    await _settled(title_id)
+    assert len((await _rows(job_id))[1]) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_failed_chosen_split_says_so_and_can_be_repeated(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch, error="disk full")
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    await job_manager.split_title(job_id, title_id, [4, 12])
+    await _settled(title_id)
+    job, rows = await _rows(job_id)
+    assert (job.state, rows[0].state) == (JobState.REVIEW_NEEDED, TitleState.REVIEW)
+    assert "disk full" in json.loads(rows[0].match_details)["reason"]
+    assert (tmp_path / "X_t00.mkv").exists()
+
+    _fake_split(monkeypatch)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    assert len((await _rows(job_id))[1]) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("starts_at", [[], [1, 4], [0], [-2], [7, 4], [4, 4]])
+async def test_chosen_chapters_must_be_in_order(tmp_path, monkeypatch, quiet, starts_at):
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="in order"):
+        await job_manager.split_title(job_id, title_id, starts_at)
+    assert (await _rows(job_id))[1][0].state == TitleState.REVIEW
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fields", "job_state", "reason"),
+    [
+        ({"state": TitleState.COMPLETED}, None, "waiting in review"),
+        ({}, JobState.MATCHING, "waiting in review"),
+        ({}, None, "no chapter 13: this title has 12"),
+        ({"output_filename": None}, None, "missing"),
+        ({"output_filename": "/nowhere/X_t00.mkv"}, None, "missing"),
+    ],
+)
+async def test_a_title_that_cannot_be_split_now_is_left_alone(
+    tmp_path, monkeypatch, quiet, fields, job_state, reason
+):
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch, **fields)
+    if job_state:
+        async with _unit_session_factory() as session:
+            (await session.get(DiscJob, job_id)).state = job_state
+            await session.commit()
+    before = [r.model_dump() for r in (await _rows(job_id))[1]]
+    with pytest.raises(ValueError, match=reason):
+        await job_manager.split_title(job_id, title_id, [4, 13])
+    assert [r.model_dump() for r in (await _rows(job_id))[1]] == before
+    assert title_id not in job_manager._inflight_match_dispatch
+    assert title_id not in job_manager._splitting
+
+
+@pytest.mark.asyncio
+async def test_matching_again_while_the_chapters_are_checked_wins(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+
+    async def meanwhile(_):
+        await job_manager.rerun_matching(job_id)
+
+    monkeypatch.setattr(job_manager._prewarmer, "cancel_and_wait", meanwhile)
+    with pytest.raises(ValueError, match="waiting in review"):
+        await job_manager.split_title(job_id, title_id, [4, 7])
+    await asyncio.sleep(0)
+    quiet.assert_awaited_once()  # the title is matched, not left queued for nobody
+    assert title_id not in job_manager._splitting
+
+
+@pytest.mark.asyncio
+async def test_matching_again_during_a_chosen_split_leaves_it_alone(tmp_path, monkeypatch, quiet):
+    running, go_on = threading.Event(), threading.Event()
+    _fake_split(monkeypatch, meanwhile=lambda: (running.set(), go_on.wait(10)))
+    # Too short for Engram to split by itself.
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch, duration_seconds=2900)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    assert await asyncio.to_thread(running.wait, 10)
+    await job_manager.rerun_matching(job_id)
+    await asyncio.sleep(0)
+    go_on.set()
+    await _settled(title_id)
+    quiet.assert_not_awaited()
+    assert len((await _rows(job_id))[1]) == 3
+
+
+@pytest.mark.asyncio
+async def test_the_split_route(tmp_path, monkeypatch, quiet):
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    asked = AsyncMock()
+    monkeypatch.setattr(job_manager, "split_title", asked)
+    url = f"/api/jobs/{job_id}/titles/{title_id}/split"
+
+    async def session():
+        async with _unit_session_factory() as s:
+            yield s
+
+    app.dependency_overrides[get_session] = session
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            assert (await client.post(url, json={"starts_at": [4, 7]})).status_code == 200
+            asked.assert_awaited_once_with(job_id, title_id, [4, 7])
+            assert (await client.post(url, json={"starts_at": []})).status_code == 422
+            missing = url.replace(f"titles/{title_id}", "titles/99999")
+            assert (await client.post(missing, json={"starts_at": [4]})).status_code == 404
+            asked.side_effect = ValueError("not now")
+            refused = await client.post(url, json={"starts_at": [4]})
+            assert (refused.status_code, refused.json()["detail"]) == (400, "not now")
+    finally:
+        app.dependency_overrides.pop(get_session, None)
