@@ -5679,7 +5679,7 @@ class JobManager:
                 ):
                     if parts:
                         shutil.rmtree(parts[0].path.parent, ignore_errors=True)
-                    # Any other job is already being filed, or checks when its rip ends.
+                    # Any other job has its own way on.
                     if (
                         job is not None
                         and job.content_type == ContentType.TV
