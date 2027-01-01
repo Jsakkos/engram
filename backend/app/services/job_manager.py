@@ -5679,7 +5679,12 @@ class JobManager:
                 ):
                     if parts:
                         shutil.rmtree(parts[0].path.parent, ignore_errors=True)
-                    if job is not None and job.state not in TERMINAL_JOB_STATES:
+                    # Any other job is already being filed, or checks when its rip ends.
+                    if (
+                        job is not None
+                        and job.content_type == ContentType.TV
+                        and job.state == JobState.MATCHING
+                    ):
                         await self._finalization.check_job_completion(session, job_id)
                     return
                 too_long = title.duration_seconds >= config.analyst_joined_episodes_min_duration
