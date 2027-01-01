@@ -1642,6 +1642,7 @@ function ReviewQueue() {
                                 onDeepRematch={handleRematchConflict}
                                 onTryLLMMatch={handleTryLLMMatch}
                                 onAcceptLLMSuggestion={handleAcceptLLMSuggestion}
+                                onSplit={() => navigate('/')}
                                 variant={selectedEditions[selectedTitle.id]}
                                 variants={selectedEditions}
                                 onVariantChange={(label) => handleEditionChange(selectedTitle.id, label)}

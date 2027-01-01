@@ -6,7 +6,7 @@ All notable changes to Engram will be documented in this file.
 
 ### Added
 
-- A long title that holds several episodes Engram can't tell apart can be split at chapters you choose, without re-encoding. While it waits in review, send `POST /api/jobs/{job_id}/titles/{title_id}/split` with the chapter each episode but the first starts at, as in `{"starts_at": [5, 9, 13]}`. The episodes then wait in review like those Engram splits itself.
+- A long title that holds several episodes Engram can't tell apart can be split at chapters you choose, without re-encoding. While it waits in review, press **Split…** and enter the chapter each episode but the first starts at, such as `5, 9, 13`. The episodes then wait in review like those Engram splits itself. The API offers the same as `POST /api/jobs/{job_id}/titles/{title_id}/split`.
 
 ### Fixed
 
