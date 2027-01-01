@@ -1203,6 +1203,24 @@ async def test_a_clash_with_a_saved_number_matches_only_the_other(tmp_path, monk
 
 
 @pytest.mark.asyncio
+async def test_a_title_filed_during_its_split_does_not_hold_the_job(tmp_path, monkeypatch, quiet):
+    running, go_on = threading.Event(), threading.Event()
+    _fake_split(monkeypatch, meanwhile=lambda: (running.set(), go_on.wait(10)))
+    done = AsyncMock()
+    monkeypatch.setattr(job_manager._finalization, "check_job_completion", done)
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    assert await asyncio.to_thread(running.wait, 10)
+    async with _unit_session_factory() as session:
+        (await session.get(DiscTitle, title_id)).state = TitleState.COMPLETED
+        await session.commit()
+    go_on.set()
+    await _settled(title_id)
+    done.assert_awaited_once()
+    assert len((await _rows(job_id))[1]) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_long_title_matched_as_an_extra_is_split(tmp_path, monkeypatch, quiet):
     _fake_split(monkeypatch)
     extra = {"state": TitleState.MATCHED, "matched_episode": "extra", "is_extra": True}

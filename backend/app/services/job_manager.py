@@ -5679,6 +5679,8 @@ class JobManager:
                 ):
                     if parts:
                         shutil.rmtree(parts[0].path.parent, ignore_errors=True)
+                    if job is not None and job.state not in TERMINAL_JOB_STATES:
+                        await self._finalization.check_job_completion(session, job_id)
                     return
                 too_long = title.duration_seconds >= config.analyst_joined_episodes_min_duration
                 if groups and not parts and error is None and too_long:

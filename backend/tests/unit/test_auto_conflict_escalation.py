@@ -246,6 +246,7 @@ class TestEscalation:
         calls: list[tuple] = []
 
         async def fake(jid, ep, num_points=None, min_vote_count=None, keep_saved=False):
+            assert keep_saved
             calls.append((num_points, min_vote_count))
             return {"dispatched": [1], "skipped": []}
 

@@ -52,8 +52,16 @@ _PART_NAME_RE = re.compile(r"_part\d{2}\.mkv$", re.IGNORECASE)
 # What a person can do about a long title that stays whole, by the buttons' names.
 WHOLE_TITLE_HELP = (
     'If it is a film, press "Wrong title?" (or "Edit ID") on the dashboard and make it a movie. '
-    "If it is episodes, Engram cannot tell where each starts: once it is ripped, press "
-    '"Split…" in review and give the chapters.'
+    'If it is episodes, Engram cannot tell where each starts: press "Split…" in review and '
+    "give the chapters."
+)
+
+
+# The same, said before the rip.
+WHOLE_DISC_HELP = (
+    'If it is a film, press "Wrong title?" (or "Edit ID") on the dashboard and make it a movie. '
+    "If it is episodes, confirm the series. Engram cannot tell where each one starts: once the "
+    'disc is ripped and matched, press "Split…" in review and give the chapters.'
 )
 
 

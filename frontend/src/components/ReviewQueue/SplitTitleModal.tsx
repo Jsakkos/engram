@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { SvActionButton, SvPanel, sv } from '../../app/components/synapse';
 import { splitTitle } from '../../api/client';
 import type { DiscTitle } from '../../types';
@@ -74,7 +75,7 @@ export function SplitTitleModal({
                 Split…
             </SvActionButton>
 
-            {open && (
+            {open && createPortal(
                 <div
                     role="dialog"
                     tabIndex={-1}
@@ -149,7 +150,7 @@ export function SplitTitleModal({
                             </div>
                             <div style={line}>
                                 The episodes replace this title and wait in review. Nothing is
-                                re-encoded. Save your other choices on this page first.
+                                re-encoded. Choices on this page that are not saved are lost.
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                                 <SvActionButton tone="neutral" size="md" onClick={close} disabled={busy}>
@@ -166,7 +167,8 @@ export function SplitTitleModal({
                             </div>
                         </div>
                     </SvPanel>
-                </div>
+                </div>,
+                document.body,
             )}
         </>
     );

@@ -13,7 +13,7 @@ from app.core.joined_episodes import (
     NO_CHAPTERS_HELP,
     SPLITTING_OFF_HELP,
     UNMAPPED_TITLE_HELP,
-    WHOLE_TITLE_HELP,
+    WHOLE_DISC_HELP,
     episode_chapter_groups,
     may_hold_episodes,
 )
@@ -737,7 +737,7 @@ class DiscAnalyst:
                 elif (main_title.chapter_count or 0) < 2:
                     help_text = NO_CHAPTERS_HELP
                 elif config.split_joined_episodes:
-                    help_text = WHOLE_TITLE_HELP
+                    help_text = WHOLE_DISC_HELP
                 else:
                     help_text = SPLITTING_OFF_HELP
                 result.review_reason = (
