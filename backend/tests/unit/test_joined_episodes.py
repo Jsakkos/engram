@@ -1172,6 +1172,47 @@ async def test_a_chosen_split_leaves_saved_numbers_alone(tmp_path, monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_two_versions_a_person_saved_are_not_matched_again(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    rematch = AsyncMock(return_value={"dispatched": [1]})
+    monkeypatch.setattr(job_manager._finalization, "_rematch_conflict", rematch)
+    monkeypatch.setattr(job_manager._finalization, "_conflict_passes", {})
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch)
+    saved = {"state": TitleState.REVIEW, "matched_episode": "S01E09", "match_confidence": 1.0}
+    await _add(job_id, title_index=1, **saved)
+    await _add(job_id, title_index=2, edition="4x3", **saved)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    rematch.assert_not_awaited()
+    assert (await _rows(job_id))[0].state == JobState.REVIEW_NEEDED
+
+
+@pytest.mark.asyncio
+async def test_a_clash_with_a_saved_number_matches_only_the_other(tmp_path, monkeypatch, quiet):
+    job_id, _ = await _seed(tmp_path)
+    claim = {"state": TitleState.MATCHED, "matched_episode": "S01E09"}
+    await _add(job_id, title_index=1, match_confidence=1.0, **claim)
+    await _add(job_id, title_index=2, match_confidence=0.9, **claim)
+    again = AsyncMock()
+    monkeypatch.setattr(job_manager._matching, "rematch_single_title", again)
+    ids = [r.id for r in (await _rows(job_id))[1] if r.matched_episode]
+    kept = await job_manager._matching.rematch_conflict(job_id, "S01E09", keep_saved=True)
+    assert kept["dispatched"] == ids[1:]
+    # A person who asks for it gets them all matched again.
+    assert (await job_manager._matching.rematch_conflict(job_id, "S01E09"))["dispatched"] == ids
+
+
+@pytest.mark.asyncio
+async def test_a_long_title_matched_as_an_extra_is_split(tmp_path, monkeypatch, quiet):
+    _fake_split(monkeypatch)
+    extra = {"state": TitleState.MATCHED, "matched_episode": "extra", "is_extra": True}
+    job_id, title_id = await _whole_in_review(tmp_path, monkeypatch, **extra, match_confidence=1.0)
+    await job_manager.split_title(job_id, title_id, [4, 7])
+    await _settled(title_id)
+    assert [r.matched_episode for r in (await _rows(job_id))[1]] == ["S01E01", "S01E02", "S01E03"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("drive", ["import", "staging"])
 async def test_a_file_in_a_persons_own_folder_is_not_split(tmp_path, monkeypatch, quiet, drive):
     _fake_split(monkeypatch)

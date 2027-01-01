@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 
 from app.core.joined_episodes import (
+    NO_CHAPTERS_HELP,
     SPLITTING_OFF_HELP,
     UNMAPPED_TITLE_HELP,
     WHOLE_TITLE_HELP,
@@ -733,6 +734,8 @@ class DiscAnalyst:
                 hours = main_title.duration_seconds / 3600
                 if may_hold_episodes(main_title, config):
                     help_text = UNMAPPED_TITLE_HELP
+                elif (main_title.chapter_count or 0) < 2:
+                    help_text = NO_CHAPTERS_HELP
                 elif config.split_joined_episodes:
                     help_text = WHOLE_TITLE_HELP
                 else:

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { SvActionButton, SvPanel, sv } from '../../app/components/synapse';
 import { splitTitle } from '../../api/client';
@@ -24,10 +24,13 @@ export function SplitTitleModal({
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const inputRef = useRef<HTMLInputElement>(null);
 
     const count = title.chapter_count;
     const file = title.output_filename;
-    if (count < 2 || !file || PART_NAME.test(file) || title.state !== 'review') return null;
+    // A long title can also be matched as an extra, for its length.
+    const waiting = title.state === 'review' || title.state === 'matched';
+    if (count < 2 || !file || PART_NAME.test(file) || !waiting) return null;
 
     const parsed = parseSplitChapters(text, count);
     const startsAt = 'startsAt' in parsed ? parsed.startsAt : null;
@@ -47,6 +50,7 @@ export function SplitTitleModal({
             onSplit();
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Failed to split the title');
+            inputRef.current?.focus();
         } finally {
             setBusy(false);
         }
@@ -73,6 +77,7 @@ export function SplitTitleModal({
             {open && (
                 <div
                     role="dialog"
+                    tabIndex={-1}
                     aria-modal="true"
                     aria-labelledby="split-title-heading"
                     onKeyDown={(e: KeyboardEvent) => {
@@ -109,13 +114,14 @@ export function SplitTitleModal({
                                 has {count} chapters; a player such as VLC lists them.
                             </div>
                             <input
+                                ref={inputRef}
                                 type="text"
                                 autoFocus
                                 aria-label="Chapters where the next episodes start"
                                 aria-describedby="split-title-result"
                                 placeholder="5, 9, 13"
                                 value={text}
-                                disabled={busy}
+                                readOnly={busy}
                                 onKeyDown={(e) => {
                                     if (e.key === 'Enter') void handleSplit();
                                 }}

@@ -743,7 +743,12 @@ class FinalizationCoordinator:
             await self._clear_conflict_state(session, job)
             return False
 
-        conflicts = _detect_conflicts(titles)
+        # Where a person saved every claim, as for two versions, nothing is left to settle.
+        conflicts = {
+            code: group
+            for code, group in _detect_conflicts(titles).items()
+            if any(t.match_confidence < 1 for t in group)
+        }
         if not conflicts:
             await self._clear_conflict_state(session, job)
             return False
@@ -773,7 +778,11 @@ class FinalizationCoordinator:
         for group in conflicts.values():
             for raw_code in {t.matched_episode for t in group if t.matched_episode}:
                 result = await self._rematch_conflict(
-                    job_id, raw_code, num_points=next_depth, min_vote_count=None
+                    job_id,
+                    raw_code,
+                    num_points=next_depth,
+                    min_vote_count=None,
+                    keep_saved=True,
                 )
                 dispatched.extend(result.get("dispatched", []))
 

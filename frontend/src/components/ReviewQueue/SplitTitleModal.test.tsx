@@ -50,6 +50,11 @@ describe('SplitTitleModal', () => {
         expect(screen.queryByRole('button')).toBeNull();
     });
 
+    it('is offered for a long title matched as an extra', () => {
+        show({ state: 'matched', matched_episode: 'extra' });
+        expect(screen.getByRole('button', { name: 'Split…' })).toBeEnabled();
+    });
+
     it('shows the episodes, then sends the chapters', async () => {
         const fetched = answer({});
         const onSplit = show();
@@ -76,8 +81,11 @@ describe('SplitTitleModal', () => {
         answer({ ok: false, status: 400, text: async () => '{"detail": "Not now"}' });
         const onSplit = show();
         type('5');
-        fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+        const split = screen.getByRole('button', { name: 'Split' });
+        split.focus();
+        fireEvent.click(split);
         await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Not now'));
+        expect(screen.getByRole('textbox')).toHaveFocus();
         expect(onSplit).not.toHaveBeenCalled();
         fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
         expect(screen.queryByRole('dialog')).toBeNull();

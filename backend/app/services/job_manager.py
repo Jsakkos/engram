@@ -3069,7 +3069,9 @@ class JobManager:
                     raise ValueError(f"Job {job_id} or title {title_id} not found")
                 if job.content_type != ContentType.TV:
                     raise ValueError("Only a TV disc's title can be split into episodes")
-                if job.state != JobState.REVIEW_NEEDED or title.state != TitleState.REVIEW:
+                # A long title can also be matched as an extra, for its length.
+                splittable = (TitleState.REVIEW, TitleState.MATCHED)
+                if job.state != JobState.REVIEW_NEEDED or title.state not in splittable:
                     raise ValueError("Only a title waiting in review can be split")
                 if is_episode_part(title):
                     raise ValueError("This title is already an episode split from a longer one")
@@ -3099,7 +3101,7 @@ class JobManager:
                     job is None
                     or title is None
                     or job.state != JobState.REVIEW_NEEDED
-                    or title.state != TitleState.REVIEW
+                    or title.state not in splittable
                     or self._matching.has_live_match(title_id)
                 ):
                     raise ValueError("Only a title waiting in review can be split")
