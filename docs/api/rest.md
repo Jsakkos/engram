@@ -164,6 +164,20 @@ Run the LLM episode matcher for a single title and persist the suggestion to `ma
 
 When no suggestion is available (feature disabled, no transcript, no synopses, AI returned zero confidence, or any internal error), `suggestion` is `null` and `reason` describes why (`"no_suggestion"`, `"cached"`, or `"internal_error"`). On a cached hit (the suggestion was already computed for this title), the existing suggestion is returned with `reason: "cached"` to avoid duplicate Whisper transcription.
 
+### `POST /api/jobs/{job_id}/titles/{title_id}/split`
+
+Split a ripped TV title that holds several episodes at chapters you choose, without re-encoding. For a title Engram left whole because its chapters do not show where the episodes are. The job and the title must be waiting in review, and the file must be in Engram's staging folder: a split replaces it, so a video file imported from your own folder is refused.
+
+**Request:**
+
+```json
+{"starts_at": [5, 9, 13]}
+```
+
+`starts_at` lists the chapter, counted from 1, at which each episode but the first starts; this example makes four episodes. The split runs in the background (`{"status": "splitting", "title_id": 12}`). The episodes then replace the title and wait in review, numbered by their order on the disc when that is known. If the split fails, the title stays whole and unmatched, with the reason on it.
+
+Returns `400` when the title can't be split now or the chapters are not in order, `404` when the title is not found, `422` when the list is empty or has more than 98 chapters.
+
 ### `GET /api/jobs/{job_id}/titles/{title_id}/media`
 
 Streams the ripped file for one title, byte for byte, with HTTP range support

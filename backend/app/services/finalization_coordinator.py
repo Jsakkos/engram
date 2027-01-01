@@ -923,7 +923,8 @@ class FinalizationCoordinator:
             await self._clear_review_state(session, job)
             return False
 
-        review_titles = [t for t in titles if _is_rematchable_review(t)]
+        # A confidence of 1 is a number a person saved.
+        review_titles = [t for t in titles if _is_rematchable_review(t) and t.match_confidence < 1]
         if not review_titles:
             await self._clear_review_state(session, job)
             return False

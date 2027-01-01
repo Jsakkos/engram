@@ -222,6 +222,11 @@ def _probe(path: Path, *entries: str) -> dict:
         raise SplitError(f"ffprobe gave no usable answer for {path.name}") from e
 
 
+def count_chapters(path: Path) -> int:
+    """How many chapters a file has. Raises :class:`SplitError` if it can't be read."""
+    return len(_probe(path, "-show_chapters").get("chapters", []))
+
+
 def _video_seconds(path: Path) -> float:
     """How long the video runs; a file's own length counts a last subtitle's display time."""
     info = _probe(path, "-select_streams", "v:0", "-show_entries", "stream_tags=DURATION")
@@ -241,12 +246,15 @@ def split_episodes(
     max_seconds: float,
     max_spread: float,
     min_episodes: int = 3,
+    starts_at: list[int] | None = None,
     stop: threading.Event | None = None,
 ) -> list[EpisodePart]:
     """Cut ``source`` at its episode groups, leaving ``source`` in place.
 
     ``groups`` are the disc's map, or ``[]`` without a usable one: chapters that
-    repeat from episode to episode are looked for then.
+    repeat from episode to episode are looked for then. ``starts_at`` are the
+    chapters a person chose for the second episode on to start at: those are
+    the cuts, whatever the lengths.
 
     The episodes go to a folder of their own beside ``source``: the disc may
     still be ripping, and a new file next to it would pass for a ripped title.
@@ -258,16 +266,20 @@ def split_episodes(
     try:
         probed = _probe(source, "-show_chapters").get("chapters", [])
     except SplitError as e:
-        if groups:
+        if groups or starts_at:
             raise
         # Nothing says the title holds episodes, so it is matched as usual.
         logger.warning(f"{sanitize_log_value(source.name)}: chapters not read: {e}")
         return []
     chapters = [(float(c["start_time"]), float(c["end_time"])) for c in probed]
     mapped_exactly = bool(groups) and len(chapters) == groups[-1][1]
+    if starts_at and starts_at[-1] > len(chapters):
+        raise SplitError(f"there is no chapter {starts_at[-1]}: the file has {len(chapters)}")
     leftover = min(_LEFTOVER_SECONDS, min_seconds / 20)
     title_end = chapters[-1][1] if chapters else 0.0
-    while len(chapters) > 1 and chapters[-1][1] - chapters[-1][0] < leftover:
+    # A chapter a person chose is never a leftover.
+    fewest = max(starts_at or [1])
+    while len(chapters) > fewest and chapters[-1][1] - chapters[-1][0] < leftover:
         chapters.pop()
 
     def alike(found) -> bool:
@@ -278,7 +290,12 @@ def split_episodes(
             and max(lengths) - min(lengths) <= max_spread
         )
 
-    groups = _find_episodes(chapters, groups, mapped_exactly, min_episodes, alike)
+    if starts_at:
+        firsts = [1, *starts_at]
+        lasts = [n - 1 for n in starts_at] + [len(chapters)]
+        groups = list(zip(firsts, lasts, strict=True))
+    else:
+        groups = _find_episodes(chapters, groups, mapped_exactly, min_episodes, alike)
     if not groups:
         logger.info(
             f"{sanitize_log_value(source.name)}: no chapter groups alike and episode-length; "

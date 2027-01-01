@@ -4291,6 +4291,13 @@ class RematchRequest(BaseModel):
     deep: bool = False
 
 
+class SplitRequest(BaseModel):
+    """Request model for splitting a title that holds several episodes."""
+
+    # The chapter each episode but the first starts at, counted from 1.
+    starts_at: list[int] = Field(min_length=1, max_length=98)
+
+
 class ReassignRequest(BaseModel):
     """Request model for manual episode reassignment."""
 
@@ -4676,6 +4683,28 @@ async def rematch_title(
         raise HTTPException(status_code=400, detail=str(e)) from None
 
     return {"status": "rematching", "title_id": title_id}
+
+
+@router.post("/jobs/{job_id}/titles/{title_id}/split")
+async def split_title(
+    title_id: int,
+    request: SplitRequest,
+    job: DiscJob = Depends(get_job_or_404),
+    session: AsyncSession = Depends(get_session),
+):
+    """Split a title in review into episodes at the given chapters, without re-encoding."""
+    title = await session.get(DiscTitle, title_id)
+    if not title or title.job_id != job.id:
+        raise HTTPException(status_code=404, detail="Title not found")
+
+    from app.services.job_manager import job_manager
+
+    try:
+        await job_manager.split_title(job.id, title_id, request.starts_at)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+    return {"status": "splitting", "title_id": title_id}
 
 
 async def _resolve_title_media_path(job: DiscJob, title_id: int, session: AsyncSession) -> Path:

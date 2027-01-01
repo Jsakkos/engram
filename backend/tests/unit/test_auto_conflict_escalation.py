@@ -67,6 +67,17 @@ class TestConflictHelpers:
         assert list(conflicts) == ["S01E03"]
         assert len(conflicts["S01E03"]) == 2
 
+    def test_detect_conflicts_includes_a_number_a_person_saved(self):
+        saved = SimpleNamespace(
+            state=TitleState.REVIEW,
+            matched_episode="S01E03",
+            match_confidence=1.0,
+            duration_seconds=1380,
+            is_extra=False,
+            match_details=None,
+        )
+        assert len(_detect_conflicts([_matched("S01E03"), saved])["S01E03"]) == 2
+
     def test_detect_conflicts_excludes_extras_and_non_rematchable_reviews(self):
         """Extras and titles parked in REVIEW for non-matching reasons (file_exists,
         forced_review, etc.) don't count as conflict candidates even with a
