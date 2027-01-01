@@ -296,6 +296,24 @@ def test_split_is_lossless_and_keeps_chapters(tmp_path):
 
 
 @needs_ffmpeg
+def test_a_subtitle_shown_past_an_episodes_end_does_not_make_it_too_long(tmp_path):
+    cues = tmp_path / "cues.srt"
+    cues.write_text(
+        "1\n00:00:02,500 --> 00:00:08,000\nA\n\n2\n00:00:08,500 --> 00:00:14,000\nB\n\n"
+    )
+    plain = _make_joined(tmp_path / "plain.mkv")
+    source = tmp_path / "X_t00.mkv"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(plain), "-i", str(cues), "-map", "0", "-map", "1"]
+        + ["-map_chapters", "0", "-c", "copy", str(source)],
+        check=True,
+    )
+    parts = je.split_episodes(source, [(1, 3), (4, 6), (7, 9)], **LIMITS)
+    assert [p.duration_seconds for p in parts] == [3, 3, 3]
+    assert b"".join(_packets(p.path, "s") for p in parts) == _packets(source, "s")
+
+
+@needs_ffmpeg
 def test_a_percent_sign_in_the_name_is_only_a_name(tmp_path):
     source = _make_joined(tmp_path / "100% X_t00.mkv")
     parts = je.split_episodes(source, [(1, 3), (4, 6), (7, 9)], **LIMITS)

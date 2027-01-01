@@ -222,6 +222,17 @@ def _probe(path: Path, *entries: str) -> dict:
         raise SplitError(f"ffprobe gave no usable answer for {path.name}") from e
 
 
+def _video_seconds(path: Path) -> float:
+    """How long the video runs; a file's own length counts a last subtitle's display time."""
+    info = _probe(path, "-select_streams", "v:0", "-show_entries", "stream_tags=DURATION")
+    tags = (info.get("streams") or [{}])[0].get("tags", {})
+    try:
+        hours, minutes, seconds = tags["DURATION"].split(":")
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    except (KeyError, ValueError) as e:
+        raise SplitError(f"could not tell how long {path.name} is") from e
+
+
 def split_episodes(
     source: Path,
     groups: list[tuple[int, int]],
@@ -300,8 +311,7 @@ def split_episodes(
             part = work / names[i]
             _write_with_chapters(piece, part, chapters[first - 1 : last])
             piece.unlink()
-            info = _probe(part, "-show_entries", "format=duration").get("format", {})
-            length = float(info.get("duration", 0))
+            length = _video_seconds(part)
             if abs(length - lengths[i]) > 2:
                 raise SplitError(
                     f"episode {i + 1} came out {length:.0f} s long, expected {lengths[i]:.0f} s"
