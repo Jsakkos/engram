@@ -1,11 +1,10 @@
 """Shared AI client for structured-JSON completions across providers.
 
-Wraps anthropic, openai, openrouter, trustedrouter, gemini, and the local servers
-(ollama, lmstudio) behind a single `complete_json` entry point. Each provider adapter
+Wraps anthropic, openai, openrouter, gemini, and the local servers (ollama,
+lmstudio) behind a single `complete_json` entry point. Each provider adapter
 handles its own authentication and structured-JSON convention (prompt-only for
-anthropic, response_format for openai/openrouter/trustedrouter and the local
-servers, which speak the same OpenAI-compatible contract, responseSchema for
-gemini).
+anthropic, response_format for openai/openrouter and the local servers, which
+speak the same OpenAI-compatible contract, responseSchema for gemini).
 """
 
 import asyncio
@@ -24,15 +23,12 @@ logger = logging.getLogger(__name__)
 ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
-TRUSTEDROUTER_API_URL = "https://api.trustedrouter.com/v1/chat/completions"
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 DEFAULT_MODELS = {
     "anthropic": "claude-haiku-4-5-20251001",
     "openai": "gpt-4o-mini",
     "openrouter": "anthropic/claude-haiku-4-5-20251001",
-    # Same model; TrustedRouter publishes it under this id, without the date.
-    "trustedrouter": "anthropic/claude-haiku-4.5",
     "gemini": "gemini-2.5-flash-lite",
 }
 
@@ -53,6 +49,11 @@ LOCAL_DEFAULT_BASE_URLS = {
 # That means DEFAULT_MODELS can no longer double as the set of providers that
 # exist, which is what this is for.
 KNOWN_PROVIDERS = frozenset(DEFAULT_MODELS) | LOCAL_PROVIDERS
+
+# Slugs an earlier release offered and this one does not. init_db() resets a
+# config still set to one of these, key included, because the single stored key
+# would otherwise go to whichever provider is chosen next.
+RETIRED_PROVIDERS = frozenset({"trustedrouter"})
 
 
 def resolve_local_base_url(provider: str, configured: str) -> str:
@@ -76,8 +77,10 @@ def ai_is_configured(provider: str, api_key: str) -> bool:
     disable them at every call site that guards on one. Four such gates exist
     (this module, curator, matching_coordinator, identification_coordinator);
     they all call this rather than testing the key directly.
+
+    A blank or unknown provider is never configured, whatever key is stored.
     """
-    return provider in LOCAL_PROVIDERS or bool(api_key)
+    return provider in LOCAL_PROVIDERS or (provider in KNOWN_PROVIDERS and bool(api_key))
 
 
 _TIMEOUT_SECONDS = 30.0
@@ -129,7 +132,7 @@ def _is_safe_model_name(model: str) -> bool:
     return bool(_MODEL_NAME_RE.match(model))
 
 
-# Display names for all seven provider slugs. The slugs themselves are lowercase
+# Display names for all six provider slugs. The slugs themselves are lowercase
 # identifiers, and these sentences are read by users, so "OpenAI accepted the
 # key" beats "openai accepted the key". Mirrors AI_PROVIDER_LABELS in the
 # frontend's ConfigWizard, though that map still only covers the four remote
@@ -138,7 +141,6 @@ _PROVIDER_LABELS = {
     "anthropic": "Anthropic",
     "openai": "OpenAI",
     "openrouter": "OpenRouter",
-    "trustedrouter": "TrustedRouter",
     "gemini": "Gemini",
     "ollama": "Ollama",
     "lmstudio": "LM Studio",
@@ -259,7 +261,7 @@ def _classify_status(provider: str, exc: httpx.HTTPStatusError) -> ProviderError
     except Exception:  # noqa: BLE001 — a body we cannot read must not mask the status
         body = ""
 
-    # OpenRouter and TrustedRouter signal exhausted credit with 402, unlike OpenAI's 429.
+    # OpenRouter signals exhausted credit with 402, unlike OpenAI's 429.
     if status == 402:
         return "no_credits"
     if status in (401, 403):
@@ -484,19 +486,6 @@ async def complete_json(
         def factory():
             return _call_openai_compatible(
                 prompt, api_key, OPENROUTER_API_URL, model, max_tokens, schema, timeout
-            )
-    elif provider == "trustedrouter":
-
-        def factory():
-            return _call_openai_compatible(
-                prompt,
-                api_key,
-                TRUSTEDROUTER_API_URL,
-                model,
-                max_tokens,
-                schema,
-                timeout,
-                extra_headers={"X-Title": "Engram"},
             )
     elif provider == "gemini":
 
@@ -732,7 +721,6 @@ async def _call_openai_compatible(
     json_schema_mode: bool = False,
     warn_on_model_substitution: bool = False,
     temperature: float | None = 0,
-    extra_headers: dict[str, str] | None = None,
 ) -> dict | None:
     body: dict = {
         "model": model,
@@ -767,7 +755,6 @@ async def _call_openai_compatible(
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
-                **(extra_headers or {}),
             },
             json=body,
         )

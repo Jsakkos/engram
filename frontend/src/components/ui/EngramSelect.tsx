@@ -11,13 +11,15 @@ interface EngramSelectProps {
     onValueChange: (value: string) => void;
     options: EngramSelectOption[];
     disabled?: boolean;
+    /** Shown while `value` is ''. */
+    placeholder?: string;
 }
 
-export function EngramSelect({ id, value, onValueChange, options, disabled }: EngramSelectProps) {
+export function EngramSelect({ id, value, onValueChange, options, disabled, placeholder }: EngramSelectProps) {
     return (
         <Select.Root value={value} onValueChange={onValueChange} disabled={disabled}>
             <Select.Trigger id={id} className="sv-select-trigger">
-                <Select.Value />
+                <Select.Value placeholder={placeholder} />
                 <Select.Icon className="sv-select-icon">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
                         <path d="M6 9l6 6 6-6" />
