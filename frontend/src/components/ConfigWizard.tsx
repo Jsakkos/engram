@@ -1475,7 +1475,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                 placeholder={savedKeys.opensubtitles ? 'Enter new password to replace existing' : 'Your opensubtitles.com password'}
                             />
                             <span className="form-hint">
-                                All three fields (API key, username, and password) are required by OpenSubtitles to download subtitles. Free accounts get 5 subtitle downloads/day; skipped if not configured.
+                                Engram needs all three (API key, username, and password) to download from OpenSubtitles, and skips it if any is missing. Free accounts get 5 subtitle downloads/day.
                             </span>
                         </div>
 
