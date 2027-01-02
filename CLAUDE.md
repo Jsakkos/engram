@@ -266,6 +266,10 @@ Separate `uv` project (never imports `backend/`), deployed with Docker from `dep
   Such a title is neither a version nor an extra: Select must not delete it and extras policies
   must not skip it. `double_feature.py` detects it from the disc name, and a detected disc is
   always held for review. Spec: `docs/superpowers/specs/2027-01-01-double-feature-movies-design.md`.
+- **Extras are numbered unless `keep_extra_names` is on (#1010).** `app/core/extra_names.py` finds the
+  name: TheDiscDB's entry for the title, else an import's own file name, never a MakeMKV name.
+  Callers always pass it; only the organizer checks the setting. A new path that files an extra
+  must pass `extra_name` / `extra_names` too.
 - **MakeMKV output names are not always `*_tNN.mkv` (#958).** The name comes from MakeMKV's
   user-editable template, so a title can be `B1.mkv` (no number) or a bare `t00.mkv`. The
   scan's TINFO attr 27 is stored as `DiscTitle.suggested_filename`; anything that maps a

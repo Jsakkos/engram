@@ -333,6 +333,7 @@ Controls how bonus content (behind-the-scenes, deleted scenes, etc.) is handled 
 | Field | Description | Default |
 |-------|-------------|---------|
 | `extras_policy` | How to handle extras (`"keep"`, `"skip"`, `"ask"`) | `"keep"` |
+| `keep_extra_names` | Name extras descriptively when a real name is known, instead of numbering them | `false` |
 
 With `"skip"`, TV tracks that are clearly too short to be episodes are skipped
 **before ripping**, so they never take up rip time. A track is skipped only when
@@ -349,6 +350,32 @@ Anything that slips through is still caught after ripping, when its length is ch
 against the episode runtimes and it is discarded as an extra.
 
 With `"keep"` or `"ask"`, every track is ripped so extras can be filed or reviewed.
+
+#### Names of extras
+
+By default extras are numbered: `Extra 1.mkv` for a movie, `Show Disc 1 Extra t06.mkv`
+for a TV disc. Turn on **Keep descriptive names for extras** (Settings → Preferences →
+Naming & extras) to use a real name when there is one:
+
+1. **TheDiscDB's name for that title**, when TheDiscDB knows the disc. This needs TheDiscDB
+   lookup to be on.
+2. **For imports, your own file's name.** It is not used when it ends in MakeMKV's title
+   number (`Glass_t01`), contains an episode code, is only a number or a code (`01`, `B1`),
+   or only repeats the movie, show or disc title.
+
+Every other extra is still numbered. That includes the extras of a ripped disc TheDiscDB
+does not have: the names MakeMKV gives titles repeat the disc's name or hold codes such as
+`SF_ES_1`, so Engram never uses them.
+
+| Off | On |
+|-----|----|
+| `Extras/Extra 4.mkv` | `Extras/Song & Story.mkv` |
+| `Extras/Avatar The Last Airbender Disc 3 Extra t11.mkv` | `Extras/Book 3 Finale Pencil Test Animation.mkv` |
+
+No file is ever overwritten. A second movie extra named `Trailer` becomes `Trailer (2)`, and
+a second one in a TV season becomes `Trailer (Disc 2 t06)`. Files already in your library are
+not renamed. If you rip a TV disc again after turning this on, its extras are filed a second
+time under the new names.
 
 #### Movie discs
 

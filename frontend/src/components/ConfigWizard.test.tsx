@@ -666,6 +666,22 @@ describe('ConfigWizard: disc backup before ripping', () => {
     });
 });
 
+describe('ConfigWizard: extras names (#1010)', () => {
+    it('is off by default and is sent when switched on', async () => {
+        render(<ConfigWizard {...noop} isOnboarding={false} initialSection="preferences" />);
+
+        const toggle = await screen.findByLabelText(/keep descriptive names for extras/i);
+        expect(toggle).not.toBeChecked();
+        fireEvent.click(toggle);
+        fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+        const calls = () => (fetch as unknown as Mock).mock.calls as [string, RequestInit?][];
+        await waitFor(() => expect(calls().some((c) => c[1]?.method === 'PUT')).toBe(true));
+        const put = calls().find((c) => c[1]?.method === 'PUT');
+        expect(JSON.parse(put![1]!.body as string).keep_extra_names).toBe(true);
+    });
+});
+
 describe('ConfigWizard — scroll reset on step change (#725)', () => {
     const getBody = (container: HTMLElement) => container.querySelector('.wizard-body') as HTMLElement;
 
@@ -1271,6 +1287,7 @@ describe('ConfigWizard: first-run Preferences step (#726)', () => {
             episode_ordering_preference: 'aired',
             staging_cleanup_policy: 'on_success',
             extras_policy: 'keep',
+            keep_extra_names: false,
             watchdog_enabled: true,
             always_review: false,
             naming_season_format: 'Season {season:02d}',

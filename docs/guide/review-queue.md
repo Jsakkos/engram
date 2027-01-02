@@ -136,7 +136,7 @@ If a disc's name does not mention the second film and your extras policy is to s
 
 ### Bonus discs: file everything as extras
 
-Above the titles, **FILE ALL AS EXTRAS** files every title still listed (the ones you have not discarded) into the movie's `Extras/` folder and completes the job, without choosing a feature. Use it for a bonus disc that Engram identified as the movie itself. The movie's own file is never touched, and the new extras are numbered after any already in that folder, so a bonus disc adds to the extras from the movie disc instead of replacing them. The button asks for a second click to confirm.
+Above the titles, **FILE ALL AS EXTRAS** files every title still listed (the ones you have not discarded) into the movie's `Extras/` folder and completes the job, without choosing a feature. Use it for a bonus disc that Engram identified as the movie itself. The movie's own file is never touched, and the new extras are numbered after any already in that folder (or named, with [Keep descriptive names for extras](../getting-started/configuration.md#names-of-extras) on), so a bonus disc adds to the extras from the movie disc instead of replacing them. The button asks for a second click to confirm.
 
 ## How Review Resumes the Pipeline
 

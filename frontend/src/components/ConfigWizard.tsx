@@ -212,6 +212,7 @@ interface ConfigData {
     stagingCleanupPolicy: string;
     stagingCleanupDays: number;
     extrasPolicy: string;
+    keepExtraNames: boolean;
     makemkvMinTitleLength: number;
     makemkvProfilePath: string;
     alwaysReview: boolean;
@@ -313,6 +314,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
         stagingCleanupPolicy: 'on_success',
         stagingCleanupDays: 7,
         extrasPolicy: 'keep',
+        keepExtraNames: false,
         makemkvMinTitleLength: 120,
         makemkvProfilePath: '',
         alwaysReview: false,
@@ -530,6 +532,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                     stagingCleanupPolicy: data.staging_cleanup_policy || 'on_success',
                     stagingCleanupDays: data.staging_cleanup_days ?? 7,
                     extrasPolicy: data.extras_policy || 'keep',
+                    keepExtraNames: data.keep_extra_names ?? false,
                     makemkvMinTitleLength: data.makemkv_min_title_length ?? 120,
                     makemkvProfilePath: data.makemkv_profile_path || '',
                     alwaysReview: data.always_review ?? false,
@@ -826,6 +829,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                     staging_cleanup_policy: config.stagingCleanupPolicy,
                     staging_cleanup_days: config.stagingCleanupDays,
                     extras_policy: config.extrasPolicy,
+                    keep_extra_names: config.keepExtraNames,
                     makemkv_min_title_length: config.makemkvMinTitleLength,
                     makemkv_profile_path: config.makemkvProfilePath,
                     always_review: config.alwaysReview,
@@ -2337,6 +2341,26 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                         </div>
 
                         {extrasPolicyField}
+
+                        <div className="form-group checkbox-group">
+                            <label className="checkbox-label checkbox-plain">
+                                <input
+                                    type="checkbox"
+                                    checked={config.keepExtraNames}
+                                    onChange={(e) => handleInputChange('keepExtraNames', e.target.checked)}
+                                />
+                                <span className="checkbox-text">
+                                    <strong>Keep descriptive names for extras</strong>
+                                    <span className="checkbox-hint">
+                                        Name an extra after its entry on TheDiscDB (for example{' '}
+                                        &quot;Deleted Scenes&quot;), or after your own file when you import
+                                        one. Extras without such a name are still numbered, including
+                                        those of any ripped disc TheDiscDB doesn&apos;t know. Files already
+                                        in your library are not renamed.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
 
                         {namingConventionField}
 

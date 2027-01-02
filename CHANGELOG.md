@@ -6,6 +6,8 @@ All notable changes to Engram will be documented in this file.
 
 ### Added
 
+- Extras can keep a descriptive name instead of a number. With **Keep descriptive names for extras** on (Settings > Preferences), an extra is filed under its name on TheDiscDB, such as `Song & Story.mkv`, or under your own file's name when you import it. Extras without such a name are numbered as before, including those of a ripped disc TheDiscDB does not have. Off by default, and files already in your library are not renamed (#1010).
+
 - Engram can use your own MakeMKV conversion profile. Set **Custom MakeMKV Profile** in Settings to a `.mmcp.xml` file and its track rules decide which audio and subtitle tracks are ripped. If the file is missing or invalid, the disc is still ripped with MakeMKV's own selection, and the job's details in History say why the profile was not applied (#993).
 
 ### Changed

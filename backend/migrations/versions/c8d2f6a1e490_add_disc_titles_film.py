@@ -1,7 +1,7 @@
 """add disc_titles.film_title/film_year/film_tmdb_id (a second film on one disc)
 
 Revision ID: c8d2f6a1e490
-Revises: 7d4e9a2c1b8f
+Revises: 5c8a1e3f9d62
 Create Date: 2027-01-02 09:00:00.000000
 
 """
@@ -15,7 +15,7 @@ from app.migration_guards import add_column_if_missing
 
 # revision identifiers, used by Alembic.
 revision: str = "c8d2f6a1e490"
-down_revision: str | Sequence[str] | None = "7d4e9a2c1b8f"
+down_revision: str | Sequence[str] | None = "5c8a1e3f9d62"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

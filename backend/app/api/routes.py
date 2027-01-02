@@ -389,6 +389,7 @@ class ConfigResponse(BaseModel):
     staging_cleanup_days: int
     # Extras & naming
     extras_policy: str
+    keep_extra_names: bool
     always_review: bool
     naming_season_format: str
     naming_episode_format: str
@@ -2166,6 +2167,7 @@ async def get_config() -> ConfigResponse:
         staging_cleanup_days=config.staging_cleanup_days,
         # Extras & naming
         extras_policy=config.extras_policy,
+        keep_extra_names=config.keep_extra_names,
         always_review=config.always_review,
         naming_season_format=config.naming_season_format,
         naming_episode_format=config.naming_episode_format,
@@ -3957,6 +3959,7 @@ async def _collect_environment() -> dict:
             "max_concurrent_matches": config.max_concurrent_matches,
             "conflict_resolution_default": config.conflict_resolution_default,
             "extras_policy": config.extras_policy,
+            "keep_extra_names": config.keep_extra_names,
             "always_review": config.always_review,
             "discdb_enabled": config.discdb_enabled,
             "makemkv_min_title_length": config.makemkv_min_title_length,
