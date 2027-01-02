@@ -165,6 +165,11 @@ _GENERIC_FAILURE_MESSAGES = frozenset({"All titles failed to process", "Ripping 
 # User-facing wording for a phase that stopped making progress, keyed by the state
 # the job was stuck in. The watchdog formats these with the elapsed ceiling so the
 # History entry says why the job stopped instead of blaming the user (#506).
+# A disc scan enforces timeout_identifying_seconds itself, checking once a second, and
+# then names what MakeMKV was doing. The watchdog waits this much longer, so that it
+# only steps in when the scan does not.
+SCAN_STALL_GRACE_SECONDS = 5
+
 _STALE_PHASE_FAILURE_MESSAGES = {
     JobState.IDENTIFYING: "Identification stalled — no progress after {timeout}s",
     JobState.RIPPING: "Ripping stalled — no progress after {timeout}s",
@@ -378,6 +383,9 @@ class JobManager:
         self._prewarmer = TranscriptionPrewarmer(
             semaphore_provider=lambda: self._matching._match_semaphore
         )
+
+        # A scan that is still progressing keeps the watchdog from failing its job.
+        self._extractor.on_scan_activity = self._note_activity
 
         # Wire cross-coordinator callbacks
         self._matching.set_callbacks(
@@ -2613,7 +2621,8 @@ class JobManager:
             self._activity_state[job.id] = (job.state, now)
             return
         idle = now - last
-        if idle >= timeout:
+        grace = SCAN_STALL_GRACE_SECONDS if job.state == JobState.IDENTIFYING else 0
+        if idle >= timeout + grace:
             # A stalled BACKUP degrades to a direct rip rather than failing the
             # job, because that is this feature's governing rule: turning the
             # setting on must never make a disc less likely to finish. It bites

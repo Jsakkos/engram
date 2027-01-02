@@ -8,6 +8,7 @@ fixtures here together.
 """
 
 import asyncio
+import io
 from pathlib import Path
 from unittest.mock import patch
 
@@ -72,7 +73,7 @@ def test_license_error_is_a_makemkv_error():
 def _scan(stdout: str, returncode: int):
     ext = MakeMKVExtractor(Path("makemkvcon64.exe"))
     with patch("app.core.extractor.subprocess.Popen") as popen:
-        popen.return_value.communicate.return_value = (stdout, "")
+        popen.return_value.stdout = io.StringIO(stdout)
         popen.return_value.returncode = returncode
         return asyncio.run(ext.scan_disc("E:"))
 
