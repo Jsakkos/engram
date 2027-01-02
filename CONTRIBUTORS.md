@@ -10,3 +10,4 @@ Engram is built primarily by its maintainer, but these community contributors ha
 - [@mkronenfeld](https://github.com/mkronenfeld) — first contribution: v0.46.0
 - [@mattdcamp](https://github.com/mattdcamp) — first contribution: v0.46.1
 - [@stuckj](https://github.com/stuckj) — first contribution: v0.46.2
+- [@jperla](https://github.com/jperla) — first contribution: v0.49.0
