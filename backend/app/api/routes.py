@@ -54,6 +54,7 @@ from app.core.media_formats import (
     media_type_for,
     rglob_media,
 )
+from app.core.movie_films import Film, other_film_names
 from app.core.restarter import (
     RESTART_REQUIRED_FIELDS,
     changed_restart_fields,
@@ -220,6 +221,10 @@ class TitleResponse(BaseModel):
     # The playlist and its clip order: what tells scrambled copies apart (#1009).
     source_filename: str | None = None
     segment_map: str | None = None
+    # The film this title is when it is not the job's (a double feature, #1012).
+    film_title: str | None = None
+    film_year: int | None = None
+    film_tmdb_id: int | None = None
 
     model_config = {"from_attributes": True}
 
@@ -244,6 +249,8 @@ class HistoryJobResponse(BaseModel):
     created_at: str | None = None
     completed_at: str | None = None
     cleared_at: str | None = None
+    # The disc's other films, when it holds more than one (#1012).
+    other_films: list[str] = []
 
 
 class JobDetailResponse(BaseModel):
@@ -566,17 +573,20 @@ def _history_search_clause(q: str):
     """Case-insensitive substring match across the text a user would search by.
 
     Covers the volume label, detected and TMDB titles, the failure text, and
-    any title's matched episode code. ``%``, ``_`` and the escape character are
+    any title's matched episode code or own film (#1012). ``%``, ``_`` and the escape character are
     escaped so a query like ``100%`` is literal, not a wildcard.
     """
     escaped = q.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
     escaped = escaped.replace("%", _LIKE_ESCAPE + "%").replace("_", _LIKE_ESCAPE + "_")
     pattern = f"%{escaped}%"
-    episode_hit = (
+    title_hit = (
         select(DiscTitle.id)
         .where(
             DiscTitle.job_id == DiscJob.id,
-            DiscTitle.matched_episode.ilike(pattern, escape=_LIKE_ESCAPE),
+            or_(
+                DiscTitle.matched_episode.ilike(pattern, escape=_LIKE_ESCAPE),
+                DiscTitle.film_title.ilike(pattern, escape=_LIKE_ESCAPE),
+            ),
         )
         .exists()
     )
@@ -585,7 +595,7 @@ def _history_search_clause(q: str):
         DiscJob.detected_title.ilike(pattern, escape=_LIKE_ESCAPE),
         DiscJob.tmdb_name.ilike(pattern, escape=_LIKE_ESCAPE),
         DiscJob.error_message.ilike(pattern, escape=_LIKE_ESCAPE),
-        episode_hit,
+        title_hit,
     )
 
 
@@ -646,7 +656,18 @@ async def get_job_history(
     result = await session.execute(query)
     jobs = result.scalars().all()
 
-    return [_history_job_dict(j) for j in jobs]
+    films: dict[int, list[DiscTitle]] = {}
+    other_films = await session.execute(
+        select(DiscTitle).where(
+            DiscTitle.job_id.in_([j.id for j in jobs]), DiscTitle.film_title.isnot(None)
+        )
+    )
+    for title in other_films.scalars():
+        films.setdefault(title.job_id, []).append(title)
+
+    return [
+        _history_job_dict(j) | {"other_films": other_film_names(films.get(j.id, []))} for j in jobs
+    ]
 
 
 @router.get("/jobs/stats", response_model=StatsResponse)
@@ -1625,7 +1646,58 @@ async def submit_review(
     except ValueError as e:
         # e.g. an unknown title_id — a client error, not a server fault.
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except OrganizationError as e:
+        # Filing another film on the disc failed (#1012); the job is still in review.
+        raise HTTPException(status_code=500, detail=str(e)) from e
     return {"status": "reviewed", "job_id": job.id}
+
+
+class TitleFilmRequest(BaseModel):
+    """A film other than the job's (#1012)."""
+
+    title: str = Field(min_length=1, max_length=300)
+    year: int | None = Field(default=None, ge=1870, le=2200)
+    tmdb_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("title must not be blank")
+        return value
+
+
+async def _set_title_film(job: DiscJob, title_id: int, film: Film | None) -> dict:
+    if job.state != JobState.REVIEW_NEEDED:
+        raise HTTPException(status_code=400, detail="Job is not awaiting review")
+
+    from app.services.job_manager import job_manager
+
+    try:
+        await job_manager.set_title_film(job.id, title_id, film)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"status": "updated", "job_id": job.id, "title_id": title_id}
+
+
+@router.put("/jobs/{job_id}/titles/{title_id}/film")
+async def set_title_film(
+    title_id: int, request: TitleFilmRequest, job: DiscJob = Depends(get_job_or_404)
+) -> dict:
+    """Say that one title on a movie disc is a different film (#1012).
+
+    Records it only. The title is filed under that film's name when it, or the
+    disc's own film, is selected in review.
+    """
+    film = Film(request.title, request.year, request.tmdb_id, True)
+    return await _set_title_film(job, title_id, film)
+
+
+@router.delete("/jobs/{job_id}/titles/{title_id}/film")
+async def clear_title_film(title_id: int, job: DiscJob = Depends(get_job_or_404)) -> dict:
+    """Say that a title is the disc's own film after all (#1012)."""
+    return await _set_title_film(job, title_id, None)
 
 
 @router.post("/jobs/{job_id}/review/file-as-extras")

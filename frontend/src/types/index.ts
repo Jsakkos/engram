@@ -138,6 +138,10 @@ export interface DiscTitle {
     /** MakeMKV's source playlist ("00005.mpls") and the clips it plays, in order. */
     source_filename?: string | null;
     segment_map?: string | null;
+    /** The film this title is when it is not the job's (a double feature, #1012). */
+    film_title?: string | null;
+    film_year?: number | null;
+    film_tmdb_id?: number | null;
     /** JSON list of the disc's audio stream languages (normalized codes, null = untagged). */
     audio_languages?: string | null;
     /** JSON list of the disc's subtitle stream languages. */

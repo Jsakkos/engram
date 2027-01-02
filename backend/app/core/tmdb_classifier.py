@@ -10,6 +10,7 @@ import requests
 
 from app.core.analyst import _title_tokens
 from app.core.errors import ConfigurationError
+from app.core.movie_films import Film
 from app.models.disc_job import ContentType
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,9 @@ TMDB_DEGRADED_AUTH_FAILED = (
 
 # Popularity threshold for high-confidence matches
 HIGH_POPULARITY_THRESHOLD = 50
+
+# Close enough to be the same title. "Alien" / "Aliens" (0.8) is not.
+SAME_TITLE_SIMILARITY = 0.9
 
 # Same-name collision detection (item 1). Flag a job for review only when two
 # distinct same-name TMDB shows are BOTH plausibly real: the runner-up clears
@@ -102,6 +106,11 @@ def _name_similarity(query: str, candidate: str) -> float:
     # Reduce union for fuzzy-matched pairs (they're "almost" the same token)
     union_size = len(q_tok | c_tok) - len(matched_c)
     return (len(exact_match) + fuzzy_score) / union_size
+
+
+def is_same_title(a: str, b: str) -> bool:
+    """Whether two names are one title, allowing for punctuation and case only."""
+    return _name_similarity(a, b) >= SAME_TITLE_SIMILARITY
 
 
 class TmdbSignal:
@@ -209,6 +218,23 @@ def _search_tmdb(
     except (requests.RequestException, ConnectionError, TimeoutError):
         pass
     return None, []
+
+
+def find_movie_by_name(name: str, api_key: str, timeout: float = 5.0) -> Film | None:
+    """The best-known TMDB movie called ``name``, or None when none has that name.
+
+    Strict on the name, unlike ``classify_from_tmdb``: callers use it to check that a
+    piece of text IS a film title (#1012). Raises ``TmdbAuthError`` on a rejected key.
+    """
+    if not name or not api_key:
+        return None
+    _, results = _search_tmdb(TMDB_SEARCH_MOVIE_URL, name, *_build_auth(api_key), timeout)
+    named = [r for r in results if r.get("id") and is_same_title(name, r.get("title") or "")]
+    if not named:
+        return None
+    best = max(named, key=lambda r: r.get("popularity") or 0.0)
+    year = (best.get("release_date") or "")[:4]
+    return Film(best["title"], int(year) if year.isdigit() else None, best["id"], True)
 
 
 def _collect_same_name_candidates(query: str, results: list[dict]) -> list[dict] | None:

@@ -260,6 +260,12 @@ Separate `uv` project (never imports `backend/`), deployed with Docker from `dep
   movie. `app/core/playlist_obfuscation.py` decides: TheDiscDB's MainMovie, else MakeMKV's
   `FPL_MainFeature` comment (TINFO 49, needs Java; ripped alone, then held for a look), else hold
   before the rip. Every new path that can start a rip must call `_settle_movie_playlists` first.
+- **A movie disc may hold two different films (#1012).** A job still has one film; a title that is
+  another carries its own in `DiscTitle.film_title/film_year/film_tmdb_id` (NULL = the job's).
+  Every movie organize call reads the name from `movie_films.film_for(job, title)`, never the job.
+  Such a title is neither a version nor an extra: Select must not delete it and extras policies
+  must not skip it. `double_feature.py` detects it from the disc name, and a detected disc is
+  always held for review. Spec: `docs/superpowers/specs/2027-01-01-double-feature-movies-design.md`.
 - **Extras are numbered unless `keep_extra_names` is on (#1010).** `app/core/extra_names.py` finds the
   name: TheDiscDB's entry for the title, else an import's own file name, never a MakeMKV name.
   Callers always pass it; only the organizer checks the setting. A new path that files an extra

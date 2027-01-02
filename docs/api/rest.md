@@ -143,6 +143,18 @@ POST /api/jobs/{job_id}/approve-all
 
 Approve all pending review items and continue processing.
 
+### `PUT /api/jobs/{job_id}/titles/{title_id}/film`
+
+Say that one title of a movie disc is a different film from the job's (a double feature). Moves no
+file. The job must be in `review_needed`.
+
+```json
+{"title": "Atlantis: Milo's Return", "year": 2003, "tmdb_id": 8965}
+```
+
+`DELETE` on the same path makes the title the job's film again. Both return `400` when the title
+cannot be changed, for example because it is already filed.
+
 ### `POST /api/jobs/{job_id}/titles/{title_id}/llm-match`
 
 Run the LLM episode matcher for a single title and persist the suggestion to `match_details.llm_suggestion`. Requires `ai_episode_matching_enabled` and the job to have a known `detected_title` + `detected_season`.

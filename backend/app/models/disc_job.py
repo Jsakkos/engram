@@ -299,6 +299,12 @@ class DiscTitle(SQLModel, table=True):
     video_resolution: str | None = None  # e.g., "4K", "1080p", "480p"
     edition: str | None = None  # e.g., "Extended", "Director's Cut", "Theatrical"
 
+    # The film this title is when it is not the job's (a double feature, #1012). NULL
+    # film_title means the job's film. Read through ``app.core.movie_films.film_for``.
+    film_title: str | None = None
+    film_year: int | None = None
+    film_tmdb_id: int | None = None
+
     # Matching results
     matched_episode: str | None = None  # e.g., "S01E01"
     match_confidence: float = 0.0

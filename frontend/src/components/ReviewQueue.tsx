@@ -5,7 +5,8 @@ import { Save, Package, Keyboard } from 'lucide-react';
 import { IcoDisc, IcoPlay, IcoRetry, IcoError } from '../app/components/icons';
 import type { CSSProperties, FocusEvent, ReactNode } from 'react';
 import { Job, DiscTitle, type SeasonAnswer } from '../types';
-import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, renumberedFiles, isHeldMovieExtra, isKeptMovieVersion, isMakemkvPick, isPlaylistHold, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
+import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, renumberedFiles, awaitsOwnFiling, discFilmCount, isFiledFilm, isHeldMovieExtra, isKeptMovieVersion, isMakemkvPick, isPlaylistHold, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, severalFilmsNotice, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
+import { FilmLine } from './ReviewQueue/FilmLine';
 import { MovieExtrasOnlyAction } from './ReviewQueue/MovieExtrasOnlyAction';
 import { PlaylistPicker } from './ReviewQueue/PlaylistPicker';
 import { EPISODE_CONFIG, MATCHING_CONFIG } from '../config/constants';
@@ -21,7 +22,7 @@ import { TvdbAttribution } from './ReviewQueue/TvdbAttribution';
 import { TitleList } from './ReviewQueue/TitleList';
 import { Inspector } from './ReviewQueue/Inspector';
 import { llmErrorToFeedback, llmResultToFeedback, type LLMFeedback } from './ReviewQueue/llmFeedback';
-import { runLLMMatch, reassignEpisode, setShowOrdering, setEpisodeNamespace, dismissTvdbSuggestion, submitReviewBatch, keepMovieVersion, rematchTitle, reIdentifyJob } from '../api/client';
+import { runLLMMatch, reassignEpisode, setShowOrdering, setEpisodeNamespace, dismissTvdbSuggestion, submitReviewBatch, keepMovieVersion, setTitleFilm, rematchTitle, reIdentifyJob, type TitleFilm } from '../api/client';
 import { IdentityGate } from './ReviewQueue/IdentityGate';
 import { ShortcutsOverlay } from './ReviewQueue/ShortcutsOverlay';
 import { useReviewShortcuts } from './ReviewQueue/useReviewShortcuts';
@@ -37,7 +38,7 @@ import { SubtitleUploadModal } from './ReviewQueue/SubtitleUploadModal';
 import { isLocalProvider } from '../utils/localModels';
 
 /** Heading notice of the movie review, by `movieReviewNotice`. */
-const MOVIE_REVIEW_NOTICE_TEXT: Record<MovieReviewNotice, string> = {
+const MOVIE_REVIEW_NOTICE_TEXT: Record<Exclude<MovieReviewNotice, 'several_films'>, string> = {
     conflict: '› THIS MOVIE IS ALREADY IN THE LIBRARY. REPLACE IT, KEEP BOTH, OR DISCARD THIS RIP.',
     nothing_selectable:
         '› NO TITLE IS LEFT TO SELECT AS THE FEATURE. FILE THE REST AS EXTRAS, OR CANCEL THIS JOB FROM THE DASHBOARD.',
@@ -802,6 +803,23 @@ function ReviewQueue() {
         }
     };
 
+    // Say which film a title is (#1012). Files nothing: Select and the title's own
+    // button do that.
+    const handleSetFilm = async (titleId: number, film: TitleFilm | null) => {
+        if (!jobId) return;
+        setIsSaving(true);
+        setError(null);
+        try {
+            await setTitleFilm(parseInt(jobId), titleId, film);
+        } catch (err) {
+            console.error('Failed to set the title\'s film:', err);
+            setError(err instanceof Error ? err.message : 'Failed to change this title\'s film');
+        } finally {
+            await fetchJobDetails();
+            setIsSaving(false);
+        }
+    };
+
     const handleSaveMovie = async (
         titleId: number,
         matchAction: 'save' | 'skip',
@@ -1065,10 +1083,17 @@ function ReviewQueue() {
     // ==================== MOVIE REVIEW ====================
     if (job.content_type === 'movie') {
         const heldPlaylists = titles.filter(isPlaylistHold);
+        const filmCount = discFilmCount(titles);
+        const filmsWaiting = titles.filter(awaitsOwnFiling).length;
+        const jobFilm = `${job.detected_title || job.volume_label}${job.tmdb_year ? ` (${job.tmdb_year})` : ''}`;
         return (
             <SvAtmosphere>
                 <SvPageHeader
-                    title="Select movie version"
+                    title={
+                        filmCount === 1
+                            ? 'Select movie version'
+                            : `${filmCount === 2 ? 'Two' : filmCount} films on this disc`
+                    }
                     subtitle={`› ${job.detected_title || job.volume_label}`}
                     onBack={() => navigate('/')}
                     maxWidth={sv.reviewMovieMaxWidth}
@@ -1088,6 +1113,7 @@ function ReviewQueue() {
                     <SvNotice tone="warn">
                         {(() => {
                             const notice = movieReviewNotice(titles);
+                            if (notice === 'several_films') return severalFilmsNotice(titles);
                             const checkPick = notice === 'held_extras' && movieReviewTitles(titles).some(isMakemkvPick);
                             // The backend's reason says why it asked for a pick,
                             // e.g. that no title is long enough to be the movie
@@ -1170,6 +1196,11 @@ function ReviewQueue() {
                                                         Filed as version · {title.edition}
                                                     </SvBadge>
                                                 )}
+                                                {isFiledFilm(title) && !isKeptMovieVersion(title) && (
+                                                    <SvBadge size="sm" tone={sv.green} dot={false}>
+                                                        Filed
+                                                    </SvBadge>
+                                                )}
                                             </div>
                                             <div
                                                 style={{
@@ -1194,7 +1225,7 @@ function ReviewQueue() {
 
                                         {/* Edition input + Select: the feature's. A held
                                             extra is only kept or discarded (#773). */}
-                                        {!isHeldMovieExtra(title) && !isKeptMovieVersion(title) && (
+                                        {!isHeldMovieExtra(title) && !isKeptMovieVersion(title) && !isFiledFilm(title) && (
                                             <div style={{ width: 192 }}>
                                                 <SvTextInput
                                                     value={selectedEditions[title.id] || ''}
@@ -1206,9 +1237,9 @@ function ReviewQueue() {
                                             </div>
                                         )}
 
-                                        {/* Actions. A kept version is already in the
-                                            library and has nothing left to decide. */}
-                                        {!isKeptMovieVersion(title) && (
+                                        {/* Actions. A kept version or a filed film is already
+                                            in the library and has nothing left to decide. */}
+                                        {!isKeptMovieVersion(title) && !isFiledFilm(title) && (
                                         <div style={{ display: 'flex', gap: 8 }}>
                                             {!isHeldMovieExtra(title) && (
                                                 <SvActionButton
@@ -1216,7 +1247,11 @@ function ReviewQueue() {
                                                     onClick={() => handleSaveMovie(title.id, 'save')}
                                                     disabled={isSaving}
                                                 >
-                                                    Select
+                                                    {title.film_title
+                                                        ? 'File only this'
+                                                        : filmsWaiting > 0
+                                                          ? `File ${filmsWaiting === 1 ? 'both' : 'all'} films`
+                                                          : 'Select'}
                                                 </SvActionButton>
                                             )}
                                             {/* Keep a second cut (4:3 beside 16:9) under its
@@ -1241,6 +1276,14 @@ function ReviewQueue() {
                                         </div>
                                         )}
                                     </div>
+                                    {title.output_filename && (
+                                        <FilmLine
+                                            title={title}
+                                            jobFilm={jobFilm}
+                                            disabled={isSaving}
+                                            onChange={(film) => handleSetFilm(title.id, film)}
+                                        />
+                                    )}
                                 </SvPanel>
                             </motion.div>
                         ))}

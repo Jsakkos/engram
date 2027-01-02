@@ -11,6 +11,7 @@ from loguru import logger
 
 from app import __version__
 from app.core.episode_codes import parse_episode_code
+from app.core.movie_films import other_film_names
 from app.core.security import is_safe_dashboard_url
 from app.models.disc_job import (
     ContentType,
@@ -159,6 +160,8 @@ def build_template_context(
         return {"title": f"Job #{job_id}"} | dict.fromkeys(ALLOWED_TEMPLATE_VARS - {"title"}, "")
 
     title = job.detected_title or job.volume_label or f"Job #{job_id}"
+    # A disc of several films (#1012) names them all.
+    title = ", ".join([title, *other_film_names(titles or [])])
     return {
         "title": title,
         "drive": job.volume_label or "",

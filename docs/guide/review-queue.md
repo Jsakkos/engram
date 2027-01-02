@@ -9,6 +9,7 @@ A job enters the `REVIEW_NEEDED` state when any of the following occur:
 - **Low-confidence matches** -- the episode matching engine, which compares a transcript of the title's audio against reference subtitles, returned results below the auto-match threshold.
 - **Ambiguous content type** -- the disc analysis could not confidently determine whether the disc is TV or movie content.
 - **Multiple feature-length titles** -- a movie disc has more than one title that could be the main feature (e.g., Theatrical, Extended, and Director's Cut versions on the same disc).
+- **Two films on one disc** -- a movie disc whose name lists more than one film, such as a double-feature Blu-ray.
 - **No feature on the disc** -- a movie disc where even the longest title is far shorter than the movie's TMDB runtime, typically a bonus disc that identified as the film. Engram holds it rather than filing a featurette as the movie.
 - **Unreadable disc label** -- the volume label is generic or unreadable, triggering a name prompt modal on the dashboard before the review queue.
 - **Catalog-number label** -- the volume label looks like a publisher catalog code (e.g., `BBCDVD1550`, `FHED3456`) and TMDB/DiscDB lookups failed, triggering a name prompt.
@@ -117,6 +118,21 @@ For each title, these buttons are available:
 - **DISCARD** -- skip this title.
 
 Selecting or discarding a title immediately submits the review and returns you to the dashboard, where the job resumes its pipeline. Selecting a title deletes the other ripped versions; those are then no longer listed.
+
+### Two films on one disc
+
+When the disc's name lists two or more films, separated by a comma, `/`, `+` or `&`, and TMDB knows each of them, Engram rips them all and holds the disc under the heading **Two films on this disc**. It works out which title is which film from their lengths and the TMDB runtimes. When that is not clear it fills in nothing and leaves the choice to you.
+
+Every card says which film it **FILES AS**:
+
+- **DIFFERENT MOVIE** -- opens a TMDB search. Pick the film this title really is. This works on any movie disc in review, also when Engram did not notice the second film, and on a title held as an extra.
+- **SAME MOVIE** -- undoes it: the title is the disc's own film again.
+- **FILE BOTH FILMS** (or **FILE ALL FILMS**) -- takes the place of SELECT. Files the other films first, each in its own movie folder, then this title, and completes the job.
+- **FILE ONLY THIS** -- files one of the other films and leaves the rest in review.
+
+Changing the film moves no files. Extras stay with the disc's own film. If one of the films is already in your library, its card asks whether to replace it, keep both or discard the rip.
+
+If a disc's name does not mention the second film and your extras policy is to skip extras, a shorter second film may be taken for an extra and not ripped into the library. Turn on **Review every disc before organizing** in Settings before inserting such a disc: feature-length titles are then held, so you can name them.
 
 ### Bonus discs: file everything as extras
 

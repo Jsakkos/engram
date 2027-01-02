@@ -23,6 +23,7 @@ from app.core.errors import OrganizationError
 from app.core.extra_names import extra_name_for, extra_names_by_file
 from app.core.joined_episodes import is_episode_part
 from app.core.languages import language_name
+from app.core.movie_films import DISC_FILMS_MARKER, Film, awaits_own_filing, film_for, has_own_film
 from app.core.organizer import check_library_writable
 from app.core.security import sanitize_log_value
 from app.core.variants import is_kept_movie_version
@@ -550,6 +551,30 @@ def _is_unselected_by_cleanup(title: DiscTitle) -> bool:
     except (json.JSONDecodeError, TypeError):
         return False
     return isinstance(parsed, dict) and parsed.get("reason") == UNSELECTED_BY_USER_REASON
+
+
+def _is_skipped_by_extras_policy(title: DiscTitle) -> bool:
+    """True for a movie extra ``extras_policy`` "skip" settled without filing."""
+    details = _title_details(title)
+    return (
+        title.state == TitleState.COMPLETED
+        and details.get("auto_sorted") == "extras"
+        and details.get("action") == "skipped"
+    )
+
+
+def _is_open_movie_title(title: DiscTitle) -> bool:
+    """Whether a movie title in review still needs an answer.
+
+    Not ``title.state`` alone: on a movie job COMPLETED also means "ripped".
+    """
+    return not (
+        title.organized_to
+        or title.matched_episode == "skip"
+        or title.state in (TitleState.FAILED, TitleState.SKIPPED)
+        or is_unripped(title)
+        or _is_skipped_by_extras_policy(title)
+    )
 
 
 def _clear_file_exists(existing: str | None) -> str | None:
@@ -1853,8 +1878,15 @@ class FinalizationCoordinator:
         refusal = start_rip_refusal(job, titles)
         if refusal:
             raise ValueError(refusal)
+        if has_own_film(title):
+            raise ValueError("This title is another film. Select the disc's own film to rip both.")
+        # Another film on the disc (#1012) is not a rejected copy of this one.
         others = [
-            t for t in titles if t.id != title.id and (t.duration_seconds or 0) >= min_duration
+            t
+            for t in titles
+            if t.id != title.id
+            and not has_own_film(t)
+            and (t.duration_seconds or 0) >= min_duration
         ]
         if others and (title.duration_seconds or 0) < min_duration:
             raise ValueError("This title is too short to be the film. Select a longer one.")
@@ -1934,6 +1966,12 @@ class FinalizationCoordinator:
             # Discard on a movie is terminal; for TV fall through to the
             # all-resolved check that triggers organizing.
             if episode_code == "skip" and job.content_type == ContentType.MOVIE:
+                await self._complete_if_every_film_is_filed(session, job)
+                return
+
+            if job.content_type == ContentType.MOVIE and has_own_film(title):
+                if await self._file_own_films(session, job, only=title.id):
+                    await self._complete_if_every_film_is_filed(session, job)
                 return
 
             # Handle Movie Workflow
@@ -1950,6 +1988,10 @@ class FinalizationCoordinator:
                         all_titles = (await session.execute(statement)).scalars().all()
                         for t in all_titles:
                             t.is_selected = t.id == title.id
+                            # Answered: this rip must not be held for it again (#1012).
+                            details = _title_details(t)
+                            if details.pop(DISC_FILMS_MARKER, None):
+                                t.match_details = json.dumps(details) if details else None
                             session.add(t)
 
                         await session.commit()
@@ -1966,14 +2008,21 @@ class FinalizationCoordinator:
                         return
 
                     else:
+                        # The disc's other films go first (#1012): a library
+                        # conflict on one parks the job with this rip untouched.
+                        if not await self._file_own_films(session, job):
+                            return
+
                         # File exists — Post-Rip workflow
                         # Select makes this title the feature. One the rip-end pick
                         # had tagged as an extra stops being one, or it is filed as
                         # the movie while its row still says is_extra (#814).
                         statement = select(DiscTitle).where(DiscTitle.job_id == job_id)
-                        for t in (await session.execute(statement)).scalars().all():
+                        disc_titles = (await session.execute(statement)).scalars().all()
+                        for t in disc_titles:
                             t.is_selected = t.id == title.id
                             session.add(t)
+                        _has_films = any(has_own_film(t) for t in disc_titles)
                         title.is_extra = False
                         job.state = JobState.ORGANIZING
                         await session.commit()
@@ -2006,11 +2055,24 @@ class FinalizationCoordinator:
                                 t
                                 for t in (await session.execute(cleanup_statement)).scalars().all()
                                 if not is_kept_movie_version(t.match_details)
+                                # Another film (#1012) is already in the library, or
+                                # its rip was kept because the library had a copy.
+                                and (not has_own_film(t) or t.matched_episode == "skip")
                             ]
                             kept_extras = [
                                 t for t in others if t.is_extra and t.state == TitleState.REVIEW
                             ]
                             unselected_titles = [t for t in others if t not in kept_extras]
+                        elif _has_films:
+                            # The folder scan that would pick these up is off below.
+                            kept_extras = [
+                                t
+                                for t in disc_titles
+                                if t.id != title.id
+                                and t.is_extra
+                                and t.state == TitleState.REVIEW
+                                and t.output_filename
+                            ]
 
                         # A manual import's files are the user's originals, not
                         # regenerable rips: an unselected cut stays where it is.
@@ -2033,24 +2095,17 @@ class FinalizationCoordinator:
                                     f"{unselected.output_filename}: {e}"
                                 )
 
-                        final_title = job.detected_title or job.volume_label
+                        # Read while the session is open. `canonical` skips
+                        # clean_movie_name only when the title in use IS a TMDB title.
+                        film = film_for(job, title)
                         # Edition is a real argument now. Concatenating
                         # "{edition-X}" into the title let clean_movie_name flatten
                         # it to "{Edition X}", which Plex cannot parse (#576). It is
                         # suppressed when the title already spells the edition out,
                         # preserving the previous behavior.
                         _edition = title.edition
-                        if _edition and _edition.lower() in final_title.lower():
+                        if _edition and _edition.lower() in film.title.lower():
                             _edition = None
-                        # Read job fields while the session is open.
-                        _tmdb_year = job.tmdb_year
-                        _tmdb_id = job.tmdb_id
-                        # Skip clean_movie_name only when the title being passed IS
-                        # the canonical TMDB title. Testing `tmdb_name` alone is a
-                        # proxy that fails both ways: an uncorroborated job carries a
-                        # tmdb_name that is NOT the title in use, and re-identify used
-                        # to leave tmdb_name unset on a title it had just resolved.
-                        _already_clean = bool(job.tmdb_name) and final_title == job.tmdb_name
                         _conflict = await _movie_conflict_strategy(title.conflict_resolution)
 
                         # Every title, not just kept_extras: answering a library
@@ -2065,23 +2120,24 @@ class FinalizationCoordinator:
                         )
 
                         _lib_path = _library_path_for_job(job, "movie")
-                        if _lib_path or _is_import:
+                        if _lib_path or _is_import or _has_films:
                             # For an import the kept unselected files sit beside the
                             # chosen one; an empty extras list stops the folder scan
-                            # from filing them as this movie's Extras.
+                            # from filing them as this movie's Extras. The same goes
+                            # for another film's rip left in staging (#1012).
                             org_result = await asyncio.to_thread(
                                 organize_movie,
                                 source_file,
-                                final_title,
-                                _tmdb_year,
+                                film.title,
+                                film.year,
                                 _lib_path,
                                 conflict_resolution=_conflict,
-                                tmdb_id=_tmdb_id,
+                                tmdb_id=film.tmdb_id,
                                 edition=_edition,
-                                already_clean=_already_clean,
+                                already_clean=film.canonical,
                                 extra_files=(
                                     [Path(t.output_filename) for t in kept_extras]
-                                    if _is_import
+                                    if _is_import or _has_films
                                     else None
                                 ),
                                 extra_names=_extra_names,
@@ -2091,11 +2147,11 @@ class FinalizationCoordinator:
                                 movie_organizer.organize,
                                 source_file,
                                 job.volume_label,
-                                final_title,
-                                _tmdb_year,
-                                tmdb_id=_tmdb_id,
+                                film.title,
+                                film.year,
+                                tmdb_id=film.tmdb_id,
                                 edition=_edition,
-                                already_clean=_already_clean,
+                                already_clean=film.canonical,
                                 conflict_resolution=_conflict,
                                 extra_names=_extra_names,
                             )
@@ -2187,6 +2243,196 @@ class FinalizationCoordinator:
             # TV: organize everything once all titles are resolved.
             await self._finalize_tv_if_resolved(session, job)
 
+    async def _file_own_films(self, session, job: DiscJob, only: int | None = None) -> bool:
+        """File the titles that are other films than the job's (#1012).
+
+        Every waiting one, or just ``only``. Each goes under its own film's name with
+        nothing swept along, and the job stays in review for whatever is left. Every
+        rip is checked before the first one moves. Returns False when a library
+        conflict parked one: the caller must stop, the reviewer has a question to
+        answer. Raises ValueError for something the reviewer can fix and
+        OrganizationError when a move failed.
+        """
+        job_id = job.id
+        lock = self._file_as_extras_locks.setdefault(job_id, asyncio.Lock())
+        async with lock:
+            # Re-read inside the lock: a double click finds what the first one left.
+            await session.refresh(job)
+            statement = (
+                select(DiscTitle)
+                .where(DiscTitle.job_id == job_id)
+                .order_by(DiscTitle.title_index)
+                .execution_options(populate_existing=True)
+            )
+            waiting = [
+                t
+                for t in (await session.execute(statement)).scalars().all()
+                if awaits_own_filing(t) and only in (None, t.id)
+            ]
+            if not waiting:
+                return True
+            if job.state != JobState.REVIEW_NEEDED:
+                raise ValueError("Only a movie job awaiting review can file a film")
+            for t in waiting:
+                if not t.output_filename or not Path(t.output_filename).exists():
+                    raise ValueError(
+                        f"The file for {film_for(job, t).label} is missing. "
+                        "Discard that title to finish without it."
+                    )
+
+            for t in waiting:
+                if not await self._file_own_film(session, job, t):
+                    return False
+            return True
+
+    async def _file_own_film(self, session, job: DiscJob, title: DiscTitle) -> bool:
+        """File one title as its own film. False when a library conflict parked it."""
+        film = film_for(job, title)
+        source_file = Path(title.output_filename)
+        edition = title.edition
+        if edition and edition.lower() in film.title.lower():
+            edition = None  # the title already spells it out, as in Select
+        result = await self._organize_movie_title_alone(job, title, source_file, edition)
+
+        conflict = result.get("error_code") == "FILE_EXISTS"
+        if conflict:
+            title.state = TitleState.REVIEW
+            title.match_details = _merge_match_details(
+                title.match_details, {"error": "file_exists", "message": str(result["error"])}
+            )
+        elif result.get("skipped"):
+            title.state = TitleState.FAILED
+            title.match_details = _merge_match_details(
+                _clear_file_exists(title.match_details),
+                {"reason": "Skipped: file already exists in library"},
+            )
+        elif not result.get("success"):
+            raise OrganizationError(str(result.get("error") or f"Could not file {film.label}"))
+        else:
+            title.state = TitleState.COMPLETED
+            title.is_extra = False
+            title.organized_from = source_file.name
+            title.organized_to = str(result["main_file"])
+            title.match_details = _clear_file_exists(title.match_details)
+        session.add(title)
+
+        try:
+            if conflict:
+                await self._state_machine.transition_to_review(
+                    job, session, reason="File already exists in library"
+                )
+            else:
+                await session.commit()
+        except Exception as e:
+            # A filed rip is no longer in staging, so say where it went.
+            logger.error(
+                f"Job {job.id}: could not record the filing of title {title.title_index} "
+                f"({sanitize_log_value(title.organized_to or 'not moved')})",
+                exc_info=True,
+            )
+            raise OrganizationError(
+                f"{film.label} was handled, but recording it failed: {e}"
+            ) from e
+
+        await ws_manager.broadcast_title_update(
+            job.id,
+            title.id,
+            title.state.value,
+            organized_from=title.organized_from,
+            organized_to=title.organized_to,
+            output_filename=title.output_filename,
+            is_extra=title.is_extra,
+            match_details=title.match_details,
+        )
+        logger.info(
+            f"Job {job.id}: title {title.title_index} as its own film "
+            f"{sanitize_log_value(film.label)}: {sanitize_log_value(title.organized_to or 'not filed')}"
+        )
+        return not conflict
+
+    async def _complete_if_every_film_is_filed(self, session, job: DiscJob) -> None:
+        """Finish a movie job whose last open title was another film (#1012).
+
+        Select on the job's own film normally completes the job. With that film
+        discarded, or kept as a version, nothing is left to Select.
+        """
+        statement = (
+            select(DiscTitle).where(DiscTitle.job_id == job.id).order_by(DiscTitle.title_index)
+        )
+        titles = (await session.execute(statement)).scalars().all()
+        filed = [t for t in titles if has_own_film(t) and t.organized_to]
+        if not filed or any(_is_open_movie_title(t) for t in titles):
+            return
+        job.final_path = filed[0].organized_to
+        job.progress_percent = 100.0
+        job.error_message = None
+        job.review_reason = None
+        await self._state_machine.transition_to_completed(job, session)
+
+    async def set_title_film(self, job_id: int, title_id: int, film: Film | None) -> None:
+        """Say which film a ripped movie title is (#1012); ``None`` is the job's own.
+
+        Records the answer and moves nothing. Naming the job's own film clears the
+        title's, so the two can never both say the same thing. Any ruling made for
+        the previous film (an extra, a library conflict and its answer) goes.
+
+        Raises ValueError when the job is not a movie awaiting review, or the title
+        has no rip waiting to be filed.
+        """
+        lock = self._file_as_extras_locks.setdefault(job_id, asyncio.Lock())
+        async with lock, async_session() as session:
+            job = await session.get(DiscJob, job_id)
+            if not job:
+                raise ValueError("Job not found")
+            if job.content_type != ContentType.MOVIE or job.state != JobState.REVIEW_NEEDED:
+                raise ValueError("Only a movie job awaiting review can change a title's film")
+            title = await session.get(DiscTitle, title_id)
+            if not title or title.job_id != job_id:
+                raise ValueError("Title not found for this job")
+            if title.organized_to or title.state in (TitleState.FAILED, TitleState.SKIPPED):
+                raise ValueError("This title is already settled")
+            if not title.output_filename:
+                raise ValueError("Only a ripped title can be given another film")
+
+            own = film_for(job, None)
+            if film is not None and (
+                film.tmdb_id == own.tmdb_id
+                if film.tmdb_id and own.tmdb_id
+                else (film.title, film.year) == (own.title, own.year)
+            ):
+                film = None
+            title.film_title = film.title if film else None
+            title.film_year = film.year if film else None
+            title.film_tmdb_id = film.tmdb_id if film else None
+
+            title.is_extra = False
+            title.conflict_resolution = None
+            if _has_file_exists(title.match_details):
+                job.review_reason = None
+            details = _title_details(title)
+            if _is_skipped_by_extras_policy(title):
+                title.state = TitleState.REVIEW
+            if details.get("auto_sorted") == "extras":
+                for key in ("auto_sorted", "action", "reason"):
+                    details.pop(key, None)
+            if details.get("error") == "file_exists":
+                details.pop("error")
+                details.pop("message", None)
+            title.match_details = json.dumps(details) if details else None
+            session.add_all([job, title])
+            await session.commit()
+            await ws_manager.broadcast_title_update(
+                job_id,
+                title.id,
+                title.state.value,
+                is_extra=False,
+                match_details=title.match_details or "{}",
+            )
+            logger.info(
+                f"Job {sanitize_log_value(job_id)}: title {title.title_index} is "
+                f"{sanitize_log_value(film_for(job, title).label)}"
+            )
+
     async def keep_movie_version(self, job_id: int, title_id: int, edition: str) -> str:
         """File one movie title beside the feature as another version of it (#966).
 
@@ -2206,8 +2452,29 @@ class FinalizationCoordinator:
         async with lock:
             return await self._keep_movie_version_locked(job_id, title_id, edition)
 
-    async def _keep_movie_version_locked(self, job_id: int, title_id: int, edition: str) -> str:
+    @staticmethod
+    async def _organize_movie_title_alone(
+        job: DiscJob, title: DiscTitle, source_file: Path, edition: str | None
+    ) -> dict:
+        """File one movie title under its film's name; no other file moves with it."""
         from app.core import organizer
+
+        film = film_for(job, title)
+        return await asyncio.to_thread(
+            organizer.organize_movie,
+            source_file,
+            film.title,
+            film.year,
+            _library_path_for_job(job, "movie"),
+            move_extras=False,
+            conflict_resolution=await _movie_conflict_strategy(title.conflict_resolution),
+            tmdb_id=film.tmdb_id,
+            edition=edition,
+            already_clean=film.canonical,
+            extra_files=[],
+        )
+
+    async def _keep_movie_version_locked(self, job_id: int, title_id: int, edition: str) -> str:
         from app.core.variants import KEPT_VERSION_KEY
 
         edition = (edition or "").strip()
@@ -2234,23 +2501,7 @@ class FinalizationCoordinator:
             if source_file is None or not source_file.exists():
                 raise ValueError("Only a ripped title can be kept as a version")
 
-            final_title = job.detected_title or job.volume_label
-            _already_clean = bool(job.tmdb_name) and final_title == job.tmdb_name
-            _lib_path = _library_path_for_job(job, "movie")
-            _conflict = await _movie_conflict_strategy(title.conflict_resolution)
-            org_result = await asyncio.to_thread(
-                organizer.organize_movie,
-                source_file,
-                final_title,
-                job.tmdb_year,
-                _lib_path,
-                move_extras=False,
-                conflict_resolution=_conflict,
-                tmdb_id=job.tmdb_id,
-                edition=edition,
-                already_clean=_already_clean,
-                extra_files=[],
-            )
+            org_result = await self._organize_movie_title_alone(job, title, source_file, edition)
             # A library conflict is the reviewer's to resolve (another tag, or clear
             # the slot); anything else is a server-side failure to file the file.
             if org_result.get("skipped"):
@@ -2336,10 +2587,18 @@ class FinalizationCoordinator:
             statement = (
                 select(DiscTitle).where(DiscTitle.job_id == job_id).order_by(DiscTitle.title_index)
             )
+            disc_titles = (await session.execute(statement)).scalars().all()
+            pending_film = next((t for t in disc_titles if awaits_own_filing(t)), None)
+            if pending_film is not None:
+                raise ValueError(
+                    f"File or discard {film_for(job, pending_film).label} first: "
+                    "it is another film, not an extra."
+                )
             titles = [
                 t
-                for t in (await session.execute(statement)).scalars().all()
-                if t.state not in (TitleState.FAILED, TitleState.SKIPPED, TitleState.COMPLETED)
+                for t in disc_titles
+                if not has_own_film(t)
+                and t.state not in (TitleState.FAILED, TitleState.SKIPPED, TitleState.COMPLETED)
                 and t.matched_episode != "skip"
                 and t.output_filename
                 and Path(t.output_filename).exists()
@@ -2347,10 +2606,7 @@ class FinalizationCoordinator:
             if not titles:
                 raise ValueError("Nothing is left to file as extras")
 
-            final_title = job.detected_title or job.volume_label
-            _already_clean = bool(job.tmdb_name) and final_title == job.tmdb_name
-            _tmdb_year = job.tmdb_year
-            _tmdb_id = job.tmdb_id
+            film = film_for(job, None)  # bonus content belongs to the disc's own film
             _lib_path = _library_path_for_job(job, "movie")
             files = [Path(t.output_filename) for t in titles]
             if not await self._state_machine.transition_to_organizing(job, session):
@@ -2360,11 +2616,11 @@ class FinalizationCoordinator:
                 result = await asyncio.to_thread(
                     organizer.organize_movie_extras,
                     files,
-                    final_title,
-                    _tmdb_year,
+                    film.title,
+                    film.year,
                     _lib_path,
-                    tmdb_id=_tmdb_id,
-                    already_clean=_already_clean,
+                    tmdb_id=film.tmdb_id,
+                    already_clean=film.canonical,
                     extra_names=extra_names_by_file(job, titles),
                 )
             except Exception as e:
