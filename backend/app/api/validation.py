@@ -782,6 +782,22 @@ async def validate_opensubtitles(
                 headers=headers,
                 json={"username": username, "password": password},
             )
+            if login.status_code == 400:
+                if "@" in username:
+                    return ValidationResponse(
+                        valid=False,
+                        error=(
+                            "OpenSubtitles rejected the login (HTTP 400). "
+                            "Use your opensubtitles.com username, not your email address"
+                        ),
+                    )
+                return ValidationResponse(
+                    valid=False,
+                    error=(
+                        "OpenSubtitles rejected the login request (HTTP 400). "
+                        "Check your opensubtitles.com username (not email), password, and API key"
+                    ),
+                )
             if login.status_code == 401:
                 return ValidationResponse(
                     valid=False, error="OpenSubtitles rejected the username or password"

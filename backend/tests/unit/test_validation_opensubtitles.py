@@ -74,6 +74,35 @@ class TestValidateOpenSubtitles:
             resp = await client.post("/api/validate/opensubtitles", json=BODY)
         assert resp.json()["valid"] is True
 
+    async def test_bad_request_with_email_username_gives_specific_hint(self, client):
+        p, _ = _mock_os(
+            httpx.Response(
+                400,
+                json={"message": "remember to use your username and not your email"},
+            )
+        )
+        email_body = {
+            "api_key": SECRET_KEY,
+            "username": "someone@example.com",
+            "password": SECRET_PW,
+        }
+        with p:
+            resp = await client.post("/api/validate/opensubtitles", json=email_body)
+        body = resp.json()
+        assert body["valid"] is False
+        assert "username" in body["error"].lower()
+        assert "email" in body["error"].lower()
+        assert SECRET_PW not in resp.text and SECRET_KEY not in resp.text
+
+    async def test_bad_request_with_non_email_username(self, client):
+        p, _ = _mock_os(httpx.Response(400, json={"message": f"bad {SECRET_PW}"}))
+        with p:
+            resp = await client.post("/api/validate/opensubtitles", json=BODY)
+        body = resp.json()
+        assert body["valid"] is False
+        assert "400" in body["error"]
+        assert SECRET_PW not in resp.text and SECRET_KEY not in resp.text
+
     async def test_bad_credentials(self, client):
         p, _ = _mock_os(httpx.Response(401, json={"message": "Invalid username/password"}))
         with p:

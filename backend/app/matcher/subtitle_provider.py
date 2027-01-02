@@ -195,7 +195,7 @@ class OpenSubtitlesProvider(SubtitleProvider):
     def _authenticate(self):
         # OpenSubtitles API fields were removed in v0.2.0 — this provider
         # is retained for backwards compatibility but will no-op without keys.
-        api_key = getattr(self.config, "open_subtitles_api_key", None)
+        api_key = (getattr(self.config, "open_subtitles_api_key", None) or "").strip()
         if not api_key:
             logger.warning("OpenSubtitles API key not configured — provider disabled")
             return
@@ -216,7 +216,7 @@ class OpenSubtitlesProvider(SubtitleProvider):
             # deployment has registered a custom UA with OpenSubtitles.
             user_agent = getattr(self.config, "open_subtitles_user_agent", None) or _USER_AGENT
             self.client = OpenSubtitlesClient(user_agent, api_key)
-            username = getattr(self.config, "open_subtitles_username", None)
+            username = (getattr(self.config, "open_subtitles_username", None) or "").strip()
             password = getattr(self.config, "open_subtitles_password", None)
             if username and password:
                 # Route through os_api_call so a transient 429 here gets the

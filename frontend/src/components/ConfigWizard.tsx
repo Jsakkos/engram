@@ -1456,8 +1456,13 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                 type="text"
                                 value={config.opensubtitlesUsername}
                                 onChange={(e) => handleInputChange('opensubtitlesUsername', e.target.value)}
-                                placeholder="Your opensubtitles.com username"
+                                placeholder="Your opensubtitles.com username (not email)"
                             />
+                            {config.opensubtitlesUsername.includes('@') && (
+                                <span className="form-hint" style={{color: '#f59e0b'}}>
+                                    OpenSubtitles API login requires your account username, not your email address.
+                                </span>
+                            )}
                         </div>
 
                         <div className="form-group">
@@ -1470,7 +1475,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                 placeholder={savedKeys.opensubtitles ? 'Enter new password to replace existing' : 'Your opensubtitles.com password'}
                             />
                             <span className="form-hint">
-                                Free accounts get 5 subtitle downloads/day. Used only for TV episode matching; skipped if not configured.
+                                Engram needs all three (API key, username, and password) to download from OpenSubtitles, and skips it if any is missing. Free accounts get 5 subtitle downloads/day.
                             </span>
                         </div>
 
