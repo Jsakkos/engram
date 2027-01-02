@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Engram can use your own MakeMKV conversion profile. Set **Custom MakeMKV Profile** in Settings to a `.mmcp.xml` file and its track rules decide which audio and subtitle tracks are ripped. If the file is missing or invalid, the disc is still ripped with MakeMKV's own selection, and the job's details in History say why the profile was not applied (#993).
+
 ### Changed
 
 - The Docker image includes a Java runtime, which MakeMKV needs to find the right playlist on copy-protected Blu-rays (#1009).

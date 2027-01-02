@@ -213,6 +213,7 @@ interface ConfigData {
     stagingCleanupDays: number;
     extrasPolicy: string;
     makemkvMinTitleLength: number;
+    makemkvProfilePath: string;
     alwaysReview: boolean;
     backupBeforeRip: boolean;
     backupPath: string;
@@ -313,6 +314,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
         stagingCleanupDays: 7,
         extrasPolicy: 'keep',
         makemkvMinTitleLength: 120,
+        makemkvProfilePath: '',
         alwaysReview: false,
         backupBeforeRip: false,
         backupPath: '',
@@ -529,6 +531,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                     stagingCleanupDays: data.staging_cleanup_days ?? 7,
                     extrasPolicy: data.extras_policy || 'keep',
                     makemkvMinTitleLength: data.makemkv_min_title_length ?? 120,
+                    makemkvProfilePath: data.makemkv_profile_path || '',
                     alwaysReview: data.always_review ?? false,
                     backupBeforeRip: data.backup_before_rip ?? false,
                     backupPath: data.backup_path || '',
@@ -824,6 +827,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                     staging_cleanup_days: config.stagingCleanupDays,
                     extras_policy: config.extrasPolicy,
                     makemkv_min_title_length: config.makemkvMinTitleLength,
+                    makemkv_profile_path: config.makemkvProfilePath,
                     always_review: config.alwaysReview,
                     backup_before_rip: config.backupBeforeRip,
                     backup_path: config.backupPath,
@@ -2311,6 +2315,24 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                 lower it for discs whose specials run under two minutes. 0 shows every
                                 title, including menu loops and copy-protection playlists. Change it
                                 between discs, not while one is being ripped.
+                            </span>
+                        </div>
+
+                        <div className="form-group">
+                            <label htmlFor="makemkvProfilePath">Custom MakeMKV Profile (.mmcp.xml)</label>
+                            <input
+                                id="makemkvProfilePath"
+                                type="text"
+                                value={config.makemkvProfilePath}
+                                onChange={(e) => handleInputChange('makemkvProfilePath', e.target.value)}
+                                placeholder="/path/to/custom.mmcp.xml"
+                            />
+                            <span className="form-hint">
+                                Optional path to a custom MakeMKV conversion profile passed via{' '}
+                                <code>--profile</code> on scans and rips. Leave blank to use
+                                MakeMKV&apos;s default profile. If the file is missing or
+                                invalid, the disc is still ripped with MakeMKV&apos;s own
+                                selection, and History says so.
                             </span>
                         </div>
 

@@ -39,6 +39,9 @@ class AppConfig(SQLModel, table=True):
     makemkv_min_title_length: int = Field(
         default=120, sa_column_kwargs={"server_default": text("120")}
     )
+    # Optional path to a custom MakeMKV conversion profile (.mmcp.xml), passed as
+    # --profile=<path> on scans and rips. Empty uses MakeMKV's default profile.
+    makemkv_profile_path: str = Field(default="", sa_column_kwargs={"server_default": text("''")})
 
     # Paths - User's media library locations
     staging_path: str = ""  # Platform-aware default set on first run

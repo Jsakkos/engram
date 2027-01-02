@@ -5,6 +5,7 @@ without importing routes, which imports the services layer back.
 """
 
 import asyncio
+import os
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -17,6 +18,8 @@ class ConfigUpdate(BaseModel):
     makemkv_key: str | None = None
     # MakeMKV --minlength in seconds (#771); an hour is far past any real special.
     makemkv_min_title_length: int | None = Field(default=None, ge=0, le=3600)
+    # Optional custom MakeMKV conversion profile (.mmcp.xml) for --profile (#993).
+    makemkv_profile_path: str | None = None
     staging_path: str | None = None
     library_movies_path: str | None = None
     library_tv_path: str | None = None
@@ -263,9 +266,29 @@ async def validate_config_update(update_data: dict, *, probe_paths: bool = True)
         "import_watch_path",
         "subtitles_cache_path",
         "discdb_export_path",
+        "makemkv_profile_path",
     ):
         if update_data.get(_field):
             update_data[_field] = normalize_user_path(update_data[_field])
+
+    # Validate custom MakeMKV profile path (#993). Missing files are flagged in
+    # settings-import previews via PATH_FIELDS rather than failing validation,
+    # so only reject wrong extensions and directory paths here.
+    profile_path = update_data.get("makemkv_profile_path")
+    if isinstance(profile_path, str):
+        profile_path = profile_path.strip()
+        update_data["makemkv_profile_path"] = profile_path
+    if profile_path:
+        if not profile_path.lower().endswith(".mmcp.xml"):
+            raise HTTPException(
+                status_code=422,
+                detail="makemkv_profile_path must point to a .mmcp.xml file",
+            )
+        if probe_paths and await asyncio.to_thread(os.path.isdir, profile_path):
+            raise HTTPException(
+                status_code=422,
+                detail="makemkv_profile_path must point to a file, not a directory",
+            )
 
     # Validate library paths are actually writable before persisting (#563).
     # A path Engram cannot write to used to be accepted silently and only

@@ -173,6 +173,9 @@ class DiscJob(SQLModel, table=True):
     # the history panel has no dictionary to expand it with. None when
     # backup_status is pending or completed.
     backup_status_reason: str | None = Field(default=None)
+    # Why the custom MakeMKV profile was not applied to this job's rip (#993), as
+    # prose for the history page. None: it was applied, or none is configured.
+    makemkv_profile_note: str | None = Field(default=None)
 
     # Progress Tracking
     state: JobState = JobState.IDLE

@@ -172,11 +172,35 @@ Both export and import are reachable from the machine running Engram, and from o
 | `enable_gpu_acceleration` | Run transcription on an NVIDIA GPU (opt-in; downloads the CUDA runtime) | `false` |
 | `conflict_resolution_default` | File conflict handling | `"ask"` |
 | `makemkv_min_title_length` | MakeMKV's minimum title length, in seconds (`--minlength`) | `120` |
+| `makemkv_profile_path` | A custom MakeMKV conversion profile (`.mmcp.xml`) for choosing tracks (`--profile`) | `""` |
 
 `makemkv_min_title_length` is passed to MakeMKV on every scan, rip and backup.
 Titles shorter than it are hidden by MakeMKV and never reach Engram, so lower it
 (Settings, **Minimum Title Length**) if a disc's specials or featurettes run under
 two minutes. `0` shows every title, including menu loops and logos.
+
+`makemkv_profile_path` (Settings, **Custom MakeMKV Profile**) is passed to MakeMKV on
+every scan and rip, so the profile decides which audio and subtitle tracks are kept. Use
+the full path as the computer running Engram sees it (with Docker, a path inside the
+container). A full-disc backup still copies everything; the profile applies when titles
+are extracted from it.
+
+Put your rules in the `defaultSelection` attribute of every `<trackSettings>` in the profile.
+MakeMKV 1.12.4 and later ignore the `app_DefaultSelectionString` value inside a profile,
+so a rule such as `defaultSelection="$app_DefaultSelectionString"` uses MakeMKV's own
+preference instead of the profile's. For example, to keep the video and only English audio:
+
+```xml
+<trackSettings input="default">
+    <output outputSettingsName="copy"
+            defaultSelection="-sel:all,+sel:video,+sel:(audio*eng)">
+    </output>
+</trackSettings>
+```
+
+If the file is missing or MakeMKV can't use it, the disc is still ripped, with MakeMKV's
+own track selection. The job's details in History then show **MakeMKV profile: Not
+applied** with the reason. The profile is not part of a settings export: only its path is.
 
 `max_concurrent_matches` is the main matching-throughput knob. It's clamped to your hardware and
 takes effect on restart — see [Performance & Hardware](../guide/performance.md#concurrency-tuning)
