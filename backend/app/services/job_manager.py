@@ -52,7 +52,7 @@ from app.core.joined_episodes import (
 )
 from app.core.log_context import job_log_context, with_job_log_context
 from app.core.media_formats import glob_media, list_video_files
-from app.core.movie_films import Film, film_for
+from app.core.movie_films import Film, film_for, has_own_film, listed_films
 from app.core.organizer import movie_organizer, organize_movie
 from app.core.playlist_obfuscation import DECOYS_MARKER, HOLD_MARKER, makemkv_pick_reason
 from app.core.security import sanitize_log_value
@@ -4822,7 +4822,11 @@ class JobManager:
             titles_result = await session.execute(
                 select(DiscTitle).where(DiscTitle.job_id == job_id)
             )
-            ripped_titles = [t for t in titles_result.scalars().all() if t.is_selected]
+            disc_titles = titles_result.scalars().all()
+            if await self._hold_disc_of_several_films(job, job_id, disc_titles, session):
+                return
+            # Another film is never this one's feature or extra (#1012).
+            ripped_titles = [t for t in disc_titles if t.is_selected and not has_own_film(t)]
 
             if len(ripped_titles) > 1:
                 sent_to_review = await self._resolve_multi_title_movie(
@@ -5073,6 +5077,64 @@ class JobManager:
             )
         return True
 
+    async def _hold_disc_of_several_films(
+        self, job: DiscJob, job_id: int, disc_titles: list[DiscTitle], session
+    ) -> bool:
+        """Park a ripped disc that holds more than one film in review (#1012).
+
+        Such a disc is never filed unseen: TMDB runtimes are not good enough to prove
+        which title is which film. The feature-by-runtime pick is not used either, as
+        it calls the second film an extra. Extras still follow ``extras_policy``, except
+        that "keep" holds them, or the review's Select would delete them.
+
+        Returns True when the job was parked (caller stops).
+        """
+        from app.services.config_service import get_config
+
+        waiting = [
+            t
+            for t in disc_titles
+            if t.output_filename
+            and not t.organized_to
+            and t.matched_episode != "skip"
+            and t.state not in (TitleState.FAILED, TitleState.SKIPPED)
+        ]
+        names = next((listed_films(t) for t in waiting if listed_films(t)), [])
+        if not names and not any(has_own_film(t) for t in waiting):
+            return False
+
+        of_the_job = [t for t in waiting if not has_own_film(t)]
+        features = [t for t in of_the_job if listed_films(t)] or [
+            t for t in of_the_job if not t.is_extra
+        ]
+        extras = [t for t in of_the_job if t not in features]
+        for t in extras:
+            t.is_extra = True
+            t.is_selected = False
+            session.add(t)
+        policy = "skip" if (await get_config()).extras_policy == "skip" else "ask"
+        await self._apply_movie_extras_policy(
+            job, job_id, extras, policy, session, needs_review=True
+        )
+
+        if names:
+            listed = ", ".join(names)
+            reason = (
+                f"This disc's name lists {len(names)} films: {listed}. "
+                "Check each title, then file them."
+            )
+        else:
+            reason = "This disc holds more than one film. Check each title, then file them."
+        await state_machine.transition_to_review(job, session, reason=reason, broadcast=False)
+        await ws_manager.broadcast_job_update(
+            job_id, JobState.REVIEW_NEEDED.value, review_reason=reason
+        )
+        logger.info(
+            f"Job {sanitize_log_value(job_id)}: several films on this disc, waiting for review "
+            f"(titles {[t.title_index for t in waiting if t not in extras]})"
+        )
+        return True
+
     async def _resolve_multi_title_movie(
         self,
         job: DiscJob,
@@ -5101,7 +5163,8 @@ class JobManager:
         # (apply_review -> _run_ripping), so it is user-provided — sanitize before
         # logging to prevent CR/LF log forging (py/log-injection).
         safe_job = sanitize_log_value(job_id)
-        extras_policy = (await get_config()).extras_policy
+        config = await get_config()
+        extras_policy = config.extras_policy
         discdb_maps = self._matching.get_discdb_mappings(job_id)
         main_movie_idx = next((m.index for m in discdb_maps if m.title_type == "MainMovie"), None)
         if main_movie_idx is not None:
@@ -5151,6 +5214,15 @@ class JobManager:
         await session.commit()
 
         extras = [dt for dt in ripped_titles if dt.title_index in decision.extra_indices]
+        if extras_policy == "skip" and config.always_review:
+            # A feature-length "extra" can be a second film (#1012), and the reviewer
+            # asked to see every disc: hold it instead of dropping it unseen.
+            floor = config.analyst_movie_min_duration
+            long_extras = [dt for dt in extras if (dt.duration_seconds or 0) >= floor]
+            await self._apply_movie_extras_policy(
+                job, job_id, long_extras, "ask", session, needs_review=True
+            )
+            extras = [dt for dt in extras if dt not in long_extras]
         if await self._apply_movie_extras_policy(
             job, job_id, extras, extras_policy, session, needs_review=decision.needs_review
         ):

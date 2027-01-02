@@ -18,6 +18,7 @@ from app.api.websocket import manager as ws_manager
 from app.core.analyst import DiscAnalyst
 from app.core.disc_source import DiscSource
 from app.core.discdb_classifier import DISCDB_OVERRIDE_CONFIDENCE, _safe_int
+from app.core.double_feature import DiscFilm, candidate_titles, pair_titles, split_disc_name
 from app.core.episode_runtime import find_short_titles
 from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError, MakeMKVScanFailedError
 from app.core.extractor import MakeMKVExtractor, ScanTimeoutError, title_index_from_filename
@@ -26,14 +27,17 @@ from app.core.fingerprint_disc_classifier import (
     network_titles_to_mappings,
 )
 from app.core.media_formats import list_video_files
+from app.core.movie_films import DISC_FILMS_MARKER, film_for, has_own_film, listed_films
 from app.core.playlist_obfuscation import (
     DECOYS_MARKER,
     HOLD_MARKER,
+    MAX_FEATURES_TO_RIP,
     PICK_MARKER,
     SCRAMBLED_MIN_ORDERS,
     PlaylistTitle,
     clip_order,
     decide_playlists,
+    find_scrambled_copies,
 )
 from app.core.security import sanitize_log_value
 from app.core.tmdb_classifier import (
@@ -42,6 +46,8 @@ from app.core.tmdb_classifier import (
     TmdbAuthError,
     TmdbSignal,
     classify_from_tmdb,
+    find_movie_by_name,
+    is_same_title,
     should_flag_no_year,
 )
 from app.database import async_session
@@ -704,6 +710,9 @@ class IdentificationCoordinator:
             min_feature_duration=config.analyst_movie_min_duration,
             main_movie_indices=main_movie,
         )
+        for t in db_titles:  # One of the disc's other films can be short (#1012).
+            if has_own_film(t) or listed_films(t):
+                reasons.pop(t.title_index, None)
         if not reasons:
             return
         skipped = await self._mark_skipped_before_rip(session, job_id, db_titles, reasons)
@@ -711,6 +720,93 @@ class IdentificationCoordinator:
             f"Job {job_id}: auto-skipped {len(skipped)} non-feature title(s) before rip "
             f"(extras policy 'skip'): "
             + "; ".join(f"title {dt.title_index}: {reasons[dt.title_index]}" for dt in skipped)
+        )
+
+    async def _films_named_by_disc(self, job: DiscJob, disc_name: str) -> list[DiscFilm]:
+        """The films a movie disc's name lists, or [] when it names one film (#1012).
+
+        Every name must be a movie on TMDB and one must be the job's, so a title with a
+        comma in it is not taken apart. Two cuts of one film never qualify: that is one
+        movie. Lookup failures mean [], which is how such a disc was treated before.
+        """
+        if not job.tmdb_id or not job.tmdb_name:
+            return []
+        if any(m.title_type == "MainMovie" for m in self._get_discdb_mappings(job.id)):
+            return []
+        readings = list(split_disc_name(disc_name, job.tmdb_name, is_same_title))
+        if not readings:
+            return []
+
+        from app.matcher.tmdb_client import fetch_movie_runtime
+        from app.services.config_service import get_config
+
+        api_key = (await get_config()).tmdb_api_key
+        if not api_key:
+            return []
+        try:
+            for reading in readings:
+                films = []
+                for name, is_jobs in reading:
+                    film = (
+                        film_for(job, None)
+                        if is_jobs
+                        else await asyncio.to_thread(find_movie_by_name, name, api_key)
+                    )
+                    if film is None:
+                        break
+                    films.append((film, is_jobs))
+                if len(films) < len(reading) or len({f.tmdb_id for f, _ in films}) < len(films):
+                    continue
+                return [
+                    DiscFilm(
+                        film,
+                        await asyncio.to_thread(fetch_movie_runtime, str(film.tmdb_id), api_key),
+                        is_jobs,
+                    )
+                    for film, is_jobs in films
+                ]
+        except Exception as e:
+            logger.warning(f"Job {job.id}: disc name film lookup failed: {e}", exc_info=True)
+        return []
+
+    async def _mark_disc_films(
+        self, session, job_id: int, titles: list[DiscTitle], films: list[DiscFilm]
+    ) -> None:
+        """Mark the titles that may be one of the disc's films, and pre-fill which (#1012).
+
+        The marker makes the rip end in review (``_hold_disc_of_several_films``) and
+        keeps the title from being skipped as an extra. The caller commits.
+        """
+        from app.services.config_service import get_config
+
+        min_duration = (await get_config()).analyst_movie_min_duration
+        waiting = {t.title_index: t for t in titles if t.state == TitleState.PENDING}
+        lengths = {index: t.duration_seconds or 0 for index, t in waiting.items()}
+        scrambled = find_scrambled_copies(
+            [PlaylistTitle(i, lengths[i], t.segment_map or "") for i, t in waiting.items()],
+            min_duration=min_duration,
+        )
+        picked = candidate_titles(
+            list(lengths.items()), len(films), min_feature_seconds=min_duration
+        )
+        if not picked or scrambled or len(picked) > MAX_FEATURES_TO_RIP:
+            return  # _settle_movie_playlists holds the disc before the rip instead.
+
+        pairs = pair_titles([(i, lengths[i]) for i in picked], [f.runtime_minutes for f in films])
+        names = [f.film.label for f in sorted(films, key=lambda f: not f.is_jobs)]
+        for index in picked:
+            title = waiting[index]
+            title.match_details = json.dumps(_markers(title) | {DISC_FILMS_MARKER: names})
+            paired = films[pairs[index]] if index in pairs else None
+            if paired and not paired.is_jobs:
+                title.film_title = paired.film.title
+                title.film_year = paired.film.year
+                title.film_tmdb_id = paired.film.tmdb_id
+            session.add(title)
+        logger.info(
+            f"Job {job_id}: the disc's name lists {len(films)} films "
+            f"({sanitize_log_value('; '.join(names))}); titles {picked} wait for review"
+            + (", films pre-filled by length" if pairs else "")
         )
 
     async def _settle_movie_playlists(self, job: DiscJob, session) -> str | None:
@@ -731,7 +827,8 @@ class IdentificationCoordinator:
             .scalars()
             .all()
         )
-        waiting = [t for t in rows if t.state == TitleState.PENDING]
+        # Another film (#1012) is no copy of this one.
+        waiting = [t for t in rows if t.state == TitleState.PENDING and not has_own_film(t)]
         features = [t for t in waiting if (t.duration_seconds or 0) >= min_duration]
         if len(features) < SCRAMBLED_MIN_ORDERS:
             return None
@@ -1023,6 +1120,14 @@ class IdentificationCoordinator:
                 if analysis.play_all_title_indices:
                     job.play_all_indices_json = json.dumps(analysis.play_all_title_indices)
 
+                # Looked up before the first write below: SQLite has one writer, and
+                # TMDB can take seconds to answer.
+                disc_films = (
+                    await self._films_named_by_disc(job, disc_name)
+                    if analysis.content_type == ContentType.MOVIE
+                    else []
+                )
+
                 # Disc number from the volume label, else from the disc name
                 disc_number, source = _disc_number(job.volume_label, disc_name)
                 if disc_number is not None:
@@ -1144,6 +1249,8 @@ class IdentificationCoordinator:
                     select(DiscTitle).where(DiscTitle.job_id == job_id)
                 )
                 db_titles = list(titles_result.scalars().all())
+                if disc_films:
+                    await self._mark_disc_films(session, job_id, db_titles, disc_films)
                 title_list = build_title_list(db_titles, include_video_resolution=True)
                 await ws_manager.broadcast_titles_discovered(
                     job_id,
