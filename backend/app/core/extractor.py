@@ -1331,9 +1331,16 @@ class MakeMKVExtractor:
         stall_timeout = self.scan_stall_timeout
         max_seconds = max(SCAN_MAX_SECONDS, stall_timeout)
 
+        # Once this returns, the job may fail and drop its watchdog clock, but a
+        # reader can outlive a stopped scan (a wrapper's child may hold the pipe).
+        # The lock makes `reporting = False` final: no report is still under way.
+        report_lock = threading.Lock()
+        reporting = self.on_scan_activity is not None and job_id != 0
+
         def note_activity() -> None:
-            if self.on_scan_activity is not None and job_id not in self._cancelled_jobs:
-                _safe_callback(self.on_scan_activity, job_id, label="scan activity callback")
+            with report_lock:
+                if reporting and job_id not in self._cancelled_jobs:
+                    _safe_callback(self.on_scan_activity, job_id, label="scan activity callback")
 
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace"
@@ -1358,7 +1365,7 @@ class MakeMKVExtractor:
                     proc.wait(timeout=SCAN_POLL_SECONDS)
                     break
                 except subprocess.TimeoutExpired:
-                    pass
+                    pass  # still running: check it against the limits below
                 if job_id in self._cancelled_jobs:
                     # cancel() already asked it to stop; make sure that it does.
                     break
@@ -1387,6 +1394,8 @@ class MakeMKVExtractor:
                     _terminate_proc(proc, label=f"scan job {job_id}")
             finally:
                 self._processes.pop(job_id, None)
+                with report_lock:
+                    reporting = False
 
         if timeout_message:
             raise ScanTimeoutError(timeout_message)

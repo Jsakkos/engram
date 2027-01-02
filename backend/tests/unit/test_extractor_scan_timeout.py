@@ -12,13 +12,13 @@ import asyncio
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-import app.core.extractor as extractor_module
 from app.core.extractor import MakeMKVExtractor, ScanTimeoutError, _build_scan_command
 from app.models import JobState
 from tests.unit.test_identify_rip_first_gates import (
@@ -64,7 +64,7 @@ def spawned(monkeypatch):
         procs.append(proc)
         return proc
 
-    monkeypatch.setattr(extractor_module.subprocess, "Popen", popen)
+    monkeypatch.setattr("app.core.extractor.subprocess.Popen", popen)
     yield procs
     for proc in procs:
         if proc.poll() is None:
@@ -76,9 +76,8 @@ def _extractor(stall: float = STALL) -> MakeMKVExtractor:
 
 
 def _child(script: str):
-    return patch.object(
-        extractor_module,
-        "_build_scan_command",
+    return patch(
+        "app.core.extractor._build_scan_command",
         return_value=[sys.executable, "-c", textwrap.dedent(script)],
     )
 
@@ -139,7 +138,7 @@ def test_stalled_scan_is_stopped_and_its_output_kept(script, tmp_path, spawned):
 
 
 def test_scan_that_never_finishes_hits_the_overall_cap(tmp_path, spawned, monkeypatch):
-    monkeypatch.setattr(extractor_module, "SCAN_MAX_SECONDS", 4.0)
+    monkeypatch.setattr("app.core.extractor.SCAN_MAX_SECONDS", 4.0)
     with pytest.raises(ScanTimeoutError) as exc:
         _scan(_extractor(), ENDLESS, log_dir=tmp_path)
     assert "had not finished after 4 seconds" in str(exc.value)
@@ -162,6 +161,75 @@ def test_cancel_during_a_scan_returns_empty_and_leaves_no_process(spawned):
     with _child(SILENT):
         assert asyncio.run(run()) == ([], "")
     assert spawned[0].poll() is not None
+
+
+def _scan_with_a_late_line(job_id: int) -> tuple[list[int], int]:
+    """Stall a scan whose pipe yields one more line after the scan was stopped.
+
+    That happens when a wrapper's child still holds the pipe. Returns the jobs
+    reported as active, and how many of those reports came before the stop.
+    """
+    stopped, drained = threading.Event(), threading.Event()
+
+    def stdout():
+        yield "PRGV:1,0,65536\n"
+        stopped.wait(10)
+        yield "PRGV:2,0,65536\n"
+        drained.set()
+
+    def still_running(timeout):
+        time.sleep(0.01)
+        raise subprocess.TimeoutExpired("makemkvcon", timeout)
+
+    ext = _extractor(stall=0.2)
+    beats: list[int] = []
+    ext.on_scan_activity = beats.append
+    with patch("app.core.extractor.subprocess.Popen") as popen:
+        popen.return_value.stdout = stdout()
+        popen.return_value.wait.side_effect = still_running
+        with pytest.raises(ScanTimeoutError):
+            asyncio.run(ext.scan_disc("dev:/dev/sr0", job_id=job_id))
+    before = len(beats)
+    stopped.set()
+    assert drained.wait(10)
+    return beats, before
+
+
+def test_late_output_of_a_stopped_scan_is_not_activity():
+    # The job has failed by then: it would bring back the clock entry that the
+    # transition to FAILED removed, and nothing would remove it again.
+    beats, before = _scan_with_a_late_line(job_id=7)
+    assert before > 0
+    assert len(beats) == before
+
+
+def test_scan_without_a_job_reports_no_activity():
+    assert _scan_with_a_late_line(job_id=0) == ([], 0)
+
+
+async def test_watchdog_lets_the_scan_report_its_own_stall(monkeypatch):
+    # Both use the same limit. If the watchdog won the tie, the job would fail
+    # with a vaguer reason and the scan's output would be lost.
+    from types import SimpleNamespace
+
+    from app.services.job_manager import SCAN_STALL_GRACE_SECONDS, job_manager
+
+    advance = AsyncMock()
+    monkeypatch.setattr(job_manager, "reconcile_and_advance", advance)
+    monkeypatch.setattr(job_manager, "_last_activity", {7: 1000.0})
+    monkeypatch.setattr(job_manager, "_activity_state", {})
+    job = SimpleNamespace(id=7, state=JobState.IDENTIFYING)
+    config = SimpleNamespace(
+        timeout_identifying_seconds=600,
+        timeout_backing_up_seconds=0,
+        timeout_ripping_seconds=0,
+        timeout_matching_seconds=0,
+        timeout_organizing_seconds=0,
+    )
+    await job_manager._watchdog_check_job(job, config, 1600.5)
+    advance.assert_not_awaited()
+    await job_manager._watchdog_check_job(job, config, 1600.0 + SCAN_STALL_GRACE_SECONDS)
+    advance.assert_awaited_once()
 
 
 def test_job_manager_feeds_scan_activity_to_the_watchdog():
