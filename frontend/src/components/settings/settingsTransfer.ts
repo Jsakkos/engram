@@ -120,6 +120,7 @@ const LABELS: Record<string, string> = {
     dashboard_base_url: 'Dashboard URL',
     import_watch_path: 'Import watch folder',
     extras_policy: 'Extras handling',
+    keep_extra_names: 'Keep descriptive extras names',
     always_review: 'Always review',
     conflict_resolution_default: 'When a file already exists',
     naming_season_format: 'Season folder format',

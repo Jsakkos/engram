@@ -378,6 +378,50 @@ class TestFinalizeDiscJob:
         extras = [p.parent.parent.name for p in tv_lib.rglob("Extras/*.mkv")]
         assert extras == ["Season 00"]
 
+    @pytest.mark.parametrize(
+        "enabled, filed_as", [(True, "Song & Story.mkv"), (False, "Some Show Disc 1 Extra t01.mkv")]
+    )
+    @pytest.mark.parametrize("path", ["finalize", "review", "process_matched"])
+    async def test_an_extra_is_filed_under_its_discdb_name(
+        self, tmp_path, monkeypatch, path, enabled, filed_as
+    ):
+        """#1010: every path that files a TV extra honours ``keep_extra_names``."""
+        from app.models import AppConfig
+
+        tv_lib = tmp_path / "TV"
+        tv_lib.mkdir()
+        fake_config = AppConfig(library_tv_path=str(tv_lib), keep_extra_names=enabled)
+        monkeypatch.setattr("app.services.config_service.get_config_sync", lambda: fake_config)
+        episode, extra = tmp_path / "show_t00.mkv", tmp_path / "show_t01.mkv"
+        episode.write_text("")
+        extra.write_text("")
+        job_id = await _seed_job(
+            [
+                (0, "S01E01", str(episode), TitleState.MATCHED),
+                (1, "extra", str(extra), TitleState.MATCHED),
+            ],
+            staging=str(tmp_path),
+            state=JobState.MATCHING if path == "finalize" else JobState.REVIEW_NEEDED,
+        )
+        async with _unit_session_factory() as session:
+            job = await session.get(DiscJob, job_id)
+            job.discdb_mappings_json = json.dumps(
+                [{"index": 1, "title_type": "Featurette", "episode_title": "Song & Story"}]
+            )
+            session.add(job)
+            await session.commit()
+
+        coord = _make_coord()
+        if path == "finalize":
+            await coord.finalize_disc_job(job_id)
+        elif path == "review":
+            _, titles = await _load(job_id)
+            await coord.apply_review(job_id, titles[1].id, episode_code="extra")
+        else:
+            await coord.process_matched_titles(job_id)
+
+        assert [p.name for p in tv_lib.rglob("Extras/*.mkv")] == [filed_as]
+
     async def test_multiple_extras_organize_without_false_conflict(self, tmp_path, monkeypatch):
         """Several ``"extra"``-tagged MATCHED titles share the synthetic "extra"
         code but are NOT an episode collision: each must organize to a distinct

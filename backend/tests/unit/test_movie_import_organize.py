@@ -169,6 +169,22 @@ class TestMovieImportOrganize:
         assert (library / FOLDER / "Extras" / "Extra 1.mkv").exists()
         assert not extra.exists()
 
+    async def test_listed_extra_keeps_its_own_name_when_enabled(self, tmp_path):
+        """#1010: with keep_extra_names on, an import's file name survives."""
+        source_dir = tmp_path / "engram_import" / f"{MOVIE} (1933)"
+        src = _mkv(source_dir / f"{MOVIE} (1933).mkv")
+        named = _mkv(source_dir / "Restoring the Film.mkv")
+        numbered = _mkv(source_dir / "title_t03.mkv")
+        library = tmp_path / "Movies"
+        job_id = await _seed_import(source_dir, [src, named, numbered])
+        with patch.object(job_manager, "_resolve_multi_title_movie", return_value=False):
+            with _cfg(library) as get_sync:
+                get_sync.return_value.keep_extra_names = True
+                await _finalize(job_id, source_dir)
+
+        extras = {p.name for p in (library / FOLDER / "Extras").iterdir()}
+        assert extras == {"Restoring the Film.mkv", "Extra 1.mkv"}
+
 
 @pytest.mark.unit
 class TestImportLibraryConflict:

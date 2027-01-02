@@ -260,6 +260,10 @@ Separate `uv` project (never imports `backend/`), deployed with Docker from `dep
   movie. `app/core/playlist_obfuscation.py` decides: TheDiscDB's MainMovie, else MakeMKV's
   `FPL_MainFeature` comment (TINFO 49, needs Java; ripped alone, then held for a look), else hold
   before the rip. Every new path that can start a rip must call `_settle_movie_playlists` first.
+- **Extras are numbered unless `keep_extra_names` is on (#1010).** `app/core/extra_names.py` finds the
+  name: TheDiscDB's entry for the title, else an import's own file name, never a MakeMKV name.
+  Callers always pass it; only the organizer checks the setting. A new path that files an extra
+  must pass `extra_name` / `extra_names` too.
 - **MakeMKV output names are not always `*_tNN.mkv` (#958).** The name comes from MakeMKV's
   user-editable template, so a title can be `B1.mkv` (no number) or a bare `t00.mkv`. The
   scan's TINFO attr 27 is stored as `DiscTitle.suggested_filename`; anything that maps a

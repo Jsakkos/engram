@@ -169,6 +169,10 @@ class AppConfig(SQLModel, table=True):
 
     # Extras handling
     extras_policy: str = "keep"  # "keep" | "skip" | "ask"
+    # Name extras after TheDiscDB's entry, or an import's own file name, instead of
+    # numbering them (#1010). Off by default so a library's naming never changes
+    # by itself; see app/core/extra_names.py.
+    keep_extra_names: bool = Field(default=False, sa_column_kwargs={"server_default": text("0")})
 
     # Manual review override: hold EVERY disc in the review queue before anything
     # is organized, however confident the matcher was. For libraries the matcher

@@ -68,6 +68,7 @@ class ConfigUpdate(BaseModel):
     staging_cleanup_days: int | None = None
     # Extras & naming
     extras_policy: str | None = None
+    keep_extra_names: bool | None = None
     always_review: bool | None = None
     naming_season_format: str | None = None
     naming_episode_format: str | None = None

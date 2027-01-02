@@ -65,6 +65,38 @@ async def _seed_completed_tv(tmp_path: Path):
         return job.id, title.id, lib
 
 
+async def test_amend_to_extra_uses_the_discdb_name(tmp_path, monkeypatch):
+    """#1010: correcting a finished disc names the extra as a fresh rip would."""
+    from app.models.app_config import AppConfig
+    from app.services import config_service, contribution_correction
+
+    job_id, title_id, lib = await _seed_completed_tv(tmp_path)
+    async with async_session() as session:
+        job = await session.get(DiscJob, job_id)
+        job.discdb_mappings_json = (
+            '[{"index": 24, "title_type": "Extra", "episode_title": "Inside the Writers\' Room"}]'
+        )
+        session.add(job)
+        await session.commit()
+    fake_cfg = AppConfig(
+        library_tv_path=str(lib), enable_fingerprint_contributions=False, keep_extra_names=True
+    )
+    monkeypatch.setattr(config_service, "get_config", AsyncMock(return_value=fake_cfg))
+    monkeypatch.setattr(config_service, "get_config_sync", lambda: fake_cfg)
+    monkeypatch.setattr(
+        contribution_correction.ContributionCorrectionService,
+        "correct_title_contribution",
+        AsyncMock(return_value=None),
+    )
+
+    await job_manager.amend_title_assignment(job_id, title_id, NewTarget(kind="extra"))
+
+    async with async_session() as session:
+        organized = Path((await session.get(DiscTitle, title_id)).organized_to)
+    assert organized.name == "Inside the Writers' Room.mkv"
+    assert organized.exists()
+
+
 async def test_amend_to_extra_moves_file_and_clears_episode(tmp_path, monkeypatch):
     job_id, title_id, lib = await _seed_completed_tv(tmp_path)
 
