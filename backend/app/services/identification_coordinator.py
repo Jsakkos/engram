@@ -224,6 +224,23 @@ def _apply_manual_identity(analysis, manual: ManualIdentity) -> None:
     analysis._discdb_signal = None
 
 
+async def _drop_moot_title_films(session, job: DiscJob) -> None:
+    """After a re-identify, forget per-title films that no longer differ (#1012).
+
+    A title whose film is now the job's, and every one once the job is a show.
+    The caller commits.
+    """
+    titles = await session.execute(
+        select(DiscTitle).where(DiscTitle.job_id == job.id, DiscTitle.film_title.isnot(None))
+    )
+    for title in titles.scalars().all():
+        if job.content_type == ContentType.TV or (
+            title.film_tmdb_id is not None and title.film_tmdb_id == job.tmdb_id
+        ):
+            title.film_title = title.film_year = title.film_tmdb_id = None
+            session.add(title)
+
+
 def _check_season_answer(season: int | None, all_seasons: bool) -> None:
     """Reject an identity answer that both names a season and clears it."""
     if all_seasons and season is not None:
@@ -2280,6 +2297,8 @@ class IdentificationCoordinator:
             if _year is None and job.tmdb_id == _old_tmdb_id:
                 _year = _old_year
             job.tmdb_year = _year
+
+            await _drop_moot_title_films(session, job)
 
             if (job.tmdb_id, job.detected_season) != (_prev_tmdb_id, _prev_season):
                 # The numbering decision belongs to the show and season it was

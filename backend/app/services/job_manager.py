@@ -52,7 +52,7 @@ from app.core.joined_episodes import (
 )
 from app.core.log_context import job_log_context, with_job_log_context
 from app.core.media_formats import glob_media, list_video_files
-from app.core.movie_films import film_for
+from app.core.movie_films import Film, film_for
 from app.core.organizer import movie_organizer, organize_movie
 from app.core.playlist_obfuscation import DECOYS_MARKER, HOLD_MARKER, makemkv_pick_reason
 from app.core.security import sanitize_log_value
@@ -2781,6 +2781,11 @@ class JobManager:
         with job_log_context(job_id):  # see apply_review (#563)
             await self._prewarmer.cancel_and_wait(job_id)
             return await self._finalization.keep_movie_version(job_id, title_id, edition)
+
+    async def set_title_film(self, job_id: int, title_id: int, film: Film | None) -> None:
+        """Say which film a ripped movie title is (#1012)."""
+        with job_log_context(job_id):
+            await self._finalization.set_title_film(job_id, title_id, film)
 
     async def apply_review_batch(self, job_id: int, decisions: list[dict]) -> None:
         """Apply several review decisions for a job in one atomic pass."""

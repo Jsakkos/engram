@@ -54,6 +54,7 @@ from app.core.media_formats import (
     media_type_for,
     rglob_media,
 )
+from app.core.movie_films import Film
 from app.core.restarter import (
     RESTART_REQUIRED_FIELDS,
     changed_restart_fields,
@@ -1628,7 +1629,58 @@ async def submit_review(
     except ValueError as e:
         # e.g. an unknown title_id — a client error, not a server fault.
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except OrganizationError as e:
+        # Filing another film on the disc failed (#1012); the job is still in review.
+        raise HTTPException(status_code=500, detail=str(e)) from e
     return {"status": "reviewed", "job_id": job.id}
+
+
+class TitleFilmRequest(BaseModel):
+    """A film other than the job's (#1012)."""
+
+    title: str = Field(min_length=1, max_length=300)
+    year: int | None = Field(default=None, ge=1870, le=2200)
+    tmdb_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("title must not be blank")
+        return value
+
+
+async def _set_title_film(job: DiscJob, title_id: int, film: Film | None) -> dict:
+    if job.state != JobState.REVIEW_NEEDED:
+        raise HTTPException(status_code=400, detail="Job is not awaiting review")
+
+    from app.services.job_manager import job_manager
+
+    try:
+        await job_manager.set_title_film(job.id, title_id, film)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"status": "updated", "job_id": job.id, "title_id": title_id}
+
+
+@router.put("/jobs/{job_id}/titles/{title_id}/film")
+async def set_title_film(
+    title_id: int, request: TitleFilmRequest, job: DiscJob = Depends(get_job_or_404)
+) -> dict:
+    """Say that one title on a movie disc is a different film (#1012).
+
+    Records it only. The title is filed under that film's name when it, or the
+    disc's own film, is selected in review.
+    """
+    film = Film(request.title, request.year, request.tmdb_id, True)
+    return await _set_title_film(job, title_id, film)
+
+
+@router.delete("/jobs/{job_id}/titles/{title_id}/film")
+async def clear_title_film(title_id: int, job: DiscJob = Depends(get_job_or_404)) -> dict:
+    """Say that a title is the disc's own film after all (#1012)."""
+    return await _set_title_film(job, title_id, None)
 
 
 @router.post("/jobs/{job_id}/review/file-as-extras")
