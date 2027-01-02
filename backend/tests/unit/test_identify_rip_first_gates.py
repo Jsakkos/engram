@@ -136,7 +136,9 @@ def _bare_coord(analysis, titles, label, *, seasons=None):
     """Bare coordinator (skip __init__ wiring) with everything identify_disc
     touches stubbed except the code under test."""
     coord = idc.IdentificationCoordinator.__new__(idc.IdentificationCoordinator)
-    coord._extractor = SimpleNamespace(scan_disc=AsyncMock(return_value=(titles, label)))
+    coord._extractor = SimpleNamespace(
+        scan_disc=AsyncMock(return_value=(titles, label)), java_was_missing=lambda job_id: False
+    )
     broadcaster = MagicMock()
     broadcaster.broadcast_job_state_changed = AsyncMock()
     broadcaster.broadcast_job_completed = AsyncMock()

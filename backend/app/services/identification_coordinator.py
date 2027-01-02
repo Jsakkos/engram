@@ -26,6 +26,15 @@ from app.core.fingerprint_disc_classifier import (
     network_titles_to_mappings,
 )
 from app.core.media_formats import list_video_files
+from app.core.playlist_obfuscation import (
+    DECOYS_MARKER,
+    HOLD_MARKER,
+    PICK_MARKER,
+    SCRAMBLED_MIN_ORDERS,
+    PlaylistTitle,
+    clip_order,
+    decide_playlists,
+)
 from app.core.security import sanitize_log_value
 from app.core.tmdb_classifier import (
     TMDB_DEGRADED_AUTH_FAILED,
@@ -246,6 +255,14 @@ async def _disc_already_ripped(session, job) -> bool:
         return True
     titles = await session.execute(select(DiscTitle).where(DiscTitle.job_id == job.id))
     return any_title_ripped(titles.scalars())
+
+
+def _has_marker(title: DiscTitle, marker: str) -> bool:
+    try:
+        details = json.loads(title.match_details or "{}")
+    except (ValueError, TypeError):
+        return False
+    return isinstance(details, dict) and bool(details.get(marker))
 
 
 def _is_duplicate_listing(title: DiscTitle) -> bool:
@@ -674,10 +691,103 @@ class IdentificationCoordinator:
             + "; ".join(f"title {dt.title_index}: {reasons[dt.title_index]}" for dt in skipped)
         )
 
-    async def _skip_duplicate_titles_before_rip(
-        self, session, job_id: int, titles, play_all_indices
+    async def _settle_movie_playlists(self, job: DiscJob, session) -> str | None:
+        """Keep a disc that lists its film many times from ripping every copy (#1009).
+
+        Every path that can send a disc to the ripper calls this first. It skips the
+        copies TheDiscDB or MakeMKV rules out, and returns a review reason when neither
+        names the film: the caller then parks the job instead of ripping. None means
+        rip as usual.
+        """
+        if job.content_type == ContentType.TV:
+            return None
+        from app.services.config_service import get_config
+
+        min_duration = (await get_config()).analyst_movie_min_duration
+        rows = (
+            (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job.id)))
+            .scalars()
+            .all()
+        )
+        waiting = [t for t in rows if t.state == TitleState.PENDING]
+        features = [t for t in waiting if (t.duration_seconds or 0) >= min_duration]
+        if len(features) < SCRAMBLED_MIN_ORDERS:
+            return None
+        picks = [t for t in waiting if _has_marker(t, PICK_MARKER)]
+        decision = decide_playlists(
+            [
+                PlaylistTitle(
+                    t.title_index, t.duration_seconds or 0, t.segment_map or "", t in picks
+                )
+                for t in waiting
+            ],
+            min_duration=min_duration,
+            main_movie={
+                m.index for m in self._get_discdb_mappings(job.id) if m.title_type == "MainMovie"
+            },
+            java_missing=self._extractor.java_was_missing(job.id),
+            rejected_orders=await self._discarded_pick_orders(session, picks),
+        )
+        if decision is None:
+            return None
+        if decision.hold_reason:
+            for t in features:
+                t.match_details = json.dumps({HOLD_MARKER: True})
+                session.add(t)
+            logger.info(f"Job {job.id}: not ripping yet. {decision.hold_reason}")
+            return decision.hold_reason
+        if decision.picked_by == "makemkv":
+            for t in picks:
+                t.match_details = json.dumps({PICK_MARKER: True, DECOYS_MARKER: len(decision.skip)})
+                session.add(t)
+        await self._mark_skipped_before_rip(session, job.id, waiting, decision.skip)
+        logger.info(
+            f"Job {job.id}: skipped {len(decision.skip)} feature-length playlist(s) before "
+            f"the rip, film picked by {decision.picked_by}"
+        )
+        return None
+
+    async def _discarded_pick_orders(self, session, picks) -> set[tuple[int, ...]]:
+        """Clip orders of ``picks`` that a person already discarded in an earlier job."""
+        rejected: set[tuple[int, ...]] = set()
+        for pick in picks:
+            earlier = await session.execute(
+                select(DiscTitle).where(
+                    DiscTitle.job_id != pick.job_id,
+                    DiscTitle.segment_map == pick.segment_map,
+                    DiscTitle.file_size_bytes == pick.file_size_bytes,
+                    DiscTitle.matched_episode == "skip",
+                )
+            )
+            if any(_has_marker(t, DECOYS_MARKER) for t in earlier.scalars()):
+                rejected.add(clip_order(pick.segment_map))
+        return rejected
+
+    async def _park_for_playlist_pick(
+        self, job: DiscJob, session, reason: str, *, prompt: dict | None
     ) -> None:
-        """Rip a TV disc's repeated video once (#975). Caller commits.
+        """Hold a disc in the drive until someone picks the film's playlist.
+
+        An open identity question stays on the job as a prompt, so it is still asked.
+        """
+        job.identity_prompt_json = json.dumps(prompt) if prompt else None
+        job.content_type = ContentType.MOVIE  # The movie review is where the pick happens.
+        await self._state_machine.transition_to_review(job, session, reason=reason, broadcast=False)
+        await ws_manager.broadcast_job_update(
+            job.id,
+            job.state.value,
+            content_type=job.content_type.value,
+            detected_title=job.detected_title,
+            total_titles=job.total_titles,
+            review_reason=reason,
+            identity_prompt_json=job.identity_prompt_json or "",
+            tmdb_degraded_reason=job.tmdb_degraded_reason or "",
+        )
+
+    async def _skip_duplicate_titles_before_rip(
+        self, session, job_id: int, titles, play_all_indices, *, is_movie: bool = False
+    ) -> None:
+        """Rip a disc's repeated video once (#975, movies #1009). Caller commits.
 
         Some Blu-rays list an episode twice: the .mpls playlist and the bare .m2ts
         it plays. Both used to rip, match the same episode, and send the pair
@@ -685,12 +795,17 @@ class IdentificationCoordinator:
         manual "skip the rip" state with the reason, so the card and the review
         page say why and the existing un-skip still works while the disc is in.
         """
-        from app.core.analyst import find_duplicate_titles
+        from app.core.analyst import find_duplicate_movie_titles, find_duplicate_titles
 
-        prefer = {m.index for m in self._get_discdb_mappings(job_id) if m.title_type == "Episode"}
-        duplicates = find_duplicate_titles(
-            titles, exclude=set(play_all_indices or []), prefer=prefer
-        )
+        wanted = "MainMovie" if is_movie else "Episode"
+        prefer = {m.index for m in self._get_discdb_mappings(job_id) if m.title_type == wanted}
+        if is_movie:
+            prefer = prefer or {t.index for t in titles if t.makemkv_pick}
+            duplicates = find_duplicate_movie_titles(titles, prefer=prefer)
+        else:
+            duplicates = find_duplicate_titles(
+                titles, exclude=set(play_all_indices or []), prefer=prefer
+            )
         if not duplicates:
             return
         await session.flush()
@@ -937,6 +1052,9 @@ class IdentificationCoordinator:
                         subtitle_languages=json.dumps(title.subtitle_languages)
                         if title.subtitle_languages
                         else None,
+                        match_details=json.dumps({PICK_MARKER: True})
+                        if title.makemkv_pick
+                        else None,
                     )
                     session.add(disc_title)
 
@@ -966,6 +1084,10 @@ class IdentificationCoordinator:
                 if analysis.content_type == ContentType.TV:
                     await self._skip_duplicate_titles_before_rip(
                         session, job_id, titles, analysis.play_all_title_indices
+                    )
+                elif analysis.content_type == ContentType.MOVIE:
+                    await self._skip_duplicate_titles_before_rip(
+                        session, job_id, titles, None, is_movie=True
                     )
 
                 # For movies with DiscDB mappings, tag extras
@@ -1005,6 +1127,24 @@ class IdentificationCoordinator:
                     detected_title=job.detected_title,
                     detected_season=job.detected_season,
                 )
+
+                # A film listed many times over (#1009): before any gate below can rip it.
+                hold_reason = await self._settle_movie_playlists(job, session)
+                if hold_reason:
+                    await self._skip_short_titles_before_rip(
+                        job, session, job_id, trust_identity=False
+                    )
+                    _sig = getattr(analysis, "_tmdb_signal", None)
+                    prompt = None
+                    if not job.detected_title:
+                        prompt = {
+                            "kind": "name",
+                            "reason": "Disc label unreadable. Please enter the title to continue.",
+                        }
+                    elif analysis.identity_unconfirmed or (_sig and _sig.ambiguous_identity):
+                        prompt = {"kind": "reidentify", "reason": analysis.review_reason}
+                    await self._park_for_playlist_pick(job, session, hold_reason, prompt=prompt)
+                    return
 
                 # Gate A (walk-away B2): no title could be determined — rip
                 # first with a non-blocking name prompt instead of parking.
@@ -1926,9 +2066,17 @@ class IdentificationCoordinator:
                 job.review_reason = None
                 # Pre-rip answer: the disc is still in the drive, so this is the
                 # one resume path that can still back it up first.
-                job.state = await self._next_state_after_identify(job.drive_id)
-                target_state = job.state
-                resume_action = "start_backup" if job.state == JobState.BACKING_UP else "start_rip"
+                hold_reason = await self._settle_movie_playlists(job, session)
+                if hold_reason:
+                    job.review_reason = hold_reason
+                    target_state = job.state
+                    resume_action = "await_playlist_pick"
+                else:
+                    job.state = await self._next_state_after_identify(job.drive_id)
+                    target_state = job.state
+                    resume_action = (
+                        "start_backup" if job.state == JobState.BACKING_UP else "start_rip"
+                    )
 
             job.updated_at = datetime.now(UTC)
             await session.commit()
@@ -2183,9 +2331,17 @@ class IdentificationCoordinator:
             else:
                 # Pre-rip: the disc is still in the drive, so this is the one
                 # re-identify path that can still back it up first.
-                job.state = await self._next_state_after_identify(job.drive_id)
-                target_state = job.state
-                resume_action = "start_backup" if job.state == JobState.BACKING_UP else "start_rip"
+                hold_reason = await self._settle_movie_playlists(job, session)
+                if hold_reason:
+                    job.review_reason = hold_reason
+                    target_state = job.state
+                    resume_action = "await_playlist_pick"
+                else:
+                    job.state = await self._next_state_after_identify(job.drive_id)
+                    target_state = job.state
+                    resume_action = (
+                        "start_backup" if job.state == JobState.BACKING_UP else "start_rip"
+                    )
 
             job.updated_at = datetime.now(UTC)
             await session.commit()

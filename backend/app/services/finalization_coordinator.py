@@ -28,7 +28,13 @@ from app.core.variants import is_kept_movie_version
 from app.database import async_session
 from app.matcher.subtitle_utils import AUDIO_LANGUAGE_ERROR_CODE, REFERENCES_UNREADABLE_ERROR_CODE
 from app.models import DiscJob, JobState
-from app.models.disc_job import ContentType, DiscTitle, TitleState
+from app.models.disc_job import (
+    ContentType,
+    DiscTitle,
+    TitleState,
+    is_unripped,
+    start_rip_refusal,
+)
 from app.services.event_broadcaster import EventBroadcaster
 from app.services.identity_prompts import prompt_kind
 from app.services.job_state_machine import JobStateMachine
@@ -656,6 +662,7 @@ class FinalizationCoordinator:
         run_ripping,
         on_task_done,
         active_jobs,
+        start_ripping=None,
         match_single_file=None,
         rematch_conflict=None,
         rematch_title=None,
@@ -663,6 +670,7 @@ class FinalizationCoordinator:
     ) -> None:
         """Set cross-coordinator callbacks."""
         self._run_ripping = run_ripping
+        self._start_ripping = start_ripping
         self._on_task_done = on_task_done
         self._active_jobs = active_jobs
         self._match_single_file = match_single_file
@@ -1823,6 +1831,42 @@ class FinalizationCoordinator:
                 job.progress_percent = 100.0
                 await self._state_machine.transition_to_completed(job, session)
 
+    async def _select_movie_title_to_rip(
+        self, job: DiscJob, title: DiscTitle, edition: str | None, session
+    ) -> None:
+        """Make ``title`` the only feature-length title the coming rip reads (#1009).
+
+        Shorter titles keep whatever the extras policy gave them. Commits, because
+        ``start_ripping`` reads the rows in a session of its own.
+        """
+        from app.services.config_service import get_config
+
+        min_duration = (await get_config()).analyst_movie_min_duration
+        titles = (
+            (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job.id)))
+            .scalars()
+            .all()
+        )
+        refusal = start_rip_refusal(job, titles)
+        if refusal:
+            raise ValueError(refusal)
+        for t in titles:
+            if t.id != title.id and (t.duration_seconds or 0) >= min_duration:
+                t.state = TitleState.SKIPPED
+                t.is_selected = False
+                t.match_details = json.dumps(
+                    {"reason": "Another playlist was picked as the film", "skipped": True}
+                )
+                session.add(t)
+        title.state = TitleState.PENDING
+        title.is_selected = True
+        title.is_extra = False
+        title.match_details = None
+        if edition:
+            title.edition = edition
+        job.review_reason = None
+        await session.commit()
+
     async def apply_review(
         self,
         job_id: int,
@@ -1860,6 +1904,15 @@ class FinalizationCoordinator:
                 and _is_unselected_by_cleanup(title)
             ):
                 raise ValueError("This title's file was removed when another title was selected")
+
+            if (
+                job.content_type == ContentType.MOVIE
+                and episode_code != "skip"
+                and is_unripped(title)
+            ):
+                await self._select_movie_title_to_rip(job, title, edition, session)
+                await self._start_ripping(job_id)
+                return
 
             self._apply_decision_fields(
                 title,

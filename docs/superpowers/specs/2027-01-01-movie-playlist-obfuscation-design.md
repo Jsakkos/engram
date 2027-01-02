@@ -1,6 +1,6 @@
 # Movie playlist obfuscation (#1009)
 
-Status: proposed, waiting for approval. Nothing is implemented.
+Status: approved 2027-01-01 with approach A, and implemented. See "As built" for what differs.
 
 ## Problem
 
@@ -75,6 +75,19 @@ are never "obfuscated", and item 5 is needed there too.
 * **B. Rip the tagged title and file it.** Fully automatic. A wrong tag files a scrambled film that
   looks perfect (right length, size, chapters) until someone watches it.
 * **C. Always hold before ripping.** Safest, loses walk-away even when MakeMKV knows the answer.
+
+## As built
+
+* The rules live in `app/core/playlist_obfuscation.py`, not `analyst.py`.
+* `IdentificationCoordinator._settle_movie_playlists` runs before every path that can start a rip
+  (identify, a name answer, a re-identify). `start_ripping` refuses a held disc.
+* Picking a playlist also rips the disc's short titles, as the extras policy says. Only the other
+  feature-length titles are skipped.
+* A wrong MakeMKV pick is handled by discarding it and re-inserting the disc, not by a "show the
+  other 191" list on the old job as the mockup had it. Re-inserting a disc always starts a new job,
+  which would have ripped the same pick again in parallel. The new job sees the discarded pick and
+  holds with the full list.
+* A scrambled disc is always classified as a movie, even with enough featurettes to look like TV.
 
 ## Cannot be verified here
 

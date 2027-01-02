@@ -5,8 +5,9 @@ import { Save, Package, Keyboard } from 'lucide-react';
 import { IcoDisc, IcoPlay, IcoRetry, IcoError } from '../app/components/icons';
 import type { CSSProperties, FocusEvent, ReactNode } from 'react';
 import { Job, DiscTitle, type SeasonAnswer } from '../types';
-import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, isHeldMovieExtra, isKeptMovieVersion, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
+import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, isHeldMovieExtra, isKeptMovieVersion, isMakemkvPick, isPlaylistHold, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
 import { MovieExtrasOnlyAction } from './ReviewQueue/MovieExtrasOnlyAction';
+import { PlaylistPicker } from './ReviewQueue/PlaylistPicker';
 import { EPISODE_CONFIG, MATCHING_CONFIG } from '../config/constants';
 import { SvActionButton, SvAtmosphere, SvBadge, SvLabel, SvNotice, SvPageHeader, SvPanel, sv } from '../app/components/synapse';
 import { useSeasonRoster } from '../hooks/useSeasonRoster';
@@ -1055,6 +1056,7 @@ function ReviewQueue() {
 
     // ==================== MOVIE REVIEW ====================
     if (job.content_type === 'movie') {
+        const heldPlaylists = titles.filter(isPlaylistHold);
         return (
             <SvAtmosphere>
                 <SvPageHeader
@@ -1078,14 +1080,23 @@ function ReviewQueue() {
                     <SvNotice tone="warn">
                         {(() => {
                             const notice = movieReviewNotice(titles);
+                            const checkPick = notice === 'held_extras' && movieReviewTitles(titles).some(isMakemkvPick);
                             // The backend's reason says why it asked for a pick,
                             // e.g. that no title is long enough to be the movie
                             // (#813); the generic text is the fallback.
-                            return notice === 'pick_version' && job.review_reason
+                            return (notice === 'pick_version' || checkPick) && job.review_reason
                                 ? `› ${job.review_reason.toUpperCase()}`
                                 : MOVIE_REVIEW_NOTICE_TEXT[notice];
                         })()}
                     </SvNotice>
+                    {heldPlaylists.length > 0 ? (
+                        <PlaylistPicker
+                            titles={heldPlaylists}
+                            disabled={isSaving}
+                            onPick={(id) => handleSaveMovie(id, 'save')}
+                        />
+                    ) : (
+                    <>
                     {movieExtrasOnlyTitles(titles).length > 0 && (
                         <MovieExtrasOnlyAction
                             count={movieExtrasOnlyTitles(titles).length}
@@ -1139,6 +1150,11 @@ function ReviewQueue() {
                                                 {isHeldMovieExtra(title) && (
                                                     <SvBadge size="sm" tone={sv.magenta} dot={false}>
                                                         Extra · kept unless discarded
+                                                    </SvBadge>
+                                                )}
+                                                {isMakemkvPick(title) && (
+                                                    <SvBadge size="sm" tone={sv.magenta} dot={false}>
+                                                        MakeMKV&rsquo;s pick{title.source_filename && ` · ${title.source_filename}`}
                                                     </SvBadge>
                                                 )}
                                                 {isKeptMovieVersion(title) && (
@@ -1221,6 +1237,8 @@ function ReviewQueue() {
                             </motion.div>
                         ))}
                     </div>
+                    </>
+                    )}
 
                     <datalist id="edition-suggestions">
                         <option value="Theatrical" />

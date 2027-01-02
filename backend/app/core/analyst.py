@@ -14,6 +14,7 @@ from app.core.joined_episodes import (
     WHOLE_TITLE_HELP,
     episode_chapter_groups,
 )
+from app.core.playlist_obfuscation import PlaylistTitle, clip_order, find_scrambled_copies
 from app.models.disc_job import ContentType
 
 logger = logging.getLogger(__name__)
@@ -263,6 +264,29 @@ class DuplicateTitle:
     reason: str
 
 
+def find_duplicate_movie_titles(
+    titles: "list[TitleInfo]", *, prefer: set[int] | None = None
+) -> list[DuplicateTitle]:
+    """Movie titles that play the same clips in the same order, length and size (#1009).
+
+    Stricter than :func:`find_duplicate_titles`: on a copy-protected disc the same clips
+    in another order are a scrambled film. MakeMKV drops equal playlists itself, so what
+    is left is mostly a playlist beside the bare clip it plays.
+    """
+    groups: dict[tuple, list[TitleInfo]] = {}
+    for t in titles:
+        order = clip_order(t.segment_map)
+        if order and t.size_bytes:
+            groups.setdefault((order, t.duration_seconds, t.size_bytes), []).append(t)
+    duplicates = [
+        d
+        for group in groups.values()
+        if len(group) > 1
+        for d in find_duplicate_titles(group, prefer=prefer)
+    ]
+    return sorted(duplicates, key=lambda d: d.index)
+
+
 def find_duplicate_titles(
     titles: "list[TitleInfo]",
     *,
@@ -338,6 +362,8 @@ class TitleInfo:
     # preferences may leave streams out of the rip (issue #241).
     audio_languages: list[str | None] = field(default_factory=list)
     subtitle_languages: list[str | None] = field(default_factory=list)
+    # MakeMKV marked this playlist as the film (TINFO attr 49, #1009).
+    makemkv_pick: bool = False
 
 
 @dataclass
@@ -675,6 +701,16 @@ class DiscAnalyst:
                 f"TV show detected with {tv_result['confidence']:.1%} confidence "
                 f"({tv_result['episode_count']} episodes)"
             )
+
+        # Shuffled copies of one film (#1009) are proof of a movie. Without this, three
+        # featurettes of similar length would make the disc a TV season.
+        if find_scrambled_copies(
+            [PlaylistTitle(t.index, t.duration_seconds, t.segment_map) for t in titles],
+            min_duration=movie_min,
+        ):
+            tv_result = None
+            if tmdb_signal and tmdb_signal.content_type == ContentType.TV:
+                tmdb_signal = None
 
         # Detect Play All titles (run once, used by all TV return paths)
         play_all = self._detect_play_all(titles, tv_result, expected_episode_runtimes)

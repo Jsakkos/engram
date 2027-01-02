@@ -43,7 +43,8 @@ FROM python:3.11-slim-bookworm AS runtime
 
 # Runtime tools + MakeMKV build toolchain (needed for the first-run compile) +
 # gosu (privilege drop). The toolchain inflates the image but is the cost of
-# keeping MakeMKV out of the published layers.
+# keeping MakeMKV out of the published layers. Java is for MakeMKV: without it, it
+# cannot tell the film from the decoys on a copy-protected Blu-ray (#1009).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ffmpeg \
         libsndfile1 \
@@ -52,6 +53,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
         gosu \
+        default-jre-headless \
         build-essential \
         pkg-config \
         libc6-dev \

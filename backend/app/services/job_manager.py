@@ -53,11 +53,17 @@ from app.core.joined_episodes import (
 from app.core.log_context import job_log_context, with_job_log_context
 from app.core.media_formats import glob_media, list_video_files
 from app.core.organizer import movie_organizer, organize_movie
+from app.core.playlist_obfuscation import DECOYS_MARKER, HOLD_MARKER, makemkv_pick_reason
 from app.core.security import sanitize_log_value
 from app.core.sentinel import DriveMonitor
 from app.database import async_session
 from app.models import TERMINAL_JOB_STATES, DiscJob, JobState
-from app.models.disc_job import ContentType, DiscTitle, TitleState, start_rip_refusal
+from app.models.disc_job import (
+    ContentType,
+    DiscTitle,
+    TitleState,
+    start_rip_refusal,
+)
 from app.services.backup_reconcile import ReconcileOutcome, reconcile_titles
 from app.services.cleanup_service import CleanupService
 from app.services.event_broadcaster import EventBroadcaster
@@ -148,6 +154,16 @@ def _is_policy_skipped_extra(title: DiscTitle) -> bool:
 MOVIE_EXTRAS_REVIEW_REASON = (
     "Bonus tracks found. Keep or discard each extra, then select the feature."
 )
+
+
+def _details(title: DiscTitle) -> dict:
+    """A title's match_details as a dict, empty when absent or unreadable."""
+    try:
+        details = json.loads(title.match_details or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return details if isinstance(details, dict) else {}
+
 
 # Review reason for a movie held only because "Review every disc before
 # organizing" is on (#937); the TV wording lives in check_job_completion.
@@ -401,6 +417,7 @@ class JobManager:
         )
         self._finalization.set_callbacks(
             run_ripping=self._run_ripping,
+            start_ripping=self.start_ripping,
             on_task_done=self._on_task_done,
             active_jobs=self._active_jobs,
             match_single_file=self._matching.match_single_file,
@@ -1220,6 +1237,8 @@ class JobManager:
                     if job and job.state == JobState.MATCHING:
                         await self._finalization.check_job_completion(session, job_id)
             return
+        if action == "await_playlist_pick":
+            return  # Still held before its rip: the review page starts it (#1009).
         if action == "release_movie_titles":
             await self._release_parked_movie_titles(job_id)
             return
@@ -1485,11 +1504,17 @@ class JobManager:
             # Same guard as POST /api/jobs/{id}/start, so no future caller can
             # re-rip a post-rip review (#710).
             titles = (
-                await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id))
-            ).scalars()
+                (await session.execute(select(DiscTitle).where(DiscTitle.job_id == job_id)))
+                .scalars()
+                .all()
+            )
             refusal = start_rip_refusal(job, titles)
             if refusal:
                 raise ValueError(refusal)
+            if job.content_type != ContentType.TV and any(
+                t.state == TitleState.PENDING and _details(t).get(HOLD_MARKER) for t in titles
+            ):
+                raise ValueError("Pick the playlist to rip on the review page first.")
 
             # A resume from review honours backup_before_rip exactly as a
             # fresh identification does; next_state_after_identify is the one
@@ -4925,6 +4950,7 @@ class JobManager:
                     if t.state not in (
                         TitleState.COMPLETED,
                         TitleState.FAILED,
+                        TitleState.SKIPPED,
                     ):
                         t.state = TitleState.COMPLETED
                         t.organized_from = t.output_filename
@@ -5190,6 +5216,9 @@ class JobManager:
     ) -> bool:
         """Park a settled movie disc in review when ``always_review`` is on (#937).
 
+        Also when the film was ripped only because MakeMKV picked it among scrambled
+        copies (#1009): a wrong pick looks right until someone watches it.
+
         The TV twin of this gate lives in ``check_job_completion``, which a movie
         never reaches: disc rips, post-rip identity answers and imports all end in
         ``_finalize_ripped_movie``. Runs after feature resolution, so the review
@@ -5204,9 +5233,10 @@ class JobManager:
         """
         from app.services.config_service import get_config
 
-        if not (await get_config()).always_review:
-            return False
         feature = next((t for t in ripped_titles if t.is_selected), None)
+        decoys = _details(feature).get(DECOYS_MARKER) if feature else None
+        if not decoys and not (await get_config()).always_review:
+            return False
         if feature is None and ripped_titles:
             # Same fallback _finalize_ripped_movie organizes with. Used only for the
             # guard below and the log line; the reviewer's Select picks the feature.
@@ -5241,7 +5271,7 @@ class JobManager:
             dt.match_details = _merge_match_details(dt.match_details, marker)
             session.add(dt)
 
-        reason = MOVIE_ALWAYS_REVIEW_REASON
+        reason = makemkv_pick_reason(decoys) if decoys else MOVIE_ALWAYS_REVIEW_REASON
         succeeded = await state_machine.transition_to_review(
             job, session, reason=reason, broadcast=False
         )

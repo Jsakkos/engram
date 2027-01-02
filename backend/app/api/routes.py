@@ -217,6 +217,9 @@ class TitleResponse(BaseModel):
     discdb_match_details: str | None = None
     discdb_flagged: bool = False
     discdb_flag_reason: str | None = None
+    # The playlist and its clip order: what tells scrambled copies apart (#1009).
+    source_filename: str | None = None
+    segment_map: str | None = None
 
     model_config = {"from_attributes": True}
 

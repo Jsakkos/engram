@@ -4,6 +4,16 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- The Docker image includes a Java runtime, which MakeMKV needs to find the right playlist on copy-protected Blu-rays (#1009).
+
+### Fixed
+
+- A movie Blu-ray whose copy protection lists the film many times, each copy with its scenes in a different order, no longer has every copy ripped. Engram rips only the playlist MakeMKV marks as the film and asks you to check it before filing it. When MakeMKV cannot tell (it needs Java), nothing is ripped and the review page lists the playlists by name and clip order, so you can pick one. Any movie disc with more than 10 feature-length titles is held the same way, and a movie listed twice with identical content is ripped once (#1009).
+- Choosing **Select** on a movie title that was never ripped now rips it. It used to do nothing (#1009).
+- History no longer shows a movie disc's skipped titles as completed when the movie is filed without a review (#1009).
+
 ## [0.49.0] - 2026-12-29
 
 _Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._

@@ -528,3 +528,40 @@ describe('ReviewQueue keyboard shortcuts (#716)', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 });
+
+describe('ReviewQueue copy-protected movie (#1009)', () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const film = { content_type: 'movie', detected_title: "Ender's Game", tmdb_id: 80274 };
+
+    it('lists the held playlists instead of cards and sends the picked one', async () => {
+        const held = (id: number, source_filename: string) =>
+            title(id, { state: 'pending', source_filename, segment_map: '513,501', match_details: '{"playlist_hold": true}' });
+        mockBackend({ ...film, review_reason: 'Nothing was ripped.' }, {}, [
+            held(1, '00005.mpls'),
+            held(2, '00010.mpls'),
+            title(3, { state: 'pending', source_filename: '00451.mpls' }),
+        ]);
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Rip 00010.mpls' }));
+        expect(screen.getAllByTestId('playlist-row')).toHaveLength(2);
+        expect(screen.queryByTestId('movie-extras-only')).not.toBeInTheDocument();
+        expect(screen.getByText(/NOTHING WAS RIPPED/)).toBeInTheDocument();
+        await waitFor(() =>
+            expect(fetch).toHaveBeenCalledWith(
+                '/api/jobs/1/review',
+                expect.objectContaining({ body: expect.stringContaining('"title_id":2') }),
+            ),
+        );
+    });
+
+    it("marks MakeMKV's pick and says why it waits, held extras or not", async () => {
+        mockBackend({ ...film, review_reason: 'MakeMKV picked this playlist.' }, {}, [
+            title(1, { state: 'matched', output_filename: 'a.mkv', source_filename: '00059.mpls', match_details: '{"playlist_decoys": 191}' }),
+            title(2, { is_extra: true, output_filename: 'b.mkv' }),
+        ]);
+        renderPage();
+        expect(await screen.findByText(/MakeMKV’s pick · 00059\.mpls/)).toBeInTheDocument();
+        expect(screen.getByText(/MAKEMKV PICKED THIS PLAYLIST/)).toBeInTheDocument();
+    });
+});

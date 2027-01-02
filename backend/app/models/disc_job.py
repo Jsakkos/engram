@@ -68,6 +68,11 @@ def any_title_ripped(titles: Iterable["DiscTitle"]) -> bool:
     )
 
 
+def is_unripped(title: "DiscTitle") -> bool:
+    """Whether MakeMKV has never been asked for this title (waiting or skipped)."""
+    return title.state in _PRE_RIP_TITLE_STATES and not title.output_filename
+
+
 def start_rip_refusal(job: "DiscJob", titles: Iterable["DiscTitle"]) -> str | None:
     """Why a full rip may not start for this job, or None when it may.
 
