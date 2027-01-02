@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A disc that MakeMKV reads slowly is no longer failed after 10 minutes of scanning. The scan now continues for as long as MakeMKV reports progress, and stops after 10 minutes without any, or after an hour in total. A scan that is stopped says what MakeMKV was doing instead of suggesting that the disc is encrypted or damaged, and its output is kept in the job's diagnostics bundle (`scan.log`). (#1031)
+
 ## [0.49.0] - 2026-12-29
 
 _Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._

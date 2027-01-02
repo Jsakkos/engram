@@ -379,6 +379,9 @@ class JobManager:
             semaphore_provider=lambda: self._matching._match_semaphore
         )
 
+        # A scan that is still progressing keeps the watchdog from failing its job.
+        self._extractor.on_scan_activity = self._note_activity
+
         # Wire cross-coordinator callbacks
         self._matching.set_callbacks(
             check_job_completion=self._finalization.check_job_completion,

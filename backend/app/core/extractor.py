@@ -288,12 +288,17 @@ def _build_rip_commands(
 def _build_scan_command(
     makemkv_path: str, source_spec: str, *, min_length: int = DEFAULT_MIN_TITLE_LENGTH
 ) -> list[str]:
-    """Build the argv for a robot-mode disc scan."""
+    """Build the argv for a robot-mode disc scan.
+
+    ``--progress=-same`` is what makes a working scan distinguishable from a hung
+    one: without it ``info`` prints only MSG lines, which can be minutes apart.
+    """
     return [
         *makemkvcon_argv(makemkv_path, source_paths(source_spec)),
         "-r",
         NOSCAN,
         _minlength_flag(min_length),
+        "--progress=-same",
         "info",
         source_spec,
     ]
@@ -464,6 +469,101 @@ def _format_scan_log(cmd: list[str], returncode: int, stdout: str, stderr: str) 
     if stderr:
         parts.append("# stderr:\n" + stderr)
     return "\n".join(parts)
+
+
+# Overall limit on one scan, however busy it looks: a drive retrying bad sectors can
+# keep MakeMKV reporting progress for hours. Ordinary scans take well under a minute.
+SCAN_MAX_SECONDS = 3600.0
+# How often a running scan is checked against its limits and for a cancel.
+SCAN_POLL_SECONDS = 1.0
+# How long to wait for the rest of the output once MakeMKV has exited.
+SCAN_DRAIN_SECONDS = 30.0
+
+# Progress lines: the overall task, the current step, and the bars (see _PRGV_RE).
+_PROGRESS_PREFIXES = ("PRGT:", "PRGC:", "PRGV:")
+_PROGRESS_STEP_RE = re.compile(r'^PRGC:\d+,\d+,"([^"]*)"')
+
+
+class _ScanOutput:
+    """What a running scan has printed so far, and when it last got anywhere.
+
+    Fed by the pipe-reader threads and read by the thread enforcing the limits.
+    Each field has a single writer, so no lock is needed.
+    """
+
+    def __init__(self, on_progress: Callable[[], None]) -> None:
+        self._on_progress = on_progress
+        self.started = self.last_progress = time.monotonic()
+        # (seconds into the scan, line), without the PRGV bars: there can be
+        # thousands, and only the latest says anything.
+        self.timeline: list[tuple[float, str]] = []
+        self.stderr: list[str] = []
+        self.step: str | None = None
+        self.last_bar: str | None = None
+
+    def read_stdout(self, pipe) -> None:
+        for line in pipe:
+            now = time.monotonic()
+            if line.startswith("PRGV:"):
+                if line == self.last_bar:
+                    continue  # a bar repeated at the same value is not progress
+                self.last_bar = line
+            else:
+                self.timeline.append((now - self.started, line))
+                if m := _PROGRESS_STEP_RE.match(line):
+                    self.step = m.group(1)
+            self.last_progress = now
+            self._on_progress()
+
+    def read_stderr(self, pipe) -> None:
+        for line in pipe:
+            self.stderr.append(line)
+
+    def stdout(self) -> str:
+        """The output as a scan without progress reporting prints it.
+
+        scan.log is submitted to TheDiscDB, so progress lines must not reach it.
+        """
+        return "".join(ln for _, ln in self.timeline if not ln.startswith(_PROGRESS_PREFIXES))
+
+
+def _describe_seconds(seconds: float) -> str:
+    """``"10 minutes"`` for whole minutes, else ``"90 seconds"``."""
+    value, unit = (seconds / 60, "minute") if seconds >= 60 else (seconds, "second")
+    if value != int(value):
+        value, unit = seconds, "second"
+    return f"{value:.0f} {unit}" + ("" if round(value) == 1 else "s")
+
+
+def _scan_timeout_message(
+    source_spec: str, limit: float, step: str | None, *, stalled: bool
+) -> str:
+    """A user-facing error for a scan Engram stopped. States only what was observed:
+    the reason a scan is slow is not known here."""
+    if stalled:
+        what = f"MakeMKV reported no progress for {_describe_seconds(limit)}"
+    else:
+        what = f"MakeMKV was still working but had not finished after {_describe_seconds(limit)}"
+    where = f' (last step: "{step}")' if step else ""
+    return f"Disc scan of {source_spec} stopped: {what}{where}. {SCAN_LOG_HINT}"
+
+
+def _format_scan_timeout_log(cmd: list[str], output: _ScanOutput, reason: str) -> str:
+    """The scan.log body for a scan Engram stopped: why, then the timed output."""
+    now = time.monotonic()
+    header = [
+        f"# argv: {' '.join(cmd)}",
+        f"# {reason}",
+        f"# ran for: {now - output.started:.1f}s",
+        f"# since last progress: {now - output.last_progress:.1f}s",
+        f"# last progress: {(output.last_bar or 'none').strip()}",
+        "# each line below starts with the seconds since the scan began",
+    ]
+    body = "".join(f"[{at:8.1f}] {line.rstrip()}\n" for at, line in list(output.timeline))
+    text = "\n".join(header) + "\n" + body
+    if output.stderr:
+        text += "# stderr:\n" + "".join(output.stderr)
+    return text
 
 
 def detect_license_failure(*outputs: str) -> str | None:
@@ -733,7 +833,7 @@ _SINFO_SUBTITLES = "6203"
 
 
 class ScanTimeoutError(Exception):
-    """MakeMKV disc scan exceeded time limit."""
+    """Engram stopped a scan that stalled or ran too long. ``str()`` is user-facing."""
 
 
 class TitleCompletionDetector:
@@ -1087,10 +1187,19 @@ class MakeMKVExtractor:
     """Wrapper for MakeMKV command-line interface."""
 
     def __init__(
-        self, makemkv_path: Path | None = None, *, min_title_length: int | None = None
+        self,
+        makemkv_path: Path | None = None,
+        *,
+        min_title_length: int | None = None,
+        scan_stall_timeout: float | None = None,
     ) -> None:
         self._makemkv_path_override = makemkv_path
         self._min_title_length_override = min_title_length
+        self._scan_stall_timeout_override = scan_stall_timeout
+        # Told the job id whenever a scan makes progress, from a reader thread.
+        # JobManager points it at the watchdog clock, which would otherwise fail
+        # a long scan that is still working.
+        self.on_scan_activity: Callable[[int], None] | None = None
         # Per-job process tracking for multi-drive cancel isolation.
         # Each running job registers its subprocess here so cancel() only
         # terminates the correct process.
@@ -1138,6 +1247,19 @@ class MakeMKVExtractor:
 
         configured = get_config_sync().makemkv_min_title_length
         return DEFAULT_MIN_TITLE_LENGTH if configured is None else configured
+
+    @property
+    def scan_stall_timeout(self) -> float:
+        """Seconds a scan may go without progress before it is stopped (0 = no limit).
+
+        The same setting the watchdog applies to an identifying job, so the two
+        cannot disagree about when a scan is stuck.
+        """
+        if self._scan_stall_timeout_override is not None:
+            return self._scan_stall_timeout_override
+        from app.services.config_service import get_config_sync
+
+        return get_config_sync().timeout_identifying_seconds or 0
 
     def _get_source_lock(self, source: DiscSource | str) -> asyncio.Lock:
         """Get or create the per-source lock serializing MakeMKV operations.
@@ -1196,6 +1318,86 @@ class MakeMKVExtractor:
         async with lock:
             return await self._scan_disc_unlocked(source, log_dir=log_dir, job_id=job_id)
 
+    def _run_scan_process(
+        self, cmd: list[str], source_spec: str, job_id: int, log_dir: Path | None
+    ) -> subprocess.CompletedProcess:
+        """Run a scan to completion, or stop it and raise :class:`ScanTimeoutError`.
+
+        Runs in a thread (Windows asyncio subprocess workaround). Its output is
+        read as it arrives, because that is the only sign that a slow scan is
+        still working. On a timeout scan.log is written here rather than by the
+        awaiting coroutine, which the watchdog may already have cancelled.
+        """
+        stall_timeout = self.scan_stall_timeout
+        max_seconds = max(SCAN_MAX_SECONDS, stall_timeout)
+
+        def note_activity() -> None:
+            if self.on_scan_activity is not None and job_id not in self._cancelled_jobs:
+                _safe_callback(self.on_scan_activity, job_id, label="scan activity callback")
+
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace"
+        )
+        self._processes[job_id] = proc
+        output = _ScanOutput(note_activity)
+        # Both limits start here, so the watchdog's clock does too.
+        note_activity()
+        readers = [
+            threading.Thread(target=read, args=(pipe,), name=f"scan-{job_id}", daemon=True)
+            for read, pipe in (
+                (output.read_stdout, proc.stdout),
+                (output.read_stderr, proc.stderr),
+            )
+        ]
+        timeout_message: str | None = None
+        try:
+            for reader in readers:
+                reader.start()
+            while True:
+                try:
+                    proc.wait(timeout=SCAN_POLL_SECONDS)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if job_id in self._cancelled_jobs:
+                    # cancel() already asked it to stop; make sure that it does.
+                    break
+                now = time.monotonic()
+                if stall_timeout > 0 and _is_stalled(now, output.last_progress, stall_timeout):
+                    timeout_message = _scan_timeout_message(
+                        source_spec, stall_timeout, output.step, stalled=True
+                    )
+                elif now - output.started >= max_seconds:
+                    timeout_message = _scan_timeout_message(
+                        source_spec, max_seconds, output.step, stalled=False
+                    )
+                if timeout_message:
+                    # Stopping it can take seconds: do not let the watchdog fail
+                    # the job with a vaguer reason in the meantime.
+                    note_activity()
+                    if log_dir:
+                        _save_makemkv_log(
+                            log_dir / "scan.log",
+                            _format_scan_timeout_log(cmd, output, timeout_message),
+                        )
+                    break
+        finally:
+            try:
+                if proc.poll() is None:
+                    _terminate_proc(proc, label=f"scan job {job_id}")
+            finally:
+                self._processes.pop(job_id, None)
+
+        if timeout_message:
+            raise ScanTimeoutError(timeout_message)
+        for reader in readers:
+            reader.join(timeout=SCAN_DRAIN_SECONDS)
+            if reader.is_alive():
+                logger.warning(f"Output of scan job {job_id} did not close; it may be incomplete")
+        return subprocess.CompletedProcess(
+            cmd, proc.returncode, output.stdout(), "".join(output.stderr)
+        )
+
     async def _scan_disc_unlocked(
         self, source: DiscSource | str, log_dir: Path | None = None, *, job_id: int = 0
     ) -> tuple[list[TitleInfo], str]:
@@ -1211,23 +1413,11 @@ class MakeMKVExtractor:
 
         self._cancelled_jobs.discard(job_id)
 
-        def run_makemkv() -> subprocess.CompletedProcess:
-            """Run MakeMKV in a thread (Windows asyncio subprocess workaround)."""
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            self._processes[job_id] = proc
-            try:
-                stdout, stderr = proc.communicate(timeout=600)
-                return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()  # Clean up zombie process
-                raise
-            finally:
-                self._processes.pop(job_id, None)
-
         try:
             # Run in thread to avoid blocking event loop
-            result = await asyncio.to_thread(run_makemkv)
+            result = await asyncio.to_thread(
+                self._run_scan_process, cmd, source_spec, job_id, log_dir
+            )
 
             elapsed = time.monotonic() - start
             logger.debug(f"MakeMKV stdout: {result.stdout[:500] if result.stdout else 'empty'}")
@@ -1301,12 +1491,9 @@ class MakeMKVExtractor:
                 f"MakeMKV was not found at {self.makemkv_path}. Check the MakeMKV path "
                 "in Settings (Tools & License)."
             ) from e
-        except subprocess.TimeoutExpired as e:
-            elapsed = time.monotonic() - start
-            logger.error(f"MakeMKV scan timed out after {elapsed:.1f}s for source {source_spec}")
-            raise ScanTimeoutError(
-                f"Disc scan timed out after 10 minutes on source {source_spec}"
-            ) from e
+        except ScanTimeoutError as e:
+            logger.error(f"After {time.monotonic() - start:.1f}s: {e}")
+            raise
         except Exception as e:
             logger.exception(f"Error scanning disc: {e}")
             if job_id in self._cancelled_jobs:
