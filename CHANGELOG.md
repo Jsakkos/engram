@@ -4,9 +4,13 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
-### Fixed
+### Changed
 
 - With **Episode Ordering** set to DVD Order, shows whose DVDs TMDB lists by volume are no longer filed with the volume as the season. *Teenage Mutant Ninja Turtles* (1987) S03E13 went to `Season 04` as S04E01, because "Volume 4" starts there. The global setting now keeps aired order for such shows, so new rips of them are numbered differently than before; pick DVD Order for the show in review to keep numbering by volume. Files already in the library are not moved. The review page now also lists every track the chosen ordering will file under another number, and the TMDB group responsible (#1008).
+
+### Fixed
+
+- Docker: a `MAKEMKV_VERSION` pinned to a withdrawn MakeMKV release now fails with a message that says so. MakeMKV 2.1.0 replaced 2.0.0, so a container pinned to `2.0.0` can no longer compile it on first start; set `MAKEMKV_VERSION` back to `latest`. The Docker guide and `docker-compose.yml` no longer recommend pinning. (#1034)
 
 ## [0.49.0] - 2026-12-29
 

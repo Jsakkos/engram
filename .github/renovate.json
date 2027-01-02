@@ -1,5 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "constraints.npm matches the npm 11 that CI and release builds get from Node 24. npm 12 defaults to allow-remote=none and, when resolving a fresh lock, also refuses registry tarballs that declare bundleDependencies (@tailwindcss/oxide-wasm32-wasi), so lock file maintenance fails with EALLOWREMOTE (see npm/cli#9800). Lift the pin once npm 12 regenerates the lock cleanly and CI uses it."
+  ],
   "extends": [
     "config:recommended",
     ":dependencyDashboard",
@@ -10,6 +13,9 @@
   "timezone": "America/Chicago",
   "labels": ["dependencies"],
   "rangeStrategy": "bump",
+  "constraints": {
+    "npm": "^11.0.0"
+  },
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "automergeType": "pr",
