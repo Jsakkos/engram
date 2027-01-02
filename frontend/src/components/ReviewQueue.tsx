@@ -240,6 +240,8 @@ function ReviewQueue() {
 
     // Review-page season picker (#370): backstop for jobs that reached review
     // with the season still unknown (the modal's "All Seasons" path, legacy jobs).
+    // A disc with a detected season opens it on request, for a track that belongs
+    // to another season or to the specials (#1005).
     const [seasonOverride, setSeasonOverride] = useState<number | null>(null);
 
     const { roster, error: rosterError, episodeName, reload: reloadRoster } = useSeasonRoster(
@@ -317,6 +319,7 @@ function ReviewQueue() {
     };
 
     useEffect(() => {
+        setSeasonOverride(null);
         fetchJobDetails();
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [jobId]);
@@ -568,7 +571,8 @@ function ReviewQueue() {
         // No detected season (#935): the AI matches within one season, so it
         // needs the picker's choice, which the backend then saves on the job.
         // Without one, say so here rather than send a request that cannot run.
-        const pickedSeason = job?.detected_season == null ? seasonOverride : null;
+        // It has no season 0 either, so Specials counts as no season.
+        const pickedSeason = job?.detected_season == null ? seasonOverride || null : null;
         if (job?.detected_season == null && pickedSeason == null) {
             setLlmFeedback((prev) => ({
                 ...prev,
@@ -611,7 +615,7 @@ function ReviewQueue() {
     // then refresh the title list so the Inspector reflects the new assignment.
     const handleAcceptLLMSuggestion = async (titleId: number, episodeNumber: number) => {
         if (!jobId) return;
-        const seasonStr = String(effectiveSeason).padStart(2, '0');
+        const seasonStr = String(suggestionSeason).padStart(2, '0');
         const epStr = String(episodeNumber).padStart(2, '0');
         const code = `S${seasonStr}E${epStr}`;
         setError(null);
@@ -839,9 +843,11 @@ function ReviewQueue() {
         }
     };
 
-    // Manual/LLM episode codes use: the detected season, else the picker
-    // choice, else 1 (legacy fallback).
-    const effectiveSeason = job?.detected_season ?? seasonOverride ?? 1;
+    // Manual episode codes use the season being browsed: the picker choice, else
+    // the detected season, else 1 (legacy fallback). An AI suggestion is a bare
+    // episode number within the DETECTED season, whatever is being browsed.
+    const effectiveSeason = seasonOverride ?? job?.detected_season ?? 1;
+    const suggestionSeason = job?.detected_season ?? effectiveSeason;
 
     // --- Derived disc-level coverage (live, from current selections) ---
     const rosterEpisodes = useMemo(() => roster?.episodes ?? [], [roster]);
@@ -1352,20 +1358,37 @@ function ReviewQueue() {
                     />
                 )}
                 {!identityGated && (<>
-                {/* Season picker (#370) — only when the job's season is unknown. */}
-                {job.detected_season == null && (
+                {/* Season picker (#370): always when the job's season is unknown,
+                    on request when it was detected (#1005). */}
+                {job.detected_season != null && seasonOverride == null && (
+                    <div style={{ marginBottom: 24 }}>
+                        <SvActionButton
+                            tone="neutral"
+                            size="sm"
+                            onClick={() => setSeasonOverride(job.detected_season ?? null)}
+                            title="For a track that belongs to another season, or to the specials"
+                        >
+                            Browse another season
+                        </SvActionButton>
+                    </div>
+                )}
+                {(job.detected_season == null || seasonOverride != null) && (
                     <div style={{ marginBottom: 24 }}>
                         <div style={{ marginBottom: 12 }}>
                             <SvLabel>
-                                Season &#8212; not detected for this job; pick one to load its episode list
+                                {job.detected_season == null
+                                    ? <>Season &#8212; not detected for this job; pick one to load its episode list</>
+                                    : 'Season to pick episodes from; tracks already assigned keep theirs'}
                             </SvLabel>
                         </div>
                         <SvPanel pad={14} testid="season-picker-panel">
                             {/* The disc's identity sits beside the choice it
                                 informs: picking a season blind is #977. */}
-                            <div style={{ marginBottom: 12 }}>
-                                <DiscInfoStrip job={job} testid="season-picker-disc-info" />
-                            </div>
+                            {job.detected_season == null && (
+                                <div style={{ marginBottom: 12 }}>
+                                    <DiscInfoStrip job={job} testid="season-picker-disc-info" />
+                                </div>
+                            )}
                             <select
                                 value={seasonOverride ?? ''}
                                 onChange={(e) =>
@@ -1384,9 +1407,19 @@ function ReviewQueue() {
                                     minWidth: 220,
                                 }}
                             >
-                                <option value="">Pick season&#8230;</option>
+                                <option value="">
+                                    {job.detected_season == null ? 'Pick season…' : 'Back to the detected season'}
+                                </option>
+                                <option value={0}>Specials</option>
                                 {Array.from(
-                                    { length: roster?.season_count ?? EPISODE_CONFIG.FALLBACK_SEASON_COUNT },
+                                    {
+                                        // The count is missing while a roster loads; never
+                                        // drop the season that is currently selected.
+                                        length: Math.max(
+                                            roster?.season_count ?? EPISODE_CONFIG.FALLBACK_SEASON_COUNT,
+                                            seasonOverride ?? 0,
+                                        ),
+                                    },
                                     (_, i) => i + 1,
                                 ).map(
                                     (s) => (
@@ -1631,6 +1664,7 @@ function ReviewQueue() {
                                 action={titleActions[selectedTitle.id]}
                                 episodes={rosterEpisodes}
                                 season={effectiveSeason}
+                                suggestionSeason={suggestionSeason}
                                 coverage={coverage}
                                 holders={holders}
                                 titleIndexById={titleIndexById}

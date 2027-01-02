@@ -323,6 +323,43 @@ describe('ReviewQueue season-less recovery (#935)', () => {
     });
 });
 
+describe('ReviewQueue episodes from another season (#1005)', () => {
+    beforeEach(() => vi.unstubAllGlobals());
+    afterEach(() => vi.unstubAllGlobals());
+
+    const browse = async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { name: /browse another season/i }));
+    };
+    const pick = (name: RegExp, value: string) =>
+        fireEvent.change(screen.getByLabelText(name), { target: { value } });
+
+    it('assigns tracks to different seasons and specials on a disc with a detected season', async () => {
+        mockBackend({ tmdb_id: 15871, detected_season: 1, subtitle_status: 'failed' });
+        await browse();
+        pick(/^season$/i, '3');
+        pick(/manual episode for title 1/i, 'S03E02');
+        pick(/^season$/i, '0');
+        // The earlier pick is still shown, not reset to "Pick episode".
+        expect(screen.getByLabelText(/manual episode for title 1/i)).toHaveValue('S03E02');
+        pick(/manual episode for title 1/i, 'S00E04');
+        expect(screen.getByLabelText(/manual episode for title 1/i)).toHaveValue('S00E04');
+    });
+
+    it('keeps an AI suggestion in the detected season while another is browsed', async () => {
+        mockBackend({ tmdb_id: 15871, detected_season: 1 }, {}, [
+            title(1, {
+                match_details: JSON.stringify({
+                    llm_suggestion: { episode: 5, confidence: 0.9, reasoning: 'r', runner_up: null, model: 'm' },
+                }),
+            }),
+        ]);
+        await browse();
+        pick(/^season$/i, '3');
+        expect(screen.getByText('S01E05')).toBeInTheDocument();
+    });
+});
+
 describe('ReviewQueue disc info (#977)', () => {
     beforeEach(() => vi.unstubAllGlobals());
     afterEach(() => vi.unstubAllGlobals());

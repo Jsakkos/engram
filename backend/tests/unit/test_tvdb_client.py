@@ -367,3 +367,58 @@ def test_network_failure_log_names_the_key_source_too(monkeypatch):
     assert tvdb_client.fetch_season_roster(82046, 1, api_key="secret-key") is None
     assert "down" in warnings[0] and "key from Settings" in warnings[0]
     assert "secret-key" not in warnings[0]
+
+
+# #1005: every failure used to come back as None, so the numbering switch could
+# only say "unavailable". load_season_roster says which failure it was.
+def _failure(monkeypatch, *, api_key="k", **install):
+    _install(monkeypatch, **install)
+    with pytest.raises(tvdb_client.TvdbLookupError) as caught:
+        tvdb_client.load_season_roster(82046, 1, api_key=api_key)
+    return caught.value
+
+
+def test_load_names_a_missing_key():
+    with pytest.raises(tvdb_client.TvdbLookupError) as caught:
+        tvdb_client.load_season_roster(82046, 1, api_key="")
+    assert caught.value.reason == "no_key"
+
+
+def test_load_names_a_rejected_key_and_its_source_but_not_the_key(monkeypatch):
+    rejected = _Resp(401, {"message": "InvalidAPIKey: apikey invalid"})
+    error = _failure(monkeypatch, api_key="secret-key", login=rejected)
+    assert error.reason == "key_rejected"
+    assert "key from Settings" in str(error) and "secret-key" not in str(error)
+
+    monkeypatch.setenv("TVDB_API_KEY", "shipped-key")
+    assert "built-in key" in str(_failure(monkeypatch, api_key="shipped-key", login=rejected))
+
+
+def test_load_names_an_outage(monkeypatch):
+    assert _failure(monkeypatch, gets=[_Resp(503, {})] * 5).reason == "unavailable"
+
+
+def test_load_does_not_blame_the_key_for_a_refused_episodes_request(monkeypatch):
+    error = _failure(monkeypatch, gets=[_Resp(401, {})] * 5)
+    assert error.reason == "refused" and "HTTP 401" in str(error)
+
+
+def test_load_names_a_series_thetvdb_does_not_have(monkeypatch):
+    error = _failure(monkeypatch, gets=[_Resp(404, {})] * 5)
+    assert error.reason == "no_show" and "82046" in str(error)
+
+
+def test_load_names_a_season_thetvdb_does_not_have(monkeypatch):
+    """TheTVDB answers 200 with no episodes: not an outage, and not retried."""
+    error = _failure(monkeypatch, gets=[_Resp(200, {"data": {"episodes": []}})])
+    assert error.reason == "no_season" and "season 1" in str(error)
+
+
+def test_load_tvdb_id_tells_a_failed_lookup_from_a_missing_link(monkeypatch):
+    monkeypatch.setattr(tmdb_client.tmdb_persistent_cache, "get", lambda k: None)
+    monkeypatch.setattr(tmdb_client, "_tmdb_get_json", lambda *a, **k: {"tvdb_id": None})
+    assert tmdb_client.load_tvdb_id("1618", "tok") is None
+    monkeypatch.setattr(tmdb_client, "_tmdb_get_json", lambda *a, **k: None)
+    with pytest.raises(tmdb_client.TvdbIdLookupError):
+        tmdb_client.load_tvdb_id("1618", "tok")
+    assert tmdb_client.fetch_tvdb_id("1618", "tok") is None

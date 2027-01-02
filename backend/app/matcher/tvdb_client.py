@@ -1,8 +1,10 @@
 """TheTVDB v4 client: the secondary episode-numbering source (spec 2026-10-08).
 
 Only what the episode namespace needs: log in with the project key and fetch a
-season's episodes in TheTVDB's *official* order. Everything degrades to None
-("no TVDB data"); callers then behave exactly as they did before TVDB existed.
+season's episodes in TheTVDB's *official* order. ``fetch_season_roster`` degrades
+to None ("no TVDB data"), so callers behave as they did before TVDB existed;
+``load_season_roster`` raises ``TvdbLookupError`` for callers that must tell the
+user why (#1005).
 
 Licensing: Engram uses TheTVDB's free licensed tier, which requires a visible
 attribution link wherever TVDB metadata is shown (see TvdbAttribution.tsx).
@@ -14,6 +16,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
+from typing import Literal
 
 import requests
 from loguru import logger
@@ -58,6 +61,39 @@ def _log_failure(series: int, season: int, error: Exception, api_key: str) -> No
 class _NonRetryable(Exception):
     """A failure retrying cannot fix (bad key, unknown series, malformed payload)."""
 
+    def __init__(self, message: str, *, what: str = "", status: int | None = None) -> None:
+        super().__init__(message)
+        self.what = what
+        self.status = status
+
+
+TvdbFailure = Literal["no_key", "key_rejected", "no_show", "no_season", "refused", "unavailable"]
+
+
+class TvdbLookupError(Exception):
+    """Why TheTVDB gave no roster. The message is one sentence written for the user.
+
+    Only ``unavailable`` is worth retrying later; the rest need a different key,
+    show link or season.
+    """
+
+    def __init__(self, reason: TvdbFailure, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def _explain(series: int, error: _NonRetryable, api_key: str) -> TvdbLookupError:
+    """The user-facing form of a non-retryable failure (the log has TheTVDB's own text)."""
+    if error.what == "login" and error.status == 401:
+        return TvdbLookupError(
+            "key_rejected", f"TheTVDB rejected the API key ({_key_source(api_key)})."
+        )
+    if error.what != "login" and error.status == 404:
+        return TvdbLookupError("no_show", f"TheTVDB has no show with the linked id {series}.")
+    if error.status is not None:
+        return TvdbLookupError("refused", f"TheTVDB refused the request (HTTP {error.status}).")
+    return TvdbLookupError("unavailable", "TheTVDB sent a reply Engram could not read.")
+
 
 _REASON_MAX = 160
 
@@ -82,7 +118,11 @@ def _check(resp, what: str) -> None:
     code = resp.status_code
     if 400 <= code < 500 and code not in (408, 429):
         reason = _reason(resp)
-        raise _NonRetryable(f"{what} rejected: HTTP {code}" + (f" ({reason})" if reason else ""))
+        raise _NonRetryable(
+            f"{what} rejected: HTTP {code}" + (f" ({reason})" if reason else ""),
+            what=what,
+            status=code,
+        )
     resp.raise_for_status()
 
 
@@ -149,13 +189,22 @@ def _parse_episodes(payload: dict, season: int) -> list[dict]:
 
 
 def fetch_season_roster(tvdb_id, season: int, *, api_key: str) -> list[dict] | None:
-    """Episodes of ``season`` in TheTVDB official order, or None on any failure.
+    """``load_season_roster``, or None on any failure (already logged)."""
+    try:
+        return load_season_roster(tvdb_id, season, api_key=api_key)
+    except TvdbLookupError:
+        return None
+
+
+def load_season_roster(tvdb_id, season: int, *, api_key: str) -> list[dict]:
+    """Episodes of ``season`` in TheTVDB official order; never empty.
 
     Same dict shape as ``tmdb_client.fetch_season_episodes`` (plus ``air_date``)
-    so callers can swap sources without branching on shape.
+    so callers can swap sources without branching on shape. Raises
+    ``TvdbLookupError`` naming the cause when there is no roster.
     """
     if not api_key:
-        return None
+        raise TvdbLookupError("no_key", "No TheTVDB API key is set. Add one in Settings.")
     # int() rather than str.isdigit(): isdigit() accepts "²", which int() rejects.
     try:
         series = int(str(tvdb_id))
@@ -163,7 +212,7 @@ def fetch_season_roster(tvdb_id, season: int, *, api_key: str) -> list[dict] | N
         series = -1
     if series < 0:
         logger.warning(f"Invalid TheTVDB series id: {tvdb_id!r}")
-        return None
+        raise TvdbLookupError("no_show", "The show's TheTVDB id is not valid.")
     cache_key = f"tvdb_roster:{series}:{season}"
     # The cache is an optimisation: a locked or corrupt cache DB must not turn
     # into "no TVDB data" (read) or discard a roster we already fetched (write).
@@ -199,13 +248,24 @@ def fetch_season_roster(tvdb_id, season: int, *, api_key: str) -> list[dict] | N
                     )
                 except Exception as e:  # noqa: BLE001 - see the cache-read comment
                     logger.warning(f"TheTVDB roster cache write failed: {e}")
-            return roster or None
+                return roster
+            # Not a failure to TheTVDB: an unknown season is HTTP 200 with no
+            # episodes. Its season numbers need not be TMDB's: Shark Week runs
+            # 1988, 1989... there and 1, 2... on TMDB (#1005).
+            logger.info(f"TheTVDB lists no episodes for series {series} season {season}")
+            raise TvdbLookupError(
+                "no_season",
+                f"TheTVDB lists no episodes for season {season} of this show. It may number "
+                "the show's seasons differently from TMDB, for example by year.",
+            )
         except _NonRetryable as e:
             _log_failure(series, season, e, api_key)
-            return None
+            raise _explain(series, e, api_key) from e
         except (requests.RequestException, ConnectionError, TimeoutError, ValueError) as e:
             if attempt == _RETRIES:
                 _log_failure(series, season, e, api_key)
-                return None
+                break
             time.sleep(1.0 * (attempt + 1))
-    return None
+    raise TvdbLookupError(
+        "unavailable", "TheTVDB could not be reached or is not responding. Try again later."
+    )

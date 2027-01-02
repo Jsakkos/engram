@@ -291,6 +291,21 @@ class TestSeasonRoster:
         episodes = {ep["episode_code"]: ep for ep in data["episodes"]}
         assert episodes["S02E01"]["status"] == "assigned"
 
+    @pytest.mark.parametrize(("query", "count"), [("", None), ("?season=2", 5)])
+    async def test_browsing_another_season_reports_the_season_count(self, client, query, count):
+        """A disc with a detected season can browse the others (#1005); the normal
+        page load still costs no extra TMDB call."""
+        await _seed_config()
+        job = await _seed_tv_job()
+
+        with (
+            patch("app.matcher.tmdb_client.fetch_season_episodes", return_value=_FAKE_EPISODES),
+            patch("app.api.routes.get_number_of_seasons", return_value=5),
+        ):
+            response = await client.get(f"/api/jobs/{job.id}/season-roster{query}")
+
+        assert response.json()["season_count"] == count
+
     async def test_roster_without_groups_does_not_surface_ordering(self, client):
         """The 90% case: a show with no episode groups -> selector stays hidden."""
         await _seed_config()

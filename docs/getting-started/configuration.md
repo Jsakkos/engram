@@ -36,6 +36,7 @@ Release builds include a TheTVDB key. Docker and source installs can set the `TV
 
 - **Suggestion.** When a disc's subtitles are fetched, Engram compares the two catalogues for that season. If they differ, the review page suggests switching.
 - **Switching by hand.** Any TV disc in review shows an **Episode ordering** selector with a **TheTVDB** option while a key is configured, whether or not a difference was detected. Choosing it fetches TheTVDB-numbered subtitles and re-matches the disc, without re-ripping. Later discs of the show start in TheTVDB numbering.
+- **When the switch is refused.** The message gives the cause: TheTVDB is down, no key is set or the key was rejected, TMDB has no TheTVDB link for the show, or TheTVDB does not list the disc's season. The last one happens with shows TheTVDB numbers by year, such as Shark Week, which cannot use TheTVDB numbering yet. To assign tracks from several seasons by hand, use **Browse another season** on the review page.
 - **Identify the show first.** The switch needs the show's TMDB entry. If you correct a disc's identity, pick the series from the search results; typing only the name works too, and Engram then looks the name up as the type you chose (TV or movie).
 
 ## DVD Episode Ordering

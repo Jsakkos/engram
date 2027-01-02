@@ -49,6 +49,7 @@ export function Inspector({
     action,
     episodes,
     season,
+    suggestionSeason = season,
     coverage,
     holders,
     titleIndexById,
@@ -73,8 +74,10 @@ export function Inspector({
     selection: string | undefined;
     action: TitleAction | undefined;
     episodes: RosterEpisode[];
-    /** Effective season for manual/LLM codes: detected, else picker choice, else 1 (#370). */
+    /** Season the manual picker offers: the one being browsed, else detected, else 1 (#370). */
     season: number;
+    /** Season an AI suggestion's episode number belongs to, when not `season` (#1005). */
+    suggestionSeason?: number;
     coverage: Record<string, CoverageEntry>;
     /** Episode code → title ids claiming it (roster-independent collision source). */
     holders: Map<string, number[]>;
@@ -326,7 +329,7 @@ export function Inspector({
                                         AI
                                     </span>
                                     <span style={{ fontFamily: sv.display, fontSize: 13, color: sv.cyan }}>
-                                        Suggested: <strong>S{String(season).padStart(2, '0')}E{String(llmSuggestion.episode).padStart(2, '0')}</strong>
+                                        Suggested: <strong>S{String(suggestionSeason).padStart(2, '0')}E{String(llmSuggestion.episode).padStart(2, '0')}</strong>
                                     </span>
                                     <span style={{ fontFamily: sv.mono, fontSize: 11, color: sv.inkDim }}>
                                         {Math.round(llmSuggestion.confidence * 100)}%
@@ -485,6 +488,13 @@ export function Inspector({
                             }}
                         >
                             <option value="">Pick episode…</option>
+                            {/* A pick from another season than the one listed (#1005)
+                                stays visible rather than reading as unassigned. */}
+                            {picked && picked.season !== season && (
+                                <option value={formatEpisodeCode(picked.season, [picked.episodes[0]])}>
+                                    {formatEpisodeCode(picked.season, [picked.episodes[0]])}
+                                </option>
+                            )}
                             {episodes.length > 0
                                 ? episodes.map((ep) => (
                                       <option key={ep.episode_code} value={ep.episode_code}>

@@ -979,15 +979,29 @@ def fetch_episode_group(group_id: str, api_key: str) -> dict | None:
     return data
 
 
+class TvdbIdLookupError(Exception):
+    """TMDB could not be asked for a show's TheTVDB id (as opposed to having none)."""
+
+
 def fetch_tvdb_id(show_id: str, api_key: str) -> int | None:
+    """``load_tvdb_id``, with a failed lookup also read as None."""
+    try:
+        return load_tvdb_id(show_id, api_key)
+    except TvdbIdLookupError:
+        return None
+
+
+def load_tvdb_id(show_id: str, api_key: str) -> int | None:
     """TheTVDB series id for a TMDB show, via /tv/{id}/external_ids.
 
     Lets the episode namespace link a show to TheTVDB without a fuzzy name
     search. Positive results are cached with the show-id TTL; a show TMDB has
     no TVDB link for returns None (and is not cached, so a later TMDB edit is
-    picked up).
+    picked up). Raises ``TvdbIdLookupError`` when TMDB could not be asked.
     """
-    if not api_key or not str(show_id).isdigit():
+    if not api_key:
+        raise TvdbIdLookupError("no TMDB token")
+    if not str(show_id).isdigit():
         return None
     show_id_int = int(show_id)
     persistent_key = f"tvdb_id:{show_id_int}"
@@ -995,7 +1009,9 @@ def fetch_tvdb_id(show_id: str, api_key: str) -> int | None:
     if cached is not None:
         return int(cached)
     data = _tmdb_get_json(f"https://api.themoviedb.org/3/tv/{show_id_int}/external_ids", api_key)
-    tvdb_id = (data or {}).get("tvdb_id")
+    if data is None:
+        raise TvdbIdLookupError("TMDB request failed")
+    tvdb_id = data.get("tvdb_id")
     if not tvdb_id:
         return None
     try:
