@@ -6,7 +6,7 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
-- Docker: a `MAKEMKV_VERSION` pinned to a withdrawn MakeMKV release now fails with a message that says so. MakeMKV 2.1.0 replaced 2.0.0, so a container pinned to `2.0.0` can no longer compile it on first start; set `MAKEMKV_VERSION` back to `latest`. The Docker guide and `docker-compose.yml` no longer recommend pinning. (#PR)
+- Docker: a `MAKEMKV_VERSION` pinned to a withdrawn MakeMKV release now fails with a message that says so. MakeMKV 2.1.0 replaced 2.0.0, so a container pinned to `2.0.0` can no longer compile it on first start; set `MAKEMKV_VERSION` back to `latest`. The Docker guide and `docker-compose.yml` no longer recommend pinning. (#1034)
 
 ## [0.49.0] - 2026-12-29
 
