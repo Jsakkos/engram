@@ -5,6 +5,7 @@ playlists, 192 of them the same 15 clips in 192 different orders, all with the s
 length, size and chapter count.
 """
 
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -193,6 +194,19 @@ class TestScanOutput:
         titles, _ = MakeMKVExtractor()._parse_disc_info(out)
         assert [t.makemkv_pick for t in titles] == [True, False]
 
+    async def test_marks_survive_a_scan_that_reports_progress(self):
+        """Scans run with ``--progress=-same`` (#1031), so progress lines surround the data."""
+        out = (
+            'PRGC:5018,0,"Scanning"\nPRGV:10,10,65536\nTCOUNT:2\n'
+            'TINFO:0,9,0,"1:53:48"\nPRGV:20,20,65536\nTINFO:0,49,0,"FPL_MainFeature"\n'
+            'TINFO:1,9,0,"1:53:48"\nPRGV:65536,65536,65536\n'
+        )
+        with patch("app.core.extractor.subprocess.Popen") as popen:
+            popen.return_value.returncode = 0
+            popen.return_value.stdout = io.StringIO(out)
+            titles, _ = await MakeMKVExtractor(Path("makemkvcon64.exe")).scan_disc("E:", job_id=7)
+        assert [t.makemkv_pick for t in titles] == [True, False]
+
     async def test_missing_java_is_remembered_per_job(self):
         """MSG:3345 as the Ender's Game log has it; the next scan clears it."""
         out = (
@@ -202,11 +216,11 @@ class TestScanOutput:
         extractor = MakeMKVExtractor(Path("makemkvcon64.exe"))
         with patch("app.core.extractor.subprocess.Popen") as popen:
             popen.return_value.returncode = 0
-            popen.return_value.communicate.return_value = (out, "")
+            popen.return_value.stdout = io.StringIO(out)
             await extractor.scan_disc("E:", job_id=7)
             assert extractor.java_was_missing(7)
             assert not extractor.java_was_missing(8)
-            popen.return_value.communicate.return_value = (out.split("\n", 1)[1], "")
+            popen.return_value.stdout = io.StringIO(out.split("\n", 1)[1])
             await extractor.scan_disc("E:", job_id=7)
         assert not extractor.java_was_missing(7)
 
@@ -290,16 +304,27 @@ class TestIdentify:
         async with _unit_session_factory() as s:
             pick = next(t for t in await _job_titles(job_id) if t.title_index == 3)
             row = await s.get(DiscTitle, pick.id)
-            row.state = TitleState.FAILED
-            row.matched_episode = "skip"
-            s.add(row)
+            row.state = TitleState.MATCHED
+            (await s.get(DiscJob, job_id)).state = JobState.REVIEW_NEEDED
             await s.commit()
+        await _make_coord().apply_review(job_id, pick.id, "skip")
 
         again, coord = await _identify(enders_game(pick=3))
         job = await _reload_job(again)
         assert job.state == JobState.REVIEW_NEEDED
         assert "discarded before" in job.review_reason
         coord._run_ripping.assert_not_awaited()
+
+        # Looked at again, it still knows MakeMKV's pick and why that one is out.
+        async with _unit_session_factory() as s:
+            reason = await coord._settle_movie_playlists(await s.get(DiscJob, again), s)
+        assert "discarded before" in reason
+
+        async with _unit_session_factory() as s:
+            (await s.get(DiscJob, job_id)).volume_label = "ANOTHER_DISC"
+            await s.commit()
+            reason = await coord._settle_movie_playlists(await s.get(DiscJob, again), s)
+            assert reason is None
 
     async def test_answering_the_title_keeps_the_disc_held(self, env, monkeypatch):
         job_id, coord = await _identify(enders_game())
@@ -334,6 +359,16 @@ class TestReview:
         picked = next(t for t in rows if t.title_index == 4)
         assert picked.match_details is None
         assert picked.edition == "Extended"
+
+    async def test_select_refuses_a_bonus_title_as_the_film(self, env):
+        job_id, _ = await _identify(enders_game())
+        coord = _make_coord()
+        coord._start_ripping = AsyncMock()
+        rows = await _job_titles(job_id)
+        with pytest.raises(ValueError, match="too short to be the film"):
+            await coord.apply_review(job_id, rows[0].id)
+        coord._start_ripping.assert_not_awaited()
+        assert _selected(await _job_titles(job_id)) == _selected(rows)
 
     async def test_select_is_refused_once_the_disc_was_ripped(self, env):
         job_id, _ = await _identify(enders_game())

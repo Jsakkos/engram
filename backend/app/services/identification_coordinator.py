@@ -257,12 +257,17 @@ async def _disc_already_ripped(session, job) -> bool:
     return any_title_ripped(titles.scalars())
 
 
-def _has_marker(title: DiscTitle, marker: str) -> bool:
+def _markers(title: DiscTitle) -> dict:
+    """A title's match_details as a dict, empty when absent or unreadable."""
     try:
         details = json.loads(title.match_details or "{}")
     except (ValueError, TypeError):
-        return False
-    return isinstance(details, dict) and bool(details.get(marker))
+        return {}
+    return details if isinstance(details, dict) else {}
+
+
+def _has_marker(title: DiscTitle, marker: str) -> bool:
+    return bool(_markers(title).get(marker))
 
 
 def _is_duplicate_listing(title: DiscTitle) -> bool:
@@ -726,16 +731,22 @@ class IdentificationCoordinator:
                 m.index for m in self._get_discdb_mappings(job.id) if m.title_type == "MainMovie"
             },
             java_missing=self._extractor.java_was_missing(job.id),
-            rejected_orders=await self._discarded_pick_orders(session, picks),
+            rejected_orders=await self._discarded_pick_orders(session, job, picks),
         )
         if decision is None:
             return None
         if decision.hold_reason:
             for t in features:
-                t.match_details = json.dumps({HOLD_MARKER: True})
+                # Merged, so a later look still knows which one MakeMKV picked.
+                t.match_details = json.dumps(_markers(t) | {HOLD_MARKER: True})
                 session.add(t)
             logger.info(f"Job {job.id}: not ripping yet. {decision.hold_reason}")
             return decision.hold_reason
+        for t in features:
+            if _has_marker(t, HOLD_MARKER):  # Held before, settled now.
+                left = {k: v for k, v in _markers(t).items() if k != HOLD_MARKER}
+                t.match_details = json.dumps(left) if left else None
+                session.add(t)
         if decision.picked_by == "makemkv":
             for t in picks:
                 t.match_details = json.dumps({PICK_MARKER: True, DECOYS_MARKER: len(decision.skip)})
@@ -747,13 +758,16 @@ class IdentificationCoordinator:
         )
         return None
 
-    async def _discarded_pick_orders(self, session, picks) -> set[tuple[int, ...]]:
-        """Clip orders of ``picks`` that a person already discarded in an earlier job."""
+    async def _discarded_pick_orders(self, session, job: DiscJob, picks) -> set[tuple[int, ...]]:
+        """Clip orders of ``picks`` a person discarded in an earlier job for this disc."""
         rejected: set[tuple[int, ...]] = set()
         for pick in picks:
             earlier = await session.execute(
-                select(DiscTitle).where(
-                    DiscTitle.job_id != pick.job_id,
+                select(DiscTitle)
+                .join(DiscJob, DiscJob.id == DiscTitle.job_id)
+                .where(
+                    DiscJob.id != job.id,
+                    DiscJob.volume_label == job.volume_label,
                     DiscTitle.segment_map == pick.segment_map,
                     DiscTitle.file_size_bytes == pick.file_size_bytes,
                     DiscTitle.matched_episode == "skip",

@@ -1850,14 +1850,18 @@ class FinalizationCoordinator:
         refusal = start_rip_refusal(job, titles)
         if refusal:
             raise ValueError(refusal)
-        for t in titles:
-            if t.id != title.id and (t.duration_seconds or 0) >= min_duration:
-                t.state = TitleState.SKIPPED
-                t.is_selected = False
-                t.match_details = json.dumps(
-                    {"reason": "Another playlist was picked as the film", "skipped": True}
-                )
-                session.add(t)
+        others = [
+            t for t in titles if t.id != title.id and (t.duration_seconds or 0) >= min_duration
+        ]
+        if others and (title.duration_seconds or 0) < min_duration:
+            raise ValueError("This title is too short to be the film. Select a longer one.")
+        for t in others:
+            t.state = TitleState.SKIPPED
+            t.is_selected = False
+            t.match_details = json.dumps(
+                {"reason": "Another playlist was picked as the film", "skipped": True}
+            )
+            session.add(t)
         title.state = TitleState.PENDING
         title.is_selected = True
         title.is_extra = False
