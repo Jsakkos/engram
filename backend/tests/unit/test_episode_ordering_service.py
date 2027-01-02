@@ -18,6 +18,7 @@ from app.core import episode_ordering
 from app.models.app_config import AppConfig
 from app.models.show_ordering import ShowOrderingPreference
 from app.services.episode_ordering_service import resolve_show_ordering
+from tests.fixtures.volume_dvd_group import TMNT, TMNT_DVD_GROUP, patch_tmdb
 
 
 @pytest.fixture
@@ -110,9 +111,15 @@ class TestResolveShowOrdering:
 
     async def test_global_override_used_when_no_per_show_row(self, session):
         await _set_global(session, "dvd")
-        with patch(
-            "app.services.episode_ordering_service.episode_ordering.resolve_episode_group_id",
-            return_value="grp_dvd",
+        with (
+            patch(
+                "app.services.episode_ordering_service.episode_ordering.resolve_episode_group_id",
+                return_value="grp_dvd",
+            ),
+            patch(
+                "app.core.episode_ordering.tmdb_client.fetch_episode_group",
+                return_value={"groups": [{"name": "Season 1", "order": 1, "episodes": []}]},
+            ),
         ):
             ordering, group_id = await resolve_show_ordering(1437, session)
         assert (ordering, group_id) == ("dvd", "grp_dvd")
@@ -138,6 +145,26 @@ class TestResolveShowOrdering:
         # nothing to persist when no group was found
         row = await session.get(ShowOrderingPreference, 1437)
         assert row.episode_group_id is None
+
+    async def test_global_default_skips_a_volume_based_group(self, session, monkeypatch):
+        """#1008: "DVD Order" for every show must not file "Volume 4" as season 4."""
+        patch_tmdb(monkeypatch)
+        await _set_global(session, "dvd")
+        assert await resolve_show_ordering(TMNT, session) == ("aired", None)
+
+    async def test_blank_preference_row_is_not_a_per_show_choice(self, session, monkeypatch):
+        """A row that only records a dismissed suggestion follows the global rule."""
+        patch_tmdb(monkeypatch)
+        await _set_global(session, "dvd")
+        session.add(ShowOrderingPreference(tmdb_id=TMNT, ordering=""))
+        await session.commit()
+        assert await resolve_show_ordering(TMNT, session) == ("aired", None)
+
+    async def test_per_show_choice_keeps_a_volume_based_group(self, session, monkeypatch):
+        patch_tmdb(monkeypatch)
+        session.add(ShowOrderingPreference(tmdb_id=TMNT, ordering="dvd"))
+        await session.commit()
+        assert await resolve_show_ordering(TMNT, session) == ("dvd", TMNT_DVD_GROUP)
 
     async def test_disallowed_ordering_treated_as_aired(self, session):
         await _set_global(session, "absolute")  # deferred in v1

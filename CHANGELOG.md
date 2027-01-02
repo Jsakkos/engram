@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- With **Episode Ordering** set to DVD Order, shows whose DVDs TMDB lists by volume are no longer filed with the volume as the season. *Teenage Mutant Ninja Turtles* (1987) S03E13 went to `Season 04` as S04E01, because "Volume 4" starts there. The global setting now keeps aired order for such shows, so new rips of them are numbered differently than before; pick DVD Order for the show in review to keep numbering by volume. Files already in the library are not moved. The review page now also lists every track the chosen ordering will file under another number, and the TMDB group responsible (#1008).
+
 ### Fixed
 
 - A disc that MakeMKV reads slowly is no longer failed after 10 minutes of scanning. The scan now continues for as long as MakeMKV reports progress, and stops after 10 minutes without any, or after an hour in total. A scan that is stopped says what MakeMKV was doing instead of suggesting that the disc is encrypted or damaged, and its output is kept in the job's diagnostics bundle (`scan.log`). (#1031)

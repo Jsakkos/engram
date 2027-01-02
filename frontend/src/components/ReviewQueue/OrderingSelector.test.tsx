@@ -19,6 +19,22 @@ describe('OrderingSelector', () => {
         expect(screen.getByRole('link', { name: /TheTVDB/ })).toBeTruthy();
     });
 
+    it('lists the files the active ordering will renumber, with the reason (#1008)', () => {
+        const { rerender } = render(
+            <OrderingSelector
+                options={[AIRED, DVD]}
+                current="dvd"
+                onChange={vi.fn()}
+                renumbered={[{ from: 'S03E13', to: 'S04E01', group: 'Volume 4 (DVD)' }]}
+            />,
+        );
+        const panel = screen.getByTestId('ordering-renumbered');
+        expect(panel).toHaveTextContent('S03E13 → S04E01');
+        expect(panel).toHaveTextContent('Volume 4 (DVD)');
+        rerender(<OrderingSelector options={[AIRED, DVD]} current="aired" onChange={vi.fn()} />);
+        expect(screen.queryByTestId('ordering-renumbered')).toBeNull();
+    });
+
     it('selecting TheTVDB in the fallback state retries the switch', async () => {
         // The show prefers TheTVDB but this job fell back to TMDB during an
         // outage: the effective current is "aired", so TheTVDB is clickable.
