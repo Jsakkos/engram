@@ -203,14 +203,17 @@ class TestSwitchEndpoint:
         assert resp.status_code == 503
         assert "seasons" in resp.json()["detail"]
 
-    async def test_tvdb_unavailable_is_503_and_nothing_runs(self, client, monkeypatch):
+    @pytest.mark.parametrize(("temporary", "status"), [(True, 503), (False, 409)])
+    async def test_tvdb_refusal_reports_its_reason_and_nothing_runs(
+        self, client, monkeypatch, temporary, status
+    ):
         from app.services import episode_namespace_service as svc
         from app.services.job_manager import job_manager
 
         job_id = await _job()
 
         async def unavailable(jid, namespace):
-            raise svc.TvdbUnavailableError("down")
+            raise svc.TvdbUnavailableError("TheTVDB has no season 20.", temporary=temporary)
 
         async def must_not_run(*a, **k):
             raise AssertionError("re-match must not run when the switch failed")
@@ -220,8 +223,8 @@ class TestSwitchEndpoint:
         resp = await client.post(
             f"/api/jobs/{job_id}/episode-namespace", json={"namespace": "tvdb"}
         )
-        assert resp.status_code == 503
-        assert "TheTVDB" in resp.json()["detail"]
+        assert resp.status_code == status
+        assert resp.json()["detail"] == "TheTVDB has no season 20. Numbering was not changed."
 
     @pytest.mark.parametrize("namespace", ["tmdb", "tvdb"])
     async def test_reselecting_the_current_namespace_retries_matching(
@@ -393,7 +396,7 @@ class TestSwitchEndpoint:
             return None
 
         async def unavailable(jid, namespace):
-            raise svc.TvdbUnavailableError("down")
+            raise svc.TvdbUnavailableError("down", temporary=True)
 
         monkeypatch.setattr(svc, "switch_job_namespace", noop)
         monkeypatch.setattr(job_manager._matching, "restart_subtitle_download", noop)
@@ -501,12 +504,12 @@ class TestRosterNamespace:
             return None
 
         monkeypatch.setattr("app.services.config_service.get_config", fake_config)
-        monkeypatch.setattr(svc.tmdb_client, "fetch_tvdb_id", lambda show, key: 76290)
+        monkeypatch.setattr(svc.tmdb_client, "load_tvdb_id", lambda show, key: 76290)
         monkeypatch.setattr(
             svc.tmdb_client, "fetch_season_episodes", lambda s, n, k: {1: tmdb, 2: same}[n]
         )
         monkeypatch.setattr(
-            svc.tvdb_client, "fetch_season_roster", lambda t, n, api_key: {1: tvdb, 2: same}[n]
+            svc.tvdb_client, "load_season_roster", lambda t, n, api_key: {1: tvdb, 2: same}[n]
         )
         monkeypatch.setattr(
             "app.matcher.testing_service.download_subtitles",

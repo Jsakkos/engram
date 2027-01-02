@@ -811,7 +811,8 @@ class SeasonRosterResponse(BaseModel):
     episodes: list[RosterEpisode] = []
     reason: str | None = None
     # Season picker (#370): total seasons for the show, populated only while the
-    # job's season is unknown (no extra TMDB call on the normal detected path).
+    # job's season is unknown or ?season= is given (no extra TMDB call on the
+    # normal detected path).
     season_count: int | None = None
     # Episode ordering (#200)
     ordering_available: bool = False
@@ -849,11 +850,12 @@ async def get_season_roster(
 
     effective_season = season if season is not None else job.detected_season
 
-    # Season-picker support (#370): while the job's season is unknown, report
-    # how many seasons exist so the prompt/picker can render options. The
-    # lookup is best-effort decoration — a TMDB failure must not break review.
+    # Season-picker support (#370): while the job's season is unknown, or the
+    # page is browsing another season (#1005), report how many seasons exist so
+    # the prompt/picker can render options. The lookup is best-effort decoration:
+    # a TMDB failure must not break review.
     season_count: int | None = None
-    if job.tmdb_id and job.detected_season is None:
+    if job.tmdb_id and (job.detected_season is None or season is not None):
         try:
             season_count = await asyncio.to_thread(get_number_of_seasons, str(job.tmdb_id))
         except Exception as e:  # noqa: BLE001 — picker is best-effort decoration
@@ -5142,10 +5144,12 @@ async def set_job_episode_namespace(
                     await svc.switch_job_namespace(job_id, request.namespace)
                 else:
                     await svc.switch_job_namespace(job_id, request.namespace, seasons=seasons)
-        except svc.TvdbUnavailableError:
+        except svc.TvdbUnavailableError as e:
+            # The reason decides what the user does next: wait, fix the key, or
+            # accept that TheTVDB numbers the show's seasons differently (#1005).
             raise HTTPException(
-                status_code=503,
-                detail="TheTVDB is unavailable right now; numbering was not changed.",
+                status_code=503 if e.temporary else 409,
+                detail=f"{e} Numbering was not changed.",
             ) from None
         except svc.NotInReviewError:
             raise HTTPException(

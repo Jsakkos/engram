@@ -5,6 +5,8 @@ import json
 import pytest
 from sqlmodel import select
 
+from app.matcher.tmdb_client import TvdbIdLookupError
+from app.matcher.tvdb_client import TvdbLookupError
 from app.models.app_config import AppConfig
 from app.models.disc_job import ContentType, DiscJob, DiscTitle, JobState
 from app.models.show_ordering import ShowOrderingPreference
@@ -18,6 +20,15 @@ for i, part in enumerate(("(1)", "(2)", "(3)")):
     TVDB[i]["name"] = f"Secret Origins {part}"
 
 
+def _roster_or_raise(roster, season):
+    """Stand-in for load_season_roster: a roster, an error to raise, or None (an outage)."""
+    if isinstance(roster, Exception):
+        raise roster
+    if roster is None:
+        raise TvdbLookupError("unavailable", "TheTVDB could not be reached.")
+    return roster
+
+
 @pytest.fixture
 def stubs(monkeypatch):
     state = {"tvdb": TVDB}
@@ -26,9 +37,13 @@ def stubs(monkeypatch):
         return AppConfig(tmdb_api_key="tok", tvdb_api_key="k")
 
     monkeypatch.setattr("app.services.config_service.get_config", fake_config)
-    monkeypatch.setattr(svc.tmdb_client, "fetch_tvdb_id", lambda show, key: 76290)
+    monkeypatch.setattr(svc.tmdb_client, "load_tvdb_id", lambda show, key: 76290)
     monkeypatch.setattr(svc.tmdb_client, "fetch_season_episodes", lambda s, n, k: TMDB)
-    monkeypatch.setattr(svc.tvdb_client, "fetch_season_roster", lambda t, n, api_key: state["tvdb"])
+    monkeypatch.setattr(
+        svc.tvdb_client,
+        "load_season_roster",
+        lambda t, n, api_key: _roster_or_raise(state["tvdb"], n),
+    )
     return state
 
 
@@ -81,7 +96,7 @@ class TestDecide:
         job_id = await _job()
         assert await svc.decide_job_namespace(job_id) == "tmdb"
         job = await _get(job_id)
-        assert "TheTVDB unavailable" in job.episode_namespace_note
+        assert "could not be reached" in job.episode_namespace_note
 
     async def test_no_key_is_a_no_op(self, stubs, monkeypatch):
         async def no_key():
@@ -124,14 +139,14 @@ def per_season(monkeypatch):
 
     def fake_tvdb_roster(tvdb_id, season, api_key):
         state["tvdb_calls"].append(season)
-        return state["tvdb"].get(season)
+        return _roster_or_raise(state["tvdb"].get(season), season)
 
     monkeypatch.setattr("app.services.config_service.get_config", fake_config)
-    monkeypatch.setattr(svc.tmdb_client, "fetch_tvdb_id", lambda show, key: 76290)
+    monkeypatch.setattr(svc.tmdb_client, "load_tvdb_id", lambda show, key: 76290)
     monkeypatch.setattr(
         svc.tmdb_client, "fetch_season_episodes", lambda s, n, k: state["tmdb"].get(n)
     )
-    monkeypatch.setattr(svc.tvdb_client, "fetch_season_roster", fake_tvdb_roster)
+    monkeypatch.setattr(svc.tvdb_client, "load_season_roster", fake_tvdb_roster)
     return state
 
 
@@ -194,7 +209,7 @@ class TestDecideSeasonless:
         job = await _get(job_id)
         assert job.episode_namespace == "tmdb"
         assert job.episode_crosswalk_json is None
-        assert "TheTVDB unavailable" in job.episode_namespace_note
+        assert "could not be reached" in job.episode_namespace_note
 
     async def test_partial_lookup_records_no_suggestion(self, per_season):
         per_season["tvdb"] = {1: TVDB}
@@ -457,7 +472,7 @@ class TestDecideEdges:
         assert await svc.decide_job_namespace(job_id) == "tmdb"
         job = await _get(job_id)
         assert job.episode_crosswalk_json is None
-        assert "TheTVDB unavailable" in job.episode_namespace_note
+        assert "could not be reached" in job.episode_namespace_note
 
 
 @pytest.mark.unit
@@ -584,3 +599,61 @@ async def test_switch_refused_once_the_job_left_review(stubs):
     with pytest.raises(svc.NotInReviewError):
         await svc.switch_job_namespace(job_id, "tvdb")
     assert (await _get(job_id)).episode_namespace == "tmdb"
+
+
+@pytest.mark.unit
+class TestSwitchFailureReasons:
+    """#1005: each cause says what it is; only a real outage reads as one."""
+
+    async def _refusal(self, job_id=None):
+        with pytest.raises(svc.TvdbUnavailableError) as caught:
+            await svc.switch_job_namespace(job_id or await _job(), "tvdb")
+        return caught.value
+
+    async def test_outage_is_temporary(self, stubs):
+        stubs["tvdb"] = None
+        error = await self._refusal()
+        assert error.temporary and "could not be reached" in str(error)
+
+    async def test_missing_key(self, stubs, monkeypatch):
+        async def no_key():
+            return AppConfig(tmdb_api_key="tok", tvdb_api_key="")
+
+        monkeypatch.setattr("app.services.config_service.get_config", no_key)
+        monkeypatch.delenv("TVDB_API_KEY", raising=False)
+        error = await self._refusal()
+        assert not error.temporary and "No TheTVDB API key" in str(error)
+
+    async def test_show_without_a_thetvdb_link(self, stubs, monkeypatch):
+        monkeypatch.setattr(svc.tmdb_client, "load_tvdb_id", lambda show, key: None)
+        error = await self._refusal()
+        assert not error.temporary and "TMDB has no TheTVDB link" in str(error)
+
+    async def test_failed_link_lookup_blames_tmdb(self, stubs, monkeypatch):
+        def down(show, key):
+            raise TvdbIdLookupError("down")
+
+        monkeypatch.setattr(svc.tmdb_client, "load_tvdb_id", down)
+        error = await self._refusal()
+        assert error.temporary
+        assert "TMDB could not be reached" in str(error)
+
+    async def test_season_missing_on_thetvdb(self, stubs):
+        stubs["tvdb"] = TvdbLookupError("no_season", "TheTVDB lists no episodes for season 20.")
+        error = await self._refusal()
+        assert not error.temporary and "season 20" in str(error)
+
+    async def test_season_missing_on_tmdb_does_not_blame_thetvdb(self, stubs, monkeypatch):
+        monkeypatch.setattr(svc.tmdb_client, "fetch_season_episodes", lambda s, n, k: [])
+        error = await self._refusal()
+        assert str(error).startswith("TMDB returned no episodes for season 1")
+
+    async def test_fallback_note_carries_the_reason(self, stubs):
+        stubs["tvdb"] = TvdbLookupError("no_season", "TheTVDB lists no episodes for season 20.")
+        await _prefer_tvdb()
+        job_id = await _job()
+        assert await svc.decide_job_namespace(job_id) == "tmdb"
+        note = (await _get(job_id)).episode_namespace_note
+        assert note == (
+            "TheTVDB lists no episodes for season 20. This disc uses TMDB numbering instead."
+        )

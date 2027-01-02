@@ -22,34 +22,73 @@ from app.matcher import tmdb_client, tvdb_client
 from app.models.disc_job import ContentType, DiscJob, DiscTitle, JobState
 from app.models.show_ordering import ShowOrderingPreference
 
-TVDB_UNAVAILABLE_NOTE = "TheTVDB unavailable; matched with TMDB numbering"
-
 
 class TvdbUnavailableError(RuntimeError):
-    """TheTVDB could not supply a roster, so the switch was not applied."""
+    """No usable TheTVDB comparison, so the job stays on TMDB numbering.
+
+    ``str(error)`` is the reason, in whole sentences shown to the user as is
+    (#1005). ``temporary`` separates an outage, worth retrying, from a key, show
+    link or season that will not change by waiting. ``tvdb_id`` is the show's
+    TheTVDB id when the lookup got that far.
+    """
+
+    def __init__(
+        self, message: str, *, temporary: bool = False, tvdb_id: int | None = None
+    ) -> None:
+        super().__init__(message)
+        self.temporary = temporary
+        self.tvdb_id = tvdb_id
 
 
 class NotInReviewError(ValueError):
     """The job left review while the switch was fetching rosters; nothing changed."""
 
 
-async def _rosters(tmdb_id: int, season: int, config, tvdb_id: int | None):
+async def _rosters(
+    tmdb_id: int, season: int, config, tvdb_id: int | None
+) -> tuple[int, list[dict], list[dict]]:
+    """Both catalogues' rosters for ``season``; ``TvdbUnavailableError`` says what is missing."""
     key = tvdb_client.resolve_api_key(config)
     if not key:
-        return None, None, None
+        raise TvdbUnavailableError("No TheTVDB API key is set. Add one in Settings.")
     if tvdb_id is None:
-        tvdb_id = await asyncio.to_thread(
-            tmdb_client.fetch_tvdb_id, str(tmdb_id), config.tmdb_api_key
-        )
+        try:
+            tvdb_id = await asyncio.to_thread(
+                tmdb_client.load_tvdb_id, str(tmdb_id), config.tmdb_api_key
+            )
+        except tmdb_client.TvdbIdLookupError:
+            raise TvdbUnavailableError(
+                "TMDB could not be reached to look up the show on TheTVDB. "
+                "Check the TMDB token in Settings, or try again later.",
+                temporary=True,
+            ) from None
     if not tvdb_id:
-        return None, None, None
+        raise TvdbUnavailableError(
+            "TMDB has no TheTVDB link for this show, so Engram cannot find it on TheTVDB."
+        )
     tmdb_eps, tvdb_eps = await asyncio.gather(
         asyncio.to_thread(
             tmdb_client.fetch_season_episodes, str(tmdb_id), season, config.tmdb_api_key
         ),
-        asyncio.to_thread(tvdb_client.fetch_season_roster, tvdb_id, season, api_key=key),
+        asyncio.to_thread(tvdb_client.load_season_roster, tvdb_id, season, api_key=key),
+        return_exceptions=True,
     )
-    return tvdb_id, tmdb_eps or None, tvdb_eps or None
+    if isinstance(tvdb_eps, tvdb_client.TvdbLookupError):
+        raise TvdbUnavailableError(
+            str(tvdb_eps), temporary=tvdb_eps.reason == "unavailable", tvdb_id=tvdb_id
+        ) from tvdb_eps
+    for result in (tmdb_eps, tvdb_eps):
+        if isinstance(result, BaseException):
+            raise result
+    if not tmdb_eps:
+        # The TMDB client reports a failed request and an empty season alike.
+        raise TvdbUnavailableError(
+            f"TMDB returned no episodes for season {season}, which Engram needs to compare "
+            "the two numberings.",
+            temporary=True,
+            tvdb_id=tvdb_id,
+        )
+    return tvdb_id, tmdb_eps, tvdb_eps
 
 
 def _crosswalk_json(season: int, tmdb_eps: list[dict], tvdb_eps: list[dict]) -> str:
@@ -58,8 +97,8 @@ def _crosswalk_json(season: int, tmdb_eps: list[dict], tvdb_eps: list[dict]) -> 
 
 async def _season_rosters(
     tmdb_id: int, seasons: list[int], config, tvdb_id: int | None
-) -> tuple[int | None, dict[int, tuple[list[dict], list[dict]]] | None]:
-    """Both catalogues' rosters for EVERY season in ``seasons``, or None.
+) -> tuple[int, dict[int, tuple[list[dict], list[dict]]]]:
+    """Both catalogues' rosters for EVERY season in ``seasons``, or TvdbUnavailableError.
 
     All or nothing: a season either catalogue cannot supply makes the whole
     comparison unusable, because a TheTVDB job's crosswalk must cover every
@@ -68,13 +107,9 @@ async def _season_rosters(
     """
     first, *rest = seasons
     tvdb_id, tmdb_eps, tvdb_eps = await _rosters(tmdb_id, first, config, tvdb_id)
-    if not (tvdb_id and tmdb_eps and tvdb_eps):
-        return tvdb_id, None
     found = {first: (tmdb_eps, tvdb_eps)}
     results = await asyncio.gather(*(_rosters(tmdb_id, s, config, tvdb_id) for s in rest))
     for season, (_, tmdb_eps, tvdb_eps) in zip(rest, results, strict=True):
-        if not (tmdb_eps and tvdb_eps):
-            return tvdb_id, None
         found[season] = (tmdb_eps, tvdb_eps)
     return tvdb_id, found
 
@@ -136,7 +171,12 @@ async def decide_job_namespace(job_id: int, seasons: list[int] | None = None) ->
 
         # No session is open across the TMDB/TheTVDB round-trips.
         config = await get_config()
-        tvdb_id, rosters = await _season_rosters(tmdb_id, compared, config, known_tvdb_id)
+        rosters, fallback_note = None, None
+        try:
+            tvdb_id, rosters = await _season_rosters(tmdb_id, compared, config, known_tvdb_id)
+        except TvdbUnavailableError as e:
+            tvdb_id = e.tvdb_id
+            fallback_note = f"{e} This disc uses TMDB numbering instead."
 
         async with async_session() as session:
             job = await session.get(DiscJob, job_id)
@@ -161,7 +201,7 @@ async def decide_job_namespace(job_id: int, seasons: list[int] | None = None) ->
                     # Intended: the user explicitly chose TVDB, so say why it isn't used.
                     job.episode_namespace = ns.NAMESPACE_TMDB
                     job.episode_crosswalk_json = None
-                    job.episode_namespace_note = TVDB_UNAVAILABLE_NOTE
+                    job.episode_namespace_note = fallback_note
             else:
                 if job.episode_namespace == ns.NAMESPACE_TVDB:
                     # Incoherent: the job says tvdb but the show no longer prefers it.
@@ -210,9 +250,9 @@ async def switch_job_namespace(
     exactly the seasons the crosswalk was built over; without it they are
     looked up here.
 
-    Raises ``TvdbUnavailableError`` when switching to TVDB without a usable
-    comparison, ``ValueError`` for an unknown namespace or a job that is not an
-    identified TV job. Re-downloading and re-matching are the caller's job (the
+    Raises ``TvdbUnavailableError``, naming the cause, when switching to TVDB
+    without a usable comparison, ``ValueError`` for an unknown namespace or a job
+    that is not an identified TV job. Re-downloading and re-matching are the caller's job (the
     route).
     """
     from app.services.config_service import get_config
@@ -231,16 +271,14 @@ async def switch_job_namespace(
         config = await get_config()
         if season is not None:
             tvdb_id, tmdb_eps, tvdb_eps = await _rosters(tmdb_id, season, config, known_tvdb_id)
-            if not (tvdb_id and tmdb_eps and tvdb_eps):
-                raise TvdbUnavailableError("TheTVDB did not return this season")
             crosswalk_json = _crosswalk_json(season, tmdb_eps, tvdb_eps)
         else:
             seasons = seasons or await all_season_numbers(tmdb_id)
             if not seasons:
-                raise TvdbUnavailableError("the show's seasons could not be listed")
+                raise TvdbUnavailableError(
+                    "The show's seasons could not be listed from TMDB.", temporary=True
+                )
             tvdb_id, rosters = await _season_rosters(tmdb_id, seasons, config, known_tvdb_id)
-            if not (tvdb_id and rosters):
-                raise TvdbUnavailableError("TheTVDB did not return every season")
             crosswalk_json = _multi_season_crosswalk_json(rosters)
 
     async with async_session() as session:
