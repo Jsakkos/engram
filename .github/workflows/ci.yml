@@ -152,7 +152,7 @@ jobs:
           # This deliberately fires on `chore: release` PRs as well: they touch
           # uv.lock + pyproject, and a release PR is exactly when a working
           # binary matters most. It is the one heavy job release PRs keep.
-          build_relevant=$(path_filter '^(backend/uv\.lock|backend/pyproject\.toml|backend/engram\.spec|backend/scripts/fetch_fpcalc\.py|backend/scripts/smoke_test_frozen\.sh|backend/scripts/check_linux_bundle_glibc\.sh|backend/run\.py|\.github/workflows/ci\.yml|\.github/actions/setup-backend/action\.yml)$')
+          build_relevant=$(path_filter '^(backend/uv\.lock|backend/pyproject\.toml|backend/engram\.spec|backend/scripts/fetch_fpcalc\.py|backend/pyinstaller-known-warnings\.txt|backend/scripts/check_hidden_imports\.sh|backend/scripts/smoke_test_frozen\.sh|backend/scripts/check_linux_bundle_glibc\.sh|backend/run\.py|\.github/workflows/ci\.yml|\.github/actions/setup-backend/action\.yml)$')
 
           # Path filter for the dependency-resolution matrix (3 of its 6 legs
           # are macOS, the scarcest runners). Only the dependency set, this

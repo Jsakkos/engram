@@ -107,7 +107,7 @@ if [ "${VERSION}" = "latest" ]; then
             echo "       The download page format has probably changed; makemkv.com serving an" >&2
             echo "       error or maintenance page with a 200 status would look the same." >&2
         fi
-        echo "       Set MAKEMKV_VERSION to a specific release (e.g. 2.0.0) to skip detection." >&2
+        echo "       Set MAKEMKV_VERSION to the current release number to skip detection." >&2
         exit 1
     fi
 fi
@@ -150,12 +150,23 @@ for part in oss bin; do
         echo "       distinguishes the two: a 5xx is an outage, a 404 is a stale version." >&2
         exit "${EXIT_DOWNLOAD_FAILED}"
     fi
-    tar xzf "makemkv-${part}.tar.gz"
+    if ! tar xzf "makemkv-${part}.tar.gz"; then
+        echo "ERROR: could not unpack makemkv-${part}-${VERSION}.tar.gz (see tar's error above)." >&2
+        echo "       makemkv.com may have served an error page instead of the archive;" >&2
+        echo "       try again later." >&2
+        exit "${EXIT_DOWNLOAD_FAILED}"
+    fi
     # Fail clearly if the archive didn't expand to the expected directory rather
-    # than cd'ing into a missing/unexpected path later.
+    # than cd'ing into a missing/unexpected path later. This is how a withdrawn
+    # release usually shows up: makemkv.com redirects its URL to the newest
+    # tarball, so curl succeeds. Never build that in place of the pinned version.
     if [ ! -d "makemkv-${part}-${VERSION}" ]; then
-        echo "ERROR: makemkv-${part}-${VERSION}.tar.gz did not extract to the expected directory" >&2
-        exit 1
+        echo "ERROR: makemkv-${part}-${VERSION}.tar.gz did not extract to the expected directory." >&2
+        echo "       It contains: $(echo makemkv-"${part}"-*/)" >&2
+        echo "       If that is a newer version, ${VERSION} is no longer published (MakeMKV" >&2
+        echo "       redirects old releases to the current one). Set MAKEMKV_VERSION to" >&2
+        echo "       \"latest\" or to the current release." >&2
+        exit "${EXIT_DOWNLOAD_FAILED}"
     fi
 done
 

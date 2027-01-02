@@ -6,6 +6,7 @@ All notable changes to Engram will be documented in this file.
 
 ### Fixed
 
+- Docker: a `MAKEMKV_VERSION` pinned to a withdrawn MakeMKV release now fails with a message that says so. MakeMKV 2.1.0 replaced 2.0.0, so a container pinned to `2.0.0` can no longer compile it on first start; set `MAKEMKV_VERSION` back to `latest`. The Docker guide and `docker-compose.yml` no longer recommend pinning. (#1034)
 - A refused OpenSubtitles login now says why. Engram quotes OpenSubtitles' own message (for example, that it wants your username and not your email address) instead of a bare "400 Bad Request", and no longer repeats a login that cannot succeed. Spaces pasted around the API key or username are ignored, and corrected credentials are used right away, without restarting Engram. Settings now says that the API key, username and password are all needed: with any of them missing, Engram skips OpenSubtitles downloads (#1006).
 
 ## [0.49.0] - 2026-12-29

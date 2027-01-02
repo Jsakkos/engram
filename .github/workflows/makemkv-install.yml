@@ -24,7 +24,9 @@ jobs:
       matrix:
         version:
           - latest    # tests version detection + real compile
-          - "2.0.0"   # pinned baseline; update when a new version releases
+          # Pinned leg. MakeMKV withdraws the old release when a new one ships,
+          # so this goes red then: bump it to the new version.
+          - "2.1.0"
 
     steps:
       - uses: actions/checkout@v6
