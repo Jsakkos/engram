@@ -220,6 +220,10 @@ class TitleResponse(BaseModel):
     # The playlist and its clip order: what tells scrambled copies apart (#1009).
     source_filename: str | None = None
     segment_map: str | None = None
+    # The film this title is when it is not the job's (a double feature, #1012).
+    film_title: str | None = None
+    film_year: int | None = None
+    film_tmdb_id: int | None = None
 
     model_config = {"from_attributes": True}
 

@@ -52,6 +52,7 @@ from app.core.joined_episodes import (
 )
 from app.core.log_context import job_log_context, with_job_log_context
 from app.core.media_formats import glob_media, list_video_files
+from app.core.movie_films import film_for
 from app.core.organizer import movie_organizer, organize_movie
 from app.core.playlist_obfuscation import DECOYS_MARKER, HOLD_MARKER, makemkv_pick_reason
 from app.core.security import sanitize_log_value
@@ -4832,13 +4833,6 @@ class JobManager:
             # release the session before the blocking organize so no DB
             # connection is held across it (mirrors the rip itself).
             job.state = JobState.ORGANIZING
-            # Read identity while the session is still open; the organize below
-            # runs after it closes, so `job` is no longer usable there.
-            _tmdb_year = job.tmdb_year
-            _tmdb_id = job.tmdb_id
-            # Skip clean_movie_name only when the title being passed IS the
-            # canonical TMDB title (see the same guard in apply_review).
-            _already_clean = bool(job.tmdb_name) and detected_title == job.tmdb_name
             # An edition chosen in review before the title had been ripped is
             # persisted on the title; this path is where that rip finishes, so it
             # has to carry the edition through or the choice is silently dropped.
@@ -4852,6 +4846,9 @@ class JobManager:
                 _selected = ripped_titles[0]
             _edition = _selected.edition if _selected else None
             _selected_id = _selected.id if _selected else None
+            # Read identity while the session is still open; the organize below
+            # runs after it closes, so `job` is no longer usable there.
+            _film = film_for(job, _selected)
             # Extras discarded under extras_policy "skip" carry the policy's own
             # marker (`_apply_movie_extras_policy`); their rips stay in staging
             # rather than being swept into Extras/ by the organizer's folder scan
@@ -4891,11 +4888,11 @@ class JobManager:
                 movie_organizer.organize,
                 _main_file or output_dir,
                 volume_label,
-                detected_title,
-                _tmdb_year,
-                tmdb_id=_tmdb_id,
+                _film.title,
+                _film.year,
+                tmdb_id=_film.tmdb_id,
                 edition=_edition,
-                already_clean=_already_clean,
+                already_clean=_film.canonical,
                 conflict_resolution=_conflict,
                 move_extras=_move_extras,
             )
@@ -4903,14 +4900,14 @@ class JobManager:
             organize_result = await asyncio.to_thread(
                 organize_movie,
                 _main_file or output_dir,
-                detected_title or volume_label,
-                _tmdb_year,
+                _film.title,
+                _film.year,
                 _lib_path,
                 move_extras=_move_extras,
                 conflict_resolution=_conflict,
-                tmdb_id=_tmdb_id,
+                tmdb_id=_film.tmdb_id,
                 edition=_edition,
-                already_clean=_already_clean,
+                already_clean=_film.canonical,
                 extra_files=_extra_files,
             )
 

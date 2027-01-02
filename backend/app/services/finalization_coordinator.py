@@ -22,6 +22,7 @@ from app.core.episode_codes import (
 from app.core.errors import OrganizationError
 from app.core.joined_episodes import is_episode_part
 from app.core.languages import language_name
+from app.core.movie_films import film_for
 from app.core.organizer import check_library_writable
 from app.core.security import sanitize_log_value
 from app.core.variants import is_kept_movie_version
@@ -2030,24 +2031,17 @@ class FinalizationCoordinator:
                                     f"{unselected.output_filename}: {e}"
                                 )
 
-                        final_title = job.detected_title or job.volume_label
+                        # Read while the session is open. `canonical` skips
+                        # clean_movie_name only when the title in use IS a TMDB title.
+                        film = film_for(job, title)
                         # Edition is a real argument now. Concatenating
                         # "{edition-X}" into the title let clean_movie_name flatten
                         # it to "{Edition X}", which Plex cannot parse (#576). It is
                         # suppressed when the title already spells the edition out,
                         # preserving the previous behavior.
                         _edition = title.edition
-                        if _edition and _edition.lower() in final_title.lower():
+                        if _edition and _edition.lower() in film.title.lower():
                             _edition = None
-                        # Read job fields while the session is open.
-                        _tmdb_year = job.tmdb_year
-                        _tmdb_id = job.tmdb_id
-                        # Skip clean_movie_name only when the title being passed IS
-                        # the canonical TMDB title. Testing `tmdb_name` alone is a
-                        # proxy that fails both ways: an uncorroborated job carries a
-                        # tmdb_name that is NOT the title in use, and re-identify used
-                        # to leave tmdb_name unset on a title it had just resolved.
-                        _already_clean = bool(job.tmdb_name) and final_title == job.tmdb_name
                         _conflict = await _movie_conflict_strategy(title.conflict_resolution)
 
                         _lib_path = _library_path_for_job(job, "movie")
@@ -2058,13 +2052,13 @@ class FinalizationCoordinator:
                             org_result = await asyncio.to_thread(
                                 organize_movie,
                                 source_file,
-                                final_title,
-                                _tmdb_year,
+                                film.title,
+                                film.year,
                                 _lib_path,
                                 conflict_resolution=_conflict,
-                                tmdb_id=_tmdb_id,
+                                tmdb_id=film.tmdb_id,
                                 edition=_edition,
-                                already_clean=_already_clean,
+                                already_clean=film.canonical,
                                 extra_files=(
                                     [Path(t.output_filename) for t in kept_extras]
                                     if _is_import
@@ -2076,11 +2070,11 @@ class FinalizationCoordinator:
                                 movie_organizer.organize,
                                 source_file,
                                 job.volume_label,
-                                final_title,
-                                _tmdb_year,
-                                tmdb_id=_tmdb_id,
+                                film.title,
+                                film.year,
+                                tmdb_id=film.tmdb_id,
                                 edition=_edition,
-                                already_clean=_already_clean,
+                                already_clean=film.canonical,
                                 conflict_resolution=_conflict,
                             )
 
@@ -2190,8 +2184,29 @@ class FinalizationCoordinator:
         async with lock:
             return await self._keep_movie_version_locked(job_id, title_id, edition)
 
-    async def _keep_movie_version_locked(self, job_id: int, title_id: int, edition: str) -> str:
+    @staticmethod
+    async def _organize_movie_title_alone(
+        job: DiscJob, title: DiscTitle, source_file: Path, edition: str | None
+    ) -> dict:
+        """File one movie title under its film's name; no other file moves with it."""
         from app.core import organizer
+
+        film = film_for(job, title)
+        return await asyncio.to_thread(
+            organizer.organize_movie,
+            source_file,
+            film.title,
+            film.year,
+            _library_path_for_job(job, "movie"),
+            move_extras=False,
+            conflict_resolution=await _movie_conflict_strategy(title.conflict_resolution),
+            tmdb_id=film.tmdb_id,
+            edition=edition,
+            already_clean=film.canonical,
+            extra_files=[],
+        )
+
+    async def _keep_movie_version_locked(self, job_id: int, title_id: int, edition: str) -> str:
         from app.core.variants import KEPT_VERSION_KEY
 
         edition = (edition or "").strip()
@@ -2218,23 +2233,7 @@ class FinalizationCoordinator:
             if source_file is None or not source_file.exists():
                 raise ValueError("Only a ripped title can be kept as a version")
 
-            final_title = job.detected_title or job.volume_label
-            _already_clean = bool(job.tmdb_name) and final_title == job.tmdb_name
-            _lib_path = _library_path_for_job(job, "movie")
-            _conflict = await _movie_conflict_strategy(title.conflict_resolution)
-            org_result = await asyncio.to_thread(
-                organizer.organize_movie,
-                source_file,
-                final_title,
-                job.tmdb_year,
-                _lib_path,
-                move_extras=False,
-                conflict_resolution=_conflict,
-                tmdb_id=job.tmdb_id,
-                edition=edition,
-                already_clean=_already_clean,
-                extra_files=[],
-            )
+            org_result = await self._organize_movie_title_alone(job, title, source_file, edition)
             # A library conflict is the reviewer's to resolve (another tag, or clear
             # the slot); anything else is a server-side failure to file the file.
             if org_result.get("skipped"):
@@ -2331,10 +2330,7 @@ class FinalizationCoordinator:
             if not titles:
                 raise ValueError("Nothing is left to file as extras")
 
-            final_title = job.detected_title or job.volume_label
-            _already_clean = bool(job.tmdb_name) and final_title == job.tmdb_name
-            _tmdb_year = job.tmdb_year
-            _tmdb_id = job.tmdb_id
+            film = film_for(job, None)  # bonus content belongs to the disc's own film
             _lib_path = _library_path_for_job(job, "movie")
             files = [Path(t.output_filename) for t in titles]
             if not await self._state_machine.transition_to_organizing(job, session):
@@ -2344,11 +2340,11 @@ class FinalizationCoordinator:
                 result = await asyncio.to_thread(
                     organizer.organize_movie_extras,
                     files,
-                    final_title,
-                    _tmdb_year,
+                    film.title,
+                    film.year,
                     _lib_path,
-                    tmdb_id=_tmdb_id,
-                    already_clean=_already_clean,
+                    tmdb_id=film.tmdb_id,
+                    already_clean=film.canonical,
                 )
             except Exception as e:
                 # Anything outside the organizer's own guarded move (reading the
