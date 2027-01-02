@@ -242,6 +242,12 @@ Separate `uv` project (never imports `backend/`), deployed with Docker from `dep
   `Extras/` and reporting success. "Nothing here is an episode" is far more often a failed
   match than a genuine bonus disc, and the mis-file is invisible until someone browses the
   library. Independent of `always_review` — this is the floor, not the override.
+- **A scan is stopped for lack of progress, not for taking long (#1031).** `_run_scan_process`
+  reads `makemkvcon info --progress=-same` as it prints. No new progress for
+  `timeout_identifying_seconds`, or `SCAN_MAX_SECONDS` in total, raises `ScanTimeoutError`
+  with the timed output saved to `scan.log`. The watchdog applies the same setting to
+  IDENTIFYING, so scan progress must keep feeding its clock (`extractor.on_scan_activity`).
+  Progress lines never reach a successful `scan.log`, which is submitted to TheDiscDB.
 - **Movie bonus discs are held too (#813).** `select_movie_main_feature` returns
   `no_feature` (review, nothing tagged as an extra) when even the longest title is far
   short of the TMDB runtime, instead of filing a featurette as the movie. The review's

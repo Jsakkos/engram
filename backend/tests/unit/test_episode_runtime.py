@@ -7,6 +7,8 @@ episode means re-inserting an already-ejected disc.
 
 from app.core.episode_runtime import (
     ShortTitle,
+    conjoined_episode_count,
+    duration_matches_episode_runtime,
     find_short_titles,
     matches_disc_episode_group,
 )
@@ -201,3 +203,36 @@ class TestDiscEpisodeGroup:
 
     def test_unknown_track(self):
         assert matches_disc_episode_group(99, MXC_DISC, MXC_RUNTIMES) is False
+
+
+class TestZeroAndNonpositiveRuntimes:
+    """Issue #1011: TMDB/TVDB substitute 0 for unknown episode runtimes.
+
+    Nonpositive runtimes must never open a zero-minute window that admits short
+    clips as single or conjoined episodes, nor corrupt adjacent sums.
+    """
+
+    def test_all_zero_runtimes_match_neither_episodes_nor_short_clips(self):
+        zeros = [0] * 36
+        assert duration_matches_episode_runtime(24.0, zeros) is False
+        assert duration_matches_episode_runtime(3.0, zeros) is False
+        assert duration_matches_episode_runtime(0.5, zeros) is False
+        assert conjoined_episode_count(24.0, zeros) is None
+        assert conjoined_episode_count(3.0, zeros) is None
+
+    def test_mixed_zero_and_positive_runtimes_ignore_zeros(self):
+        mixed = [22, 0, 22]
+        assert duration_matches_episode_runtime(24.0, mixed) is True
+        assert duration_matches_episode_runtime(3.0, mixed) is False
+        assert duration_matches_episode_runtime(8.0, mixed) is False
+        # Conjoined windows containing a 0 must be skipped, not summed as [22, 0] -> 22.
+        assert conjoined_episode_count(22.0, mixed) is None
+        assert conjoined_episode_count(3.0, mixed) is None
+
+    def test_conjoined_still_matches_positive_adjacent_window_beside_zero(self):
+        mixed = [11, 11, 0, 11, 11]
+        assert conjoined_episode_count(23.0, mixed) == 2
+
+    def test_negative_runtimes_ignored(self):
+        assert duration_matches_episode_runtime(3.0, [-5, 0]) is False
+        assert conjoined_episode_count(3.0, [-5, 0, -5]) is None

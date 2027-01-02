@@ -78,7 +78,6 @@ class TestExtractorReadsTheSetting:
         ex = MakeMKVExtractor(makemkv_path=Path("mmk"), min_title_length=10)
         with patch("app.core.extractor.subprocess.Popen") as popen:
             proc = popen.return_value
-            proc.communicate.return_value = ("", "")
             proc.returncode = 0
             await ex.scan_disc("dev:E:")
         _assert_minlength_before(popen.call_args.args[0], "info", 10)

@@ -72,8 +72,10 @@ ALLOWED_ORDERINGS = frozenset(
 PER_SHOW_ORDERINGS = ALLOWED_ORDERINGS | {ORDERING_TVDB}
 
 _SEASON_NAME_RE = re.compile(
-    r"(?:season|series|volume|vol\.?|part|book|chapter)\s*0*(\d+)", re.IGNORECASE
+    r"(season|series|volume|vol\.?|part|book|chapter)\s*0*(\d+)", re.IGNORECASE
 )
+# A retail unit that carries no season number of its own ("Disc 3").
+_RETAIL_UNIT_RE = re.compile(r"\b(?:dis[ck]|dvd)\s*\d", re.IGNORECASE)
 _LEADING_INT_RE = re.compile(r"\s*0*(\d+)")
 
 
@@ -92,12 +94,32 @@ def _derive_output_season(group: dict) -> int:
         return 0
     m = _SEASON_NAME_RE.search(low)
     if m:
-        return int(m.group(1))
+        return int(m.group(2))
     m = _LEADING_INT_RE.match(name)
     if m:
         return int(m.group(1))
     order = group.get("order")
     return order if isinstance(order, int) else 1
+
+
+def seasons_are_volumes(group_detail: dict) -> bool:
+    """Whether an episode group's "seasons" are really retail volumes or discs.
+
+    TMDB's DVD group for Teenage Mutant Ninja Turtles (1987) lists "Volume 4
+    (DVD)", twelve episodes from the middle of season 3. Read as a season, every
+    episode on it moves to Season 04 (#1008). Decided by the word the season
+    number came from, so "Season 3, Volume 4" and "Book 1" are still seasons.
+    One such entry is enough: volume and season numbers share one range, so a
+    group mixing the two cannot be read as seasons either.
+    """
+    for group in group_detail.get("groups", []) or []:
+        name = group.get("name") or ""
+        if "special" in name.lower():
+            continue  # season 0, whatever number follows
+        m = _SEASON_NAME_RE.search(name)
+        if m.group(1).lower().startswith("vol") if m else _RETAIL_UNIT_RE.search(name):
+            return True
+    return False
 
 
 def resolve_episode_group_id(show_id: str | None, ordering: str, api_key: str) -> str | None:
@@ -179,6 +201,24 @@ def get_projection_map(
         return None
 
 
+def _projection_group_names(
+    show_id: str | None, ordering: str, api_key: str
+) -> dict[tuple[int, int], str]:
+    """Canonical ``(season, episode)`` -> the name of the TMDB group entry holding it.
+
+    Display only ("Volume 4 (DVD)"): it is why an episode got its output number.
+    """
+    group_id = resolve_episode_group_id(show_id, ordering, api_key)
+    detail = tmdb_client.fetch_episode_group(group_id, api_key) if group_id else None
+    return {
+        (ep["season_number"], ep["episode_number"]): group["name"]
+        for group in (detail or {}).get("groups", []) or []
+        if group.get("name")
+        for ep in group.get("episodes", []) or []
+        if ep.get("season_number") is not None and ep.get("episode_number") is not None
+    }
+
+
 def project_episode(
     show_id: str | None, ordering: str, season: int, episode: int, api_key: str
 ) -> tuple[int, int]:
@@ -206,8 +246,9 @@ def build_ordering_options(
     Always offers "aired" first. Adds one option per v1-allowed episode-group
     type present on the show, each with: whether it diverges for the disc's
     ``matched_pairs`` and a ``projection`` mapping ``"SxxExx" -> "SxxExx"`` for
-    the season's ``roster_pairs`` whose number actually changes (so the UI can
-    show each candidate's number under that ordering).
+    the ``roster_pairs`` and ``matched_pairs`` whose number actually changes (so
+    the UI can show where each file will go), plus ``projection_groups``, the
+    name of the TMDB group entry behind each of those changes.
     """
     options: list[dict] = [
         {
@@ -216,6 +257,7 @@ def build_ordering_options(
             "tmdb_type": 1,
             "diverges": False,
             "projection": {},
+            "projection_groups": {},
         }
     ]
     groups = tmdb_client.fetch_episode_groups(show_id, api_key) if (show_id and api_key) else []
@@ -230,10 +272,15 @@ def build_ordering_options(
         seen.add(ordering)
         diverges = any(projection_map.get(p, p) != p for p in matched_pairs)
         projection: dict[str, str] = {}
-        for s, e in roster_pairs:
+        projection_groups: dict[str, str] = {}
+        group_names = _projection_group_names(show_id, ordering, api_key)
+        for s, e in sorted({*roster_pairs, *matched_pairs}):
             mapped = projection_map.get((s, e))
             if mapped and mapped != (s, e):
-                projection[f"S{s:02d}E{e:02d}"] = f"S{mapped[0]:02d}E{mapped[1]:02d}"
+                code = f"S{s:02d}E{e:02d}"
+                projection[code] = f"S{mapped[0]:02d}E{mapped[1]:02d}"
+                if (s, e) in group_names:
+                    projection_groups[code] = group_names[(s, e)]
         options.append(
             {
                 "ordering": ordering,
@@ -241,6 +288,7 @@ def build_ordering_options(
                 "tmdb_type": g.get("type"),
                 "diverges": diverges,
                 "projection": projection,
+                "projection_groups": projection_groups,
             }
         )
     return {

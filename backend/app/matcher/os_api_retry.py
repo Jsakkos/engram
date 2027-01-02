@@ -86,6 +86,39 @@ def os_download_temp_name() -> str:
     return str(Path(tempfile.gettempdir()) / f"engram-os-{uuid.uuid4().hex}")
 
 
+def _http_status_code(exc: BaseException) -> int | None:
+    """HTTP status code from the wrapped ``HTTPError`` response, if present.
+
+    Walks ``__cause__`` / ``__context__`` because ``opensubtitlescom`` wraps
+    ``requests.HTTPError`` in ``OpenSubtitlesException(str(http_err))`` without
+    copying ``.response`` onto the outer exception.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        response = getattr(current, "response", None)
+        status = getattr(response, "status_code", None)
+        if isinstance(status, int):
+            return status
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def is_non_retryable_client_error(exc: BaseException) -> bool:
+    """True for permanent 4xx client/auth/quota errors (everything except 408 and 429).
+
+    HTTP 400 (e.g. email passed as username on ``/login``), 401 (bad
+    credentials), 403 (bad API key), 404, 406 (dead ``file_id`` or exhausted
+    daily quota), and 422 will never succeed on retry. Retrying them wastes
+    ~35s of exponential backoff and burns the strict 1 req/s ``/login`` rate
+    limit (#1006). HTTP 408 (request timeout), 429 (rate limit), 5xx, and
+    transport errors without an HTTP status remain retryable.
+    """
+    status = _http_status_code(exc)
+    return status is not None and 400 <= status < 500 and status not in (408, 429)
+
+
 def _api_error_message(exc: BaseException) -> str | None:
     """The ``message`` the OpenSubtitles API sent back with a failed request.
 
@@ -191,8 +224,9 @@ def os_api_call(
         try:
             return callable_(*args, **kwargs)
         except _RETRYABLE_EXCEPTIONS as exc:
-            if is_invalid_file_id_error(exc):
-                # Permanent for this upload: retrying only adds latency.
+            if is_invalid_file_id_error(exc) or is_non_retryable_client_error(exc):
+                # Permanent client/auth/upload error (4xx except 408/429):
+                # retrying only adds latency and burns the /login rate limit.
                 raise
             retry_after = _parse_retry_after(exc)
             sleep_for = retry_after if retry_after is not None else delay

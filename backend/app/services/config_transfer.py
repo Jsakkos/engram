@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from app import __version__
 from app.api.config_models import ConfigUpdate, validate_config_update
+from app.core.ai_client import KNOWN_PROVIDERS
 from app.core.paths import IS_WINDOWS, is_unc_path, normalize_user_path
 from app.services.config_service import SECRET_FIELDS, get_config, update_config
 
@@ -161,10 +162,29 @@ def parse_settings_file(data: object) -> tuple[dict, list[str]]:
 
 
 def _is_absent(key: str, value: object) -> bool:
-    """A blank secret or a stray null is "not in the file", never a clear."""
+    """A blank secret or a stray null is "not in the file", never a clear.
+
+    A blank ``ai_provider`` is the same: it means none was chosen on the machine
+    that wrote the file, which is no reason to unset the one chosen here.
+    """
     if value is None:
         return key not in NULLABLE_FIELDS
-    return key in SECRET_FIELDS and isinstance(value, str) and not value.strip()
+    blankable = key in SECRET_FIELDS or key == "ai_provider"
+    return blankable and isinstance(value, str) and not value.strip()
+
+
+def _orphaned_ai_field(key: str, settings: dict) -> str | None:
+    """Why the file's AI key or model cannot be used without its provider.
+
+    Importing either alone would pair it with this install's own provider, so a
+    key for a provider Engram no longer offers would be sent to another one.
+    """
+    if key not in ("ai_api_key", "ai_model"):
+        return None
+    provider = settings.get("ai_provider")
+    if not provider or provider in KNOWN_PROVIDERS:
+        return None
+    return f"{key} belongs to an AI provider that is not available in this version of Engram"
 
 
 async def _validate_field(
@@ -232,6 +252,7 @@ async def preview_import(data: object) -> dict:
         current = getattr(config, key, None)
         unchecked = _is_network_path(key, raw)
         normalized, error = await _validate_field(key, raw, probe_paths=not unchecked)
+        error = error or _orphaned_ai_field(key, settings)
         path_missing = False
         if error:
             status = "invalid"
@@ -285,6 +306,7 @@ async def apply_import(data: object, keys: list[str]) -> list[str]:
             errors[key] = f"{key} is not in the settings file"
             continue
         value, error = await _validate_field(key, settings[key])
+        error = error or _orphaned_ai_field(key, settings)
         if error:
             errors[key] = error
         else:

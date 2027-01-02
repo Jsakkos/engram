@@ -3,6 +3,10 @@
 Tests get/update config and path creation logic.
 """
 
+import threading
+
+import pytest
+
 from app.models.app_config import AppConfig
 from app.services.config_service import ensure_paths_exist, get_config, update_config
 from tests.unit.conftest import _unit_session_factory
@@ -147,6 +151,78 @@ class TestUpdateConfig:
 
         await update_config(staging_path="/changed/path")
         assert called["count"] == 0, "non-TMDB update must not clear TMDB caches"
+
+    async def _seed_opensubtitles(self, monkeypatch):
+        """Store a full credential set and count calls to reset_os_client."""
+        from app.matcher import testing_service
+
+        async with _unit_session_factory() as session:
+            session.add(
+                AppConfig(
+                    staging_path="/tmp",
+                    opensubtitles_api_key="key",
+                    opensubtitles_username="user",
+                    opensubtitles_password="pw",
+                )
+            )
+            await session.commit()
+
+        threads: list[int] = []
+        monkeypatch.setattr(
+            testing_service, "reset_os_client", lambda: threads.append(threading.get_ident())
+        )
+        return threads
+
+    @pytest.mark.parametrize(
+        "update",
+        [
+            {"opensubtitles_username": "new-user"},
+            {"opensubtitles_username": ""},
+            {"opensubtitles_api_key": "new-key"},
+            {"opensubtitles_password": "new-pw"},
+            # Login sends the password verbatim, so its whitespace counts.
+            {"opensubtitles_password": "pw "},
+        ],
+    )
+    async def test_changed_opensubtitles_credential_resets_client(self, monkeypatch, update):
+        """A new credential clears the cached client and any sticky failure (#1006)."""
+        resets = await self._seed_opensubtitles(monkeypatch)
+
+        await update_config(**update)
+
+        assert len(resets) == 1
+
+    @pytest.mark.parametrize(
+        "update",
+        [
+            {"staging_path": "/unrelated"},
+            # ConfigWizard sends the username with every Settings save.
+            {"staging_path": "/unrelated", "opensubtitles_username": "user"},
+            {"opensubtitles_username": " user "},
+            {"opensubtitles_api_key": " key\n"},
+            {"opensubtitles_api_key": "", "opensubtitles_password": ""},
+            {
+                "opensubtitles_api_key": "key",
+                "opensubtitles_username": "user",
+                "opensubtitles_password": "pw",
+            },
+        ],
+    )
+    async def test_unchanged_opensubtitles_credentials_keep_client(self, monkeypatch, update):
+        """Resending what is stored must not force a new, rate-limited login."""
+        resets = await self._seed_opensubtitles(monkeypatch)
+
+        await update_config(**update)
+
+        assert resets == []
+
+    async def test_opensubtitles_reset_runs_off_the_event_loop(self, monkeypatch):
+        """The reset waits for a login in progress, which must not stall the server."""
+        resets = await self._seed_opensubtitles(monkeypatch)
+
+        await update_config(opensubtitles_username="new-user")
+
+        assert resets and resets[0] != threading.get_ident()
 
 
 class TestEnsurePathsExist:

@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from app.core import episode_ordering
+from tests.fixtures.volume_dvd_group import TMNT, patch_tmdb
 
 _FIXTURE = json.loads(
     (Path(__file__).parent.parent / "fixtures" / "firefly_episode_groups.json").read_text(
@@ -131,6 +132,40 @@ class TestResolveEpisodeGroupId:
         ):
             # equal counts -> lexicographically smallest id wins, stably
             assert episode_ordering.resolve_episode_group_id("99", "dvd", "k") == "aaa"
+
+
+@pytest.mark.unit
+class TestSeasonsAreVolumes:
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("Volume 4 (DVD)", True),
+            ("Vol. 2", True),
+            ("Disc 3", True),
+            ("Season 4", False),
+            ("Season 3, Volume 4", False),  # the season comes from "Season 3"
+            ("Book 1: Water", False),  # a real season under another name
+            ("Specials", False),
+            ("Specials Volume 1", False),
+            ("", False),
+        ],
+    )
+    def test_reads_the_word_the_season_number_came_from(self, name, expected):
+        detail = {"groups": [{"name": name, "order": 1, "episodes": []}]}
+        assert episode_ordering.seasons_are_volumes(detail) is expected
+
+    def test_real_firefly_group_is_seasons(self):
+        detail = _FIXTURE["details"][DVD_GROUP_ID]
+        assert episode_ordering.seasons_are_volumes(detail) is False
+
+    def test_option_names_the_group_behind_each_renumbering(self, monkeypatch):
+        patch_tmdb(monkeypatch)
+        opts = episode_ordering.build_ordering_options(
+            str(TMNT), 3, roster_pairs=[(3, 13)], matched_pairs=[(3, 13)], api_key="k"
+        )
+        dvd = next(o for o in opts["options"] if o["ordering"] == "dvd")
+        assert dvd["projection"] == {"S03E13": "S04E01"}
+        assert dvd["projection_groups"] == {"S03E13": "Volume 4 (DVD)"}
 
 
 @pytest.mark.unit

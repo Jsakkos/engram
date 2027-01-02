@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from app.core.analyst import TitleInfo, select_movie_main_feature
+from app.core.discdb_classifier import DiscDbTitleMapping
 from app.core.organizer import organize_movie, organize_movie_extras
 from app.models import DiscJob, JobState
 from app.models.app_config import AppConfig
@@ -317,6 +318,53 @@ class TestNoFeatureOnDisc:
         assert job.state == JobState.REVIEW_NEEDED
         assert "bonus disc" in job.review_reason
         assert not any(t.is_extra for t in await _titles(ids))
+
+    @pytest.mark.parametrize(
+        ("longest_type", "parked"), [("Featurette", True), ("Extra", True), ("", False)]
+    )
+    async def test_thediscdb_gives_a_bonus_disc_away_without_a_runtime(
+        self,
+        tmp_path,
+        monkeypatch,
+        cfg,
+        job_manager_module,  # noqa: F811
+        longest_type,
+        parked,
+    ):
+        # No TMDB key, so no runtime: TheDiscDB's type for the longest title is
+        # the only sign. An untyped title is no sign, and stays the feature.
+        main = tmp_path / "lib" / "The Dark Knight (2008).mkv"
+        organize = Mock(
+            return_value={"success": True, "main_file": main, "extras_mapping": {}, "error": None}
+        )
+        monkeypatch.setattr(organizer_module.movie_organizer, "organize", organize)
+        monkeypatch.setattr(
+            job_manager_module.job_manager._matching,
+            "get_discdb_mappings",
+            lambda _job_id: [
+                DiscDbTitleMapping(index=0, title_type="Trailer"),
+                DiscDbTitleMapping(index=4, title_type=longest_type),
+            ],
+        )
+        job_id, ids = await _seed(
+            tmp_path,
+            state=JobState.RIPPING,
+            specs=[
+                (0, 2.0, 3000, TitleState.MATCHED, False, True),
+                (4, 46.7, 2000, TitleState.MATCHED, False, True),
+            ],
+        )
+
+        await job_manager_module.job_manager._finalize_ripped_movie(
+            job_id, tmp_path, "THE DARK KNIGHT BONUS DISC", "The Dark Knight"
+        )
+
+        job = await _job(job_id)
+        assert organize.called is not parked
+        assert (job.state == JobState.REVIEW_NEEDED) is parked
+        if parked:
+            assert "bonus disc" in job.review_reason
+            assert not any(t.is_extra for t in await _titles(ids))
 
 
 def _library_cfg(library: Path):

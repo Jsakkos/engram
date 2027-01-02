@@ -9,6 +9,7 @@ Coordinates between the Sentinel, and the extracted coordinators:
 """
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import shutil
@@ -164,6 +165,11 @@ _GENERIC_FAILURE_MESSAGES = frozenset({"All titles failed to process", "Ripping 
 # User-facing wording for a phase that stopped making progress, keyed by the state
 # the job was stuck in. The watchdog formats these with the elapsed ceiling so the
 # History entry says why the job stopped instead of blaming the user (#506).
+# A disc scan enforces timeout_identifying_seconds itself, checking once a second, and
+# then names what MakeMKV was doing. The watchdog waits this much longer, so that it
+# only steps in when the scan does not.
+SCAN_STALL_GRACE_SECONDS = 5
+
 _STALE_PHASE_FAILURE_MESSAGES = {
     JobState.IDENTIFYING: "Identification stalled — no progress after {timeout}s",
     JobState.RIPPING: "Ripping stalled — no progress after {timeout}s",
@@ -377,6 +383,9 @@ class JobManager:
         self._prewarmer = TranscriptionPrewarmer(
             semaphore_provider=lambda: self._matching._match_semaphore
         )
+
+        # A scan that is still progressing keeps the watchdog from failing its job.
+        self._extractor.on_scan_activity = self._note_activity
 
         # Wire cross-coordinator callbacks
         self._matching.set_callbacks(
@@ -894,8 +903,10 @@ class JobManager:
                     )
                     return
 
-                last_created = self._last_job_created_at.get(drive_letter, 0)
-                if time.monotonic() - last_created < 15:
+                # None, not 0, for a drive with no job yet: the monotonic clock
+                # counts from boot, so 0 reads as "just now" for the first 15s.
+                last_created = self._last_job_created_at.get(drive_letter)
+                if last_created is not None and time.monotonic() - last_created < 15:
                     logger.info(
                         f"Skipping job creation for {drive_letter}: "
                         f"cooldown ({time.monotonic() - last_created:.0f}s since last)"
@@ -1607,7 +1618,6 @@ class JobManager:
         outcome: str,
         *,
         respect_auto_eject: bool = True,
-        rearm_on_failed_eject: bool = True,
     ) -> bool:
         """Finished with the drive: eject if configured, re-arm the sentinel, notify.
 
@@ -1618,13 +1628,15 @@ class JobManager:
         auto-eject off no tray opens, but the disc is still copied and the user
         still wants to know.
 
-        ``rearm_on_failed_eject`` exists because eject_disc returns False
-        unconditionally on macOS and for a Linux drive id that fails
-        _OPTICAL_DRIVE_RE. The automatic call sites must re-arm the sentinel
-        regardless, or the next disc is never detected on those platforms. The
-        user-initiated path passes False: it reports `ejected` straight back to
-        the UI, so a drive that genuinely refused must leave the sentinel armed
-        to catch the disc when the user pops it by hand.
+        The sentinel is re-armed (``notify_ejected``) ONLY when ``eject_disc``
+        actually succeeded. When the tray fails to open, the disc is still
+        physically in the drive: resetting ``_drive_states`` to False would
+        cause the next two polls to see ``False -> True`` and fire a spurious
+        ``inserted`` event for the same disc, spawning duplicate jobs whenever
+        the finished job has already reached ``REVIEW_NEEDED``, ``COMPLETED``,
+        or ``FAILED`` (#1007). Leaving the sentinel state at True matches
+        ``auto_eject_enabled=False``: the disc stays ignored until the user
+        removes it by hand (``True -> False``) and inserts the next one.
 
         Returns whether the tray actually opened.
         """
@@ -1646,13 +1658,11 @@ class JobManager:
 
         ejected = False
         if should_eject:
-            raised = False
             try:
                 ejected = await asyncio.to_thread(eject_disc, drive_id)
             except (OSError, RuntimeError) as e:
-                raised = True
                 logger.warning(f"Job {safe_job}: could not eject disc from {safe_drive}: {e}")
-            if ejected or (rearm_on_failed_eject and not raised):
+            if ejected:
                 self._drive_monitor.notify_ejected(drive_id)
             else:
                 logger.warning(
@@ -1764,7 +1774,6 @@ class JobManager:
             drive_id,
             RIP_OUTCOME_STOPPED_EARLY,
             respect_auto_eject=False,
-            rearm_on_failed_eject=False,
         )
         logger.info(
             f"Job {safe_job}: disc ejected mid-rip; finished titles continue, "
@@ -2612,7 +2621,8 @@ class JobManager:
             self._activity_state[job.id] = (job.state, now)
             return
         idle = now - last
-        if idle >= timeout:
+        grace = SCAN_STALL_GRACE_SECONDS if job.state == JobState.IDENTIFYING else 0
+        if idle >= timeout + grace:
             # A stalled BACKUP degrades to a direct rip rather than failing the
             # job, because that is this feature's governing rule: turning the
             # setting on must never make a disc less likely to finish. It bites
@@ -4087,6 +4097,25 @@ class JobManager:
             _titles_marked_ripping: set[int] = set()
             _progress_lock = asyncio.Lock()
             _background_tasks: set[asyncio.Task] = set()
+            _title_callbacks: list[concurrent.futures.Future] = []
+
+            async def _wait_for_title_callbacks():
+                """Let every finished title record its file before the job moves on.
+
+                The rip can return while ``_on_title_ripped`` is still running for
+                its last titles. A movie filed then has no filename to look a moved
+                extra up by, and records the title as completed with no path.
+                """
+                pending = [asyncio.wrap_future(f) for f in _title_callbacks if not f.done()]
+                _title_callbacks.clear()
+                if not pending:
+                    return
+                _, late = await asyncio.wait(pending, timeout=30)
+                if late:
+                    logger.warning(
+                        f"Job {safe_job}: {len(late)} title callback(s) still running "
+                        f"30s after the rip; continuing without them"
+                    )
 
             # Title complete callback — called from extractor thread
             def on_title_complete(idx: int, path: Path):
@@ -4111,6 +4140,7 @@ class JobManager:
                         )
 
                 future.add_done_callback(_check_result)
+                _title_callbacks.append(future)
 
             # Error callback — called from extractor thread on stall
             def on_title_error(cmd_idx: int, reason: str):
@@ -4334,6 +4364,7 @@ class JobManager:
                 except asyncio.CancelledError:
                     # Expected: the monitor task was just cancelled above.
                     pass
+            await _wait_for_title_callbacks()
 
             # User ejected the disc mid-rip. Salvage and skip both the per-title
             # fallback (the disc is gone; each retry would cost a full stall
@@ -4476,6 +4507,7 @@ class JobManager:
                         except asyncio.CancelledError:
                             # Expected: the monitor task was just cancelled above.
                             pass
+                    await _wait_for_title_callbacks()
                     # Stall bookkeeping below now refers to the fallback's per-title
                     # command order, not the original full title list.
                     stall_title_list = missing
@@ -5019,6 +5051,7 @@ class JobManager:
 
         Returns True when the job was sent to REVIEW_NEEDED (caller should stop).
         """
+        from app.core.analyst import MainFeatureDecision
         from app.services.config_service import get_config
 
         # job_id reaches this method from the /jobs/{job_id}/... review path param
@@ -5044,6 +5077,26 @@ class JobManager:
             )
 
         decision = await self._resolve_movie_feature(job, ripped_titles)
+
+        # TheDiscDB knows the picked title as bonus content (Extra, Featurette,
+        # Trailer, ...) and tagged no feature on the disc: a bonus disc, which
+        # takes the same review as one the movie's runtime gives away (#813).
+        # An untyped title ("") says nothing either way, so it stays the feature.
+        picked_type = next(
+            (m.title_type for m in discdb_maps if m.index == decision.feature_index), ""
+        )
+        if decision.feature_index is not None and picked_type not in ("", "Episode"):
+            decision = MainFeatureDecision(
+                feature_index=None,
+                candidate_indices=[t.title_index for t in ripped_titles],
+                needs_review=True,
+                no_feature=True,
+                review_reason=(
+                    f"TheDiscDB lists no main movie on this disc, and its longest title as "
+                    f"bonus content ({picked_type}). This looks like a bonus disc: "
+                    "file every title as an extra, or select the feature if it is here."
+                ),
+            )
 
         for dt in ripped_titles:
             if dt.title_index in decision.extra_indices:

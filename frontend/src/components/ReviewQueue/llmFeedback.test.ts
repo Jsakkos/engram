@@ -22,7 +22,7 @@ describe('llmResultToFeedback', () => {
 
     it.each([
         ['ai_disabled', 'AI episode matching is turned off. Enable it in Settings.'],
-        ['not_configured', 'No AI API key is set. Add one in Settings, then use Test Connection.'],
+        ['not_configured', 'AI is not set up. Choose a provider and add its key in Settings, then use Test Connection.'],
         ['no_show', 'This job has no detected show title, so there is nothing to match against.'],
         ['no_season', "No season is known for this disc. Pick this disc's season above, then try AI match again."],
         ['show_not_found', 'The show could not be found on TMDB.'],

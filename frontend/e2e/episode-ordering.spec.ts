@@ -110,6 +110,8 @@ test('the ordering selector appears on a divergent show and persists the choice'
 
     await page.goto(`/review/${JOB_ID}`);
 
+    // Aired order renumbers nothing, so there is nothing to warn about.
+    await expect(page.getByTestId('ordering-renumbered')).toHaveCount(0);
     // The selector is surfaced because the show diverges.
     await expect(page.getByText(/numbered differently across releases/i)).toBeVisible();
     const dvdButton = page.getByRole('button', { name: /DVD Order/ });
@@ -124,4 +126,7 @@ test('the ordering selector appears on a divergent show and persists the choice'
         const cls = await page.getByRole('button', { name: /DVD Order/ }).getAttribute('style');
         return cls?.includes('font-weight: 700') ?? false;
     }).toBe(true);
+
+    // ...and the page says which file gets another number before organizing (#1008).
+    await expect(page.getByTestId('ordering-renumbered')).toContainText('S01E11 → S01E01');
 });

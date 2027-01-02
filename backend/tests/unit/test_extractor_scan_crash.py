@@ -12,6 +12,7 @@ same ``MSG:1005`` format with the version the reporter's bundle showed.
 """
 
 import asyncio
+import io
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -112,6 +113,7 @@ class TestBackupScanArgv:
             "-r",
             "--noscan",
             "--minlength=120",
+            "--progress=-same",
             "info",
             f"file:{BACKUP}",
         ]
@@ -125,7 +127,7 @@ class TestBackupScanArgv:
 def _scan(stdout: str, returncode: int, source, log_dir: Path | None = None):
     ext = MakeMKVExtractor(Path("makemkvcon64.exe"), min_title_length=120)
     with patch("app.core.extractor.subprocess.Popen") as popen:
-        popen.return_value.communicate.return_value = (stdout, "")
+        popen.return_value.stdout = io.StringIO(stdout)
         popen.return_value.returncode = returncode
         return asyncio.run(ext.scan_disc(source, log_dir=log_dir))
 
@@ -168,12 +170,13 @@ class TestScanCrash:
         # Engram itself stopped must not be called a MakeMKV crash.
         ext = MakeMKVExtractor(Path("makemkvcon64.exe"), min_title_length=120)
 
-        def communicate(*a, **k):
+        def wait(*a, **k):
             ext._cancelled_jobs.add(7)
-            return (V2_START_THEN_CRASH, "")
+            return ACCESS_VIOLATION
 
         with patch("app.core.extractor.subprocess.Popen") as popen:
-            popen.return_value.communicate.side_effect = communicate
+            popen.return_value.stdout = io.StringIO(V2_START_THEN_CRASH)
+            popen.return_value.wait.side_effect = wait
             popen.return_value.returncode = ACCESS_VIOLATION
             assert asyncio.run(ext.scan_disc("E:", job_id=7)) == ([], "")
 
@@ -239,12 +242,13 @@ class TestScanFailed:
         # A scan Engram stopped itself is a cancel, not a failure to report.
         ext = MakeMKVExtractor(Path("makemkvcon64.exe"), min_title_length=120)
 
-        def communicate(*a, **k):
+        def wait(*a, **k):
             ext._cancelled_jobs.add(7)
-            return (ORDINARY_FAILURE, "")
+            return 1
 
         with patch("app.core.extractor.subprocess.Popen") as popen:
-            popen.return_value.communicate.side_effect = communicate
+            popen.return_value.stdout = io.StringIO(ORDINARY_FAILURE)
+            popen.return_value.wait.side_effect = wait
             popen.return_value.returncode = 1
             assert asyncio.run(ext.scan_disc("E:", job_id=7)) == ([], "")
 
@@ -299,12 +303,12 @@ class TestScanCouldNotRun:
     def test_user_cancelled_scan_that_then_errors_returns_empty(self):
         ext = MakeMKVExtractor(Path("makemkvcon64.exe"), min_title_length=120)
 
-        def communicate(*a, **k):
+        def wait(*a, **k):
             ext._cancelled_jobs.add(7)
             raise OSError("pipe closed")
 
         with patch("app.core.extractor.subprocess.Popen") as popen:
-            popen.return_value.communicate.side_effect = communicate
+            popen.return_value.wait.side_effect = wait
             assert asyncio.run(ext.scan_disc("E:", job_id=7)) == ([], "")
 
 

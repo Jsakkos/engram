@@ -104,6 +104,8 @@ async def init_db() -> None:
     # but this preserves API keys/settings across breaking schema changes)
     await _migrate_app_config(engine)
 
+    await _reset_retired_ai_provider(engine)
+
     await _seed_headless_defaults()
 
     # Only a startup that got this far counts as having migrated the database;
@@ -439,6 +441,35 @@ async def _migrate_app_config(target_engine: AsyncEngine | None = None) -> None:
                     insert_data,
                 )
                 logger.info(f"Restored app_config row with {len(insert_data)} fields")
+
+
+async def _reset_retired_ai_provider(target_engine: AsyncEngine | None = None) -> None:
+    """Clear the AI provider, key and model of a config set to a retired provider.
+
+    The key goes too: only one is stored, and a blank key on a Settings save
+    keeps the stored one, so leaving it would send it to the provider chosen
+    next. The model id is likewise only meaningful to the provider it was typed
+    for. The blank provider is what makes the UI ask for another one.
+
+    Lives here rather than in an Alembic revision because frozen builds skip
+    Alembic. Touches no other row, and is a no-op once reset.
+    """
+    from app.core.ai_client import RETIRED_PROVIDERS
+
+    async with (target_engine or engine).begin() as conn:
+        for provider in sorted(RETIRED_PROVIDERS):
+            result = await conn.execute(
+                sa_text(
+                    "UPDATE app_config SET ai_provider = '', ai_api_key = '', ai_model = '' "
+                    "WHERE ai_provider = :provider"
+                ),
+                {"provider": provider},
+            )
+            if result.rowcount:
+                logger.warning(
+                    f"AI provider '{provider}' is no longer available. Its saved key was "
+                    "removed; choose another provider in Settings > Data Sharing > AI assistance."
+                )
 
 
 async def _seed_headless_defaults() -> None:

@@ -156,6 +156,20 @@ async def validate_config_update(update_data: dict, *, probe_paths: bool = True)
                 detail="discord_webhook_url must be an http/https URL pointing to a non-internal host",
             )
 
+    # Blank is allowed: it is the "none chosen" state a retired provider is reset
+    # to, and the Settings form sends it back when saving something else.
+    if update_data.get("ai_provider"):
+        from app.core.ai_client import KNOWN_PROVIDERS
+
+        if update_data["ai_provider"] not in KNOWN_PROVIDERS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "ai_provider is not available in this version of Engram. "
+                    f"Choose one of: {', '.join(sorted(KNOWN_PROVIDERS))}"
+                ),
+            )
+
     # Validate the AI model override before persisting. The Gemini adapter
     # interpolates this into a request URL path, so an unchecked value stored
     # here becomes a request-forgery primitive executed on the next match.

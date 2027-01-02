@@ -4,12 +4,35 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- With **Episode Ordering** set to DVD Order, shows whose DVDs TMDB lists by volume are no longer filed with the volume as the season. *Teenage Mutant Ninja Turtles* (1987) S03E13 went to `Season 04` as S04E01, because "Volume 4" starts there. The global setting now keeps aired order for such shows, so new rips of them are numbered differently than before; pick DVD Order for the show in review to keep numbering by volume. Files already in the library are not moved. The review page now also lists every track the chosen ordering will file under another number, and the TMDB group responsible (#1008).
+
+### Fixed
+
+- A disc that MakeMKV reads slowly is no longer failed after 10 minutes of scanning. The scan now continues for as long as MakeMKV reports progress, and stops after 10 minutes without any, or after an hour in total. A scan that is stopped says what MakeMKV was doing instead of suggesting that the disc is encrypted or damaged, and its output is kept in the job's diagnostics bundle (`scan.log`). (#1031)
+- Docker: a `MAKEMKV_VERSION` pinned to a withdrawn MakeMKV release now fails with a message that says so. MakeMKV 2.1.0 replaced 2.0.0, so a container pinned to `2.0.0` can no longer compile it on first start; set `MAKEMKV_VERSION` back to `latest`. The Docker guide and `docker-compose.yml` no longer recommend pinning. (#1034)
+- A refused OpenSubtitles login now says why. Engram quotes OpenSubtitles' own message (for example, that it wants your username and not your email address) instead of a bare "400 Bad Request", and no longer repeats a login that cannot succeed. Spaces pasted around the API key or username are ignored, and corrected credentials are used right away, without restarting Engram. Settings now says that the API key, username and password are all needed: with any of them missing, Engram skips OpenSubtitles downloads (#1006).
+
+### Removed
+
+- TrustedRouter is no longer an AI provider, to keep the list of hosted providers small. If you had selected it, Engram removes its saved key and model at the next start, and the dashboard and Settings ask you to choose another provider. AI title resolution and episode matching are skipped until you do; everything else works as before. A settings file exported with TrustedRouter still imports, without its AI provider, key and model.
+
+## [0.49.0] - 2026-12-29
+
+_Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._
+
 ### Added
 
 - A TV DVD that holds its episodes joined in one long title, with a chapter group per episode, is now split into one file per episode without re-encoding. The episodes wait in review, numbered by their order on the disc and counting on from the set's earlier discs, for you to confirm. A disc like this no longer asks whether it is a show or a film. The limits are settings (`split_joined_episodes`, `split_min_title_duration`, `split_min_episodes`, `analyst_joined_episodes_min_duration`).
 - **TrustedRouter** is available as an AI provider for title resolution and episode matching, next to OpenRouter. Pick it in Settings > Data Sharing > AI assistance and paste its key. Leave **Model** blank for the default, `anthropic/claude-haiku-4.5`, or enter any chat model id from its list.
 
 ### Fixed
+
+- Every extra on a movie disc is recorded with the place it was filed. When several short extras finished ripping together, one could be moved to `Extras/` but left in History with no location, because the movie was filed before Engram had noted that extra's file.
+- A movie's bonus disc that TheDiscDB recognizes goes to review as a bonus disc instead of having its longest featurette filed as the movie. Until now that needed a TMDB key, for the movie's runtime.
+- A disc already in the drive when the computer starts is no longer ignored. If Engram saw it within 15 seconds of boot, it was skipped as a repeat of a job that never existed, and had to be re-inserted.
+- A DVD can be ripped from its backup. MakeMKV writes a DVD's backup as one disc image rather than a folder, which Engram filed under a name MakeMKV would not open, so every DVD copied to disk first stopped in review with no titles. The image is now kept as an `.iso` inside the backup folder and read from there.
 
 - A disc labelled like `SHOW_DISC_1_XYZ`, whose full name TMDB does not know, is looked up as "Show" before "Xyz", which could match an unrelated film. A disc holding one title of three hours or more, named after a TMDB series, is now ripped as TV with its episodes joined, and asks you to confirm, instead of being taken for a movie.
 - After switching the AI provider in Settings, the key saved for the previous provider no longer shows as saved, and **Test Connection** no longer sends it to the new provider (#547).
