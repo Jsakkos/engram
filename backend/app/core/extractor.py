@@ -25,6 +25,7 @@ from app.core.errors import MakeMKVLicenseError, MakeMKVScanCrashError, MakeMKVS
 from app.core.languages import normalize_language
 from app.core.makemkv_command import makemkvcon_argv, source_paths
 from app.core.media_formats import describe_staging_contents, glob_media, is_hidden_file
+from app.core.playlist_obfuscation import MAIN_FEATURE_COMMENT
 from app.core.security import sanitize_log_value
 
 logger = logging.getLogger(__name__)
@@ -457,6 +458,10 @@ def _scan_failure_message(source: DiscSource, returncode: int, stdout: str, stde
     message = f"MakeMKV could not read {source.spec} (exit code {returncode})"
     message += (": " + " ".join(t.rstrip(".") + "." for t in tail)) if tail else "."
     return f"{message} {SCAN_LOG_HINT}"
+
+
+# "This disc requires Java runtime (JRE), but none was found."
+_JAVA_MISSING_RE = re.compile(r"^MSG:3345,", re.MULTILINE)
 
 
 def _format_scan_log(cmd: list[str], returncode: int, stdout: str, stderr: str) -> str:
@@ -1212,6 +1217,8 @@ class MakeMKVExtractor:
         # exposing them. Same per-job registry shape as _processes.
         self._eject_preparers: dict[int, Callable[[], None]] = {}
         self._cancelled_jobs: set[int] = set()
+        # Jobs whose last scan said MakeMKV wanted Java and found none (MSG:3345).
+        self._java_missing_jobs: set[int] = set()
         # Jobs the user ejected mid-rip. Distinct from _cancelled_jobs so the
         # return path can report a salvageable eject rather than a cancel;
         # eject_abort populates BOTH so the existing reader-loop terminate
@@ -1479,6 +1486,11 @@ class MakeMKVExtractor:
                 )
 
             titles, disc_name = self._parse_disc_info(result.stdout or "")
+            if _JAVA_MISSING_RE.search(result.stdout or ""):
+                self._java_missing_jobs.add(job_id)
+                logger.warning("MakeMKV needs Java for this disc and found none")
+            else:
+                self._java_missing_jobs.discard(job_id)
             logger.info(
                 f"Scan completed in {elapsed:.1f}s, found {len(titles)} titles"
                 + (f", disc name: '{disc_name}'" if disc_name else "")
@@ -2602,6 +2614,10 @@ class MakeMKVExtractor:
         self._ejected_jobs.clear()
         self._skipped_indices.clear()
 
+    def java_was_missing(self, job_id: int) -> bool:
+        """Whether this job's last scan needed a Java runtime MakeMKV could not find."""
+        return job_id in self._java_missing_jobs
+
     def _parse_disc_info(self, output: str) -> tuple[list[TitleInfo], str]:
         """Parse MakeMKV robot-mode output to extract title information and disc name.
 
@@ -2693,6 +2709,8 @@ class MakeMKVExtractor:
                         title.segment_map = value
                     elif attr_id == 27:  # Suggested output filename (e.g., "Show - S3_t00.mkv")
                         title.disc_title = value
+                    elif attr_id == 49:  # Comment; other comments exist, so match exactly
+                        title.makemkv_pick = value == MAIN_FEATURE_COMMENT
                     # attr 28 is MakeMKV's METADATA language, not the audio language:
                     # a title whose only audio is Osage still reports "eng" there. The
                     # audio language comes from SINFO attr 3 above (issue #241).

@@ -255,6 +255,11 @@ Separate `uv` project (never imports `backend/`), deployed with Docker from `dep
   files every kept title under `Movies/Name (Year)/Extras/`. The organizer files exactly
   the title the job selected (never "the largest MKV"), and extras numbering continues
   past ones already in the folder (`_move_extras`), so a second disc never overwrites.
+- **A movie disc may list the film ~200 times with its clips shuffled (#1009).** Same length, size
+  and clip SET; only the clip order differs, so never reuse the TV rule `find_duplicate_titles` on a
+  movie. `app/core/playlist_obfuscation.py` decides: TheDiscDB's MainMovie, else MakeMKV's
+  `FPL_MainFeature` comment (TINFO 49, needs Java; ripped alone, then held for a look), else hold
+  before the rip. Every new path that can start a rip must call `_settle_movie_playlists` first.
 - **MakeMKV output names are not always `*_tNN.mkv` (#958).** The name comes from MakeMKV's
   user-editable template, so a title can be `B1.mkv` (no number) or a bare `t00.mkv`. The
   scan's TINFO attr 27 is stored as `DiscTitle.suggested_filename`; anything that maps a

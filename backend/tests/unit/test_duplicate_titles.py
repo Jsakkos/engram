@@ -122,6 +122,7 @@ def keep_env(gate_env, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(config_service, "get_config", fake_get_config)
     monkeypatch.setattr(tmdb_client, "fetch_season_episode_runtimes", Mock(return_value=[]))
+    return cfg
 
 
 @pytest.mark.unit
@@ -147,8 +148,10 @@ class TestDuplicatesSkippedBeforeRip:
             assert f"title {kept}" in details["reason"]
         assert all(rows[i].is_selected for i in (0, 1, 2, 3, 4, 5))
 
-    async def test_movie_disc_is_left_alone(self, keep_env):
+    async def test_movie_listed_twice_rips_once(self, keep_env):
+        """A film's playlist and the bare clip it plays (#1009)."""
         label = "SOME_MOVIE"
+        keep_env.analyst_movie_min_duration = 80 * 60
         titles = [
             _t(0, 7200, 30 * GB, 24, "00800.mpls", "1"),
             _t(1, 7200, 30 * GB, 0, "00001.m2ts", "1"),
@@ -160,7 +163,8 @@ class TestDuplicatesSkippedBeforeRip:
         await coord.identify_disc(job_id)
 
         rows = await _job_titles(job_id)
-        assert all(t.is_selected for t in rows)
+        assert [t.is_selected for t in rows] == [True, False]
+        assert json.loads(rows[1].match_details)["duplicate_of"] == 0
 
 
 def got_s4_disc1() -> list[TitleInfo]:

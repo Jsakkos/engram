@@ -4,6 +4,7 @@
 
 - [MakeMKV](https://www.makemkv.com/) with a valid license key
 - [FFmpeg](https://ffmpeg.org/download.html) for episode matching (audio extraction and transcription) — see [Installing FFmpeg](#installing-ffmpeg)
+- Optional: a Java runtime, which MakeMKV uses to find the real film on [copy-protected Blu-rays that list it many times](../troubleshooting.md#a-blu-ray-lists-the-movie-many-times)
 - A [TMDB Read Access Token](https://www.themoviedb.org/settings/api) (v4 auth) for media metadata and poster art
 - If running from source: **Python 3.11+** with [uv](https://docs.astral.sh/uv/), and **Node.js 24**
 

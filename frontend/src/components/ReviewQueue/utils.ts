@@ -97,6 +97,19 @@ export function isRemovedBySelect(title: DiscTitle): boolean {
 }
 
 /**
+ * A playlist of a disc held before its rip, waiting for someone to pick the film
+ * (#1009). Mirrors HOLD_MARKER in backend/app/core/playlist_obfuscation.py.
+ */
+export function isPlaylistHold(title: DiscTitle): boolean {
+    return title.state === 'pending' && parseMatchDetails(title).playlist_hold === true;
+}
+
+/** Ripped because MakeMKV picked it among scrambled copies (DECOYS_MARKER, #1009). */
+export function isMakemkvPick(title: DiscTitle): boolean {
+    return !!parseMatchDetails(title).playlist_decoys;
+}
+
+/**
  * Titles the movie review lists. Extras the "skip" policy already discarded
  * (before the rip, or after it), titles the reviewer discarded here, and titles
  * whose file an earlier Select deleted are settled and would only offer a

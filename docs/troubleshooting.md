@@ -43,6 +43,15 @@ Install it with your package manager (`sudo apt install ffmpeg`, `sudo dnf insta
 
 MakeMKV is required for disc ripping. If the Config Wizard can't find it, install it from [makemkv.com](https://www.makemkv.com/) and, if it still isn't detected, use **Override path manually** to point at `makemkvcon64.exe` (typically under `C:\Program Files (x86)\MakeMKV\`). On Linux, see [Linux / macOS setup](guide/linux-setup.md). Don't forget to enter your MakeMKV license key in the wizard.
 
+## A Blu-ray lists the movie many times
+
+Some movie Blu-rays carry copy protection that lists the film up to a few hundred times, each copy with its scenes in a different order. Only one is right, and they all have the same length and size. Engram never rips them all:
+
+- **If MakeMKV can tell which one is the film**, Engram rips only that one. It can be wrong, so the movie waits in review: open it in a player, skip through it, then click **Select**. If scenes are out of order, click **Discard** and re-insert the disc to pick another playlist.
+- **If it cannot**, nothing is ripped and the review page lists the playlists with their clip order. Click **Rip this one** on the right one. Forums that discuss the disc often name it, for example `00005.mpls`; type it in the filter box. Leave the disc in the drive until the rip is done.
+
+MakeMKV needs **Java** to find the right playlist. The Docker image includes it. Elsewhere, install a Java runtime (`sudo apt install default-jre-headless` on Debian/Ubuntu, or see [makemkv.com/bdjava](https://www.makemkv.com/bdjava/)), then re-insert the disc.
+
 ## TMDB token not working
 
 The TMDB field expects a **Read Access Token** (v4 auth) — the long string starting with `eyJ…` — not the shorter v3 "API Key". The wizard validates it as you type. See [Configuration](getting-started/configuration.md) for where to find it.
