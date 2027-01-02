@@ -1318,6 +1318,54 @@ class TestEpisodeOrderingProjection:
         # aired is the identity path — the projection is never invoked.
         assert proj.call_count == 0
 
+    @pytest.mark.parametrize(
+        ("code", "picked_for_show", "filed_as"),
+        [
+            # #1008: a global DVD default must not turn a retail volume into a season.
+            ("S03E13", False, ("Season 03", "S03E13")),
+            ("S03E25", False, ("Season 03", "S03E25")),
+            # Picked for this show in review, the volume numbering is what was asked for.
+            ("S03E13", True, ("Season 04", "S04E01")),
+        ],
+    )
+    async def test_volume_based_dvd_group_needs_a_per_show_choice(
+        self, tmp_path, monkeypatch, code, picked_for_show, filed_as
+    ):
+        from app.models import AppConfig, ShowOrderingPreference
+        from tests.fixtures.volume_dvd_group import TMNT, patch_tmdb
+
+        tv_lib = tmp_path / "TV"
+        tv_lib.mkdir()
+        monkeypatch.setattr(
+            "app.services.config_service.get_config_sync",
+            lambda: AppConfig(library_tv_path=str(tv_lib), tmdb_api_key="k"),
+        )
+        patch_tmdb(monkeypatch)
+
+        f0 = tmp_path / "B1_t00.mkv"
+        f0.write_text("")
+        job_id = await _seed_job(
+            [(0, code, str(f0), TitleState.MATCHED)], staging=str(tmp_path), tmdb_id=TMNT
+        )
+        async with _unit_session_factory() as session:
+            config = (await session.execute(select(AppConfig).limit(1))).scalar_one_or_none()
+            if config is None:
+                config = AppConfig()
+                session.add(config)
+            config.tmdb_api_key = "k"
+            config.episode_ordering_preference = "dvd"
+            if picked_for_show:
+                session.add(ShowOrderingPreference(tmdb_id=TMNT, ordering="dvd"))
+            await session.commit()
+
+        await _make_coord().finalize_disc_job(job_id)
+
+        _job, titles = await _load(job_id)
+        season, number = filed_as
+        assert titles[0].matched_episode == code
+        assert (tv_lib / "Some Show" / season / f"Some Show - {number}.mkv").exists()
+        assert titles[0].episode_ordering == ("dvd" if picked_for_show else None)
+
 
 @pytest.mark.unit
 class TestApplyDecisionFields:

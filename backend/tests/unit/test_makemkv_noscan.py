@@ -37,7 +37,15 @@ def test_the_flag_is_makemkvs_spelling():
 class TestNoscanOnEveryCall:
     def test_scan(self):
         cmd = _build_scan_command("mmk", "dev:E:")
-        assert cmd == ["mmk", "-r", NOSCAN, "--minlength=120", "info", "dev:E:"]
+        assert cmd == [
+            "mmk",
+            "-r",
+            NOSCAN,
+            "--minlength=120",
+            "--progress=-same",
+            "info",
+            "dev:E:",
+        ]
 
     def test_rip_all_pass(self):
         [(_, cmd)] = _build_rip_commands("mmk", "dev:E:", "/out", None)
@@ -72,7 +80,6 @@ class TestNoscanOnEveryCall:
         ex = MakeMKVExtractor(makemkv_path=Path("mmk"), min_title_length=120)
         with patch("app.core.extractor.subprocess.Popen") as popen:
             proc = popen.return_value
-            proc.communicate.return_value = ("", "")
             proc.returncode = 0
             await ex.scan_disc("dev:E:")
         assert popen.call_args.args[0] == _build_scan_command("mmk", "dev:E:")

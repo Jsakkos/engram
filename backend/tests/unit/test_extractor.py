@@ -7,6 +7,7 @@ is left to integration tests.
 """
 
 import hashlib
+import io
 import struct
 import subprocess
 from pathlib import Path
@@ -487,7 +488,7 @@ class TestScanDiscSubprocessParsing:
         )
         with patch("app.core.extractor.subprocess.Popen") as popen:
             proc = popen.return_value
-            proc.communicate.return_value = (completed.stdout, "")
+            proc.stdout = io.StringIO(completed.stdout)
             proc.returncode = 0
             titles, disc_name = await ex.scan_disc("/dev/sr0")
         assert disc_name == "INCEPTION"
@@ -498,7 +499,7 @@ class TestScanDiscSubprocessParsing:
         ex = _extractor()
         with patch("app.core.extractor.subprocess.Popen") as popen:
             proc = popen.return_value
-            proc.communicate.return_value = ("", "fatal error")
+            proc.stderr = io.StringIO("fatal error")
             proc.returncode = 1
             with pytest.raises(MakeMKVScanFailedError, match="fatal error"):
                 await ex.scan_disc("/dev/sr0")

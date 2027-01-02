@@ -914,18 +914,12 @@ class IdentificationCoordinator:
                     MakeMKVLicenseError,
                     MakeMKVScanCrashError,
                     MakeMKVScanFailedError,
+                    ScanTimeoutError,
                 ) as e:
                     # Named, actionable message (expired key / old beta build /
-                    # makemkvcon crashed, #901) rather than the generic
-                    # "No titles found on disc".
+                    # makemkvcon crashed, #901 / scan stopped, #1031) rather than
+                    # the generic "No titles found on disc".
                     await self._state_machine.transition_to_failed(job, session, str(e))
-                    return
-                except ScanTimeoutError:
-                    await self._state_machine.transition_to_failed(
-                        job,
-                        session,
-                        "Disc scan timed out after 10 minutes — disc may be encrypted or damaged",
-                    )
                     return
 
                 if not titles:

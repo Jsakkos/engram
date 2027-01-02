@@ -4,7 +4,7 @@
 
 import { DiscTitle } from '../../types';
 import { MatchDetails, SeasonRoster } from './types';
-import { normalizeEpisodeCode } from './coverage';
+import { episodeParts, formatEpisodeCode, normalizeEpisodeCode, parseEpisodeCode } from './coverage';
 import { MATCHING_CONFIG } from '../../config/constants';
 import { formatSizeGB, formatDurationLong } from '../../utils/formatting';
 import { sv } from '../../app/components/synapse';
@@ -223,14 +223,55 @@ export function buildInitialSelections(titles: DiscTitle[]): {
     return { episodes, actions };
 }
 
+/** One assignment whose file gets a different number than the one in review. */
+export interface RenumberedFile {
+    from: string;
+    to: string;
+    /** The TMDB group entry responsible, e.g. "Volume 4 (DVD)". */
+    group?: string;
+}
+
+/**
+ * The current assignments the active ordering will file under another number
+ * (#1008), in episode order. Mirrors the organizer (`organize_tv_episode`): every
+ * part of a combined code is projected, and a code whose parts land in different
+ * seasons keeps its own number.
+ */
+export function renumberedFiles(
+    roster: SeasonRoster | null,
+    selections: Record<number, string>,
+): RenumberedFile[] {
+    if (!roster) return [];
+    const active = effectiveOrdering(roster);
+    const option = roster.ordering_options?.find((o) => o.ordering === active);
+    if (!option) return [];
+    const exempt = new Set(roster.ordering_exempt_title_ids ?? []);
+    const byCode = new Map<string, RenumberedFile>();
+    for (const [titleId, code] of Object.entries(selections)) {
+        const parts = episodeParts(code);
+        if (parts.length === 0 || exempt.has(Number(titleId))) continue;
+        const targets = parts.map((p) => parseEpisodeCode(option.projection[p] ?? p)!);
+        if (new Set(targets.map((t) => t.season)).size !== 1) continue;
+        const from = normalizeEpisodeCode(code);
+        const to = formatEpisodeCode(targets[0].season, targets.flatMap((t) => t.episodes));
+        if (to === from) continue;
+        const source = parts.find((p) => option.projection_groups?.[p]);
+        byCode.set(from, { from, to, group: source && option.projection_groups?.[source] });
+    }
+    return [...byCode.values()].sort((a, b) => a.from.localeCompare(b.from));
+}
+
 /**
  * The heading for the review page's ordering selector, or null to hide it.
+ * `renumbersFiles` covers assignments made here that the server, which only
+ * knows the saved ones, could not count as divergent.
  */
 export function orderingSelectorHeading(
     roster: Pick<SeasonRoster, 'ordering_available' | 'ordering_diverges' | 'ordering_options'> | null,
+    renumbersFiles = false,
 ): string | null {
     if (!roster?.ordering_available || !roster.ordering_options) return null;
-    if (roster.ordering_diverges) {
+    if (roster.ordering_diverges || renumbersFiles) {
         return 'Episode ordering: this show is numbered differently across releases';
     }
     // TheTVDB is offered whenever a key is configured, even when the automatic

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { DiscTitle } from '../../types';
-import { buildInitialSelections, mergeEditedValues, isHeldMovieExtra, isKeptMovieVersion, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, orderingSelectorHeading } from './utils';
-import type { OrderingOption } from './types';
+import { buildInitialSelections, mergeEditedValues, isHeldMovieExtra, isKeptMovieVersion, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, orderingSelectorHeading, renumberedFiles } from './utils';
+import type { OrderingOption, SeasonRoster } from './types';
 
 describe('mergeEditedValues', () => {
     it('keeps manual changes while taking new defaults for untouched titles', () => {
@@ -64,6 +64,52 @@ describe('orderingSelectorHeading (#862)', () => {
             orderingSelectorHeading({ ordering_available: false, ordering_options: [option('aired')] }),
         ).toBeNull();
         expect(orderingSelectorHeading(null)).toBeNull();
+    });
+});
+
+describe('renumberedFiles (#1008)', () => {
+    // TMDB's DVD group for TMNT (1987): volume 4 is S03E13-E24, volume 5 S03E25-E36.
+    const roster = (over: Partial<SeasonRoster> = {}): SeasonRoster => ({
+        available: true,
+        season_number: 3,
+        show_id: 160,
+        episodes: [],
+        reason: null,
+        ordering_available: true,
+        current_ordering: 'dvd',
+        ordering_options: [
+            option('aired'),
+            {
+                ...option('dvd', true),
+                projection: { S03E13: 'S04E01', S03E14: 'S04E02', S03E24: 'S04E12', S03E25: 'S05E01' },
+                projection_groups: { S03E13: 'Volume 4 (DVD)', S03E25: 'Volume 5 (DVD)' },
+            },
+        ],
+        ...over,
+    });
+
+    it('shows that S03E13 will be filed as S04E01, and the group responsible', () => {
+        expect(renumberedFiles(roster(), { 1: 'S03E25', 2: 'S3E13', 3: 'extra', 4: 'S03E01' })).toEqual([
+            { from: 'S03E13', to: 'S04E01', group: 'Volume 4 (DVD)' },
+            { from: 'S03E25', to: 'S05E01', group: 'Volume 5 (DVD)' },
+        ]);
+    });
+
+    it('is empty when the files keep the numbers shown in review', () => {
+        expect(renumberedFiles(roster({ current_ordering: 'aired' }), { 1: 'S03E13' })).toEqual([]);
+        expect(renumberedFiles(roster({ ordering_exempt_title_ids: [1] }), { 1: 'S03E13' })).toEqual([]);
+        expect(renumberedFiles(null, { 1: 'S03E13' })).toEqual([]);
+    });
+
+    it('treats a combined track like the organizer does', () => {
+        expect(renumberedFiles(roster(), { 1: 'S03E13-E14' })[0].to).toBe('S04E01-E02');
+        // Its parts land in two seasons, so the file keeps its own number.
+        expect(renumberedFiles(roster(), { 1: 'S03E24-E25' })).toEqual([]);
+    });
+
+    it('surfaces the selector for an assignment the server has not seen yet', () => {
+        expect(orderingSelectorHeading(roster(), false)).toBeNull();
+        expect(orderingSelectorHeading(roster(), true)).toMatch(/numbered differently/);
     });
 });
 

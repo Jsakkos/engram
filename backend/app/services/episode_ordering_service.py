@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from app.core import episode_ordering
+from app.matcher import tmdb_client
 from app.models.app_config import AppConfig
 from app.models.show_ordering import ShowOrderingPreference
 
@@ -32,6 +33,12 @@ async def resolve_show_ordering(
     Resolution order: per-show override -> global default -> "aired". An ordering
     that isn't selectable in v1 (e.g. absolute) degrades to "aired". ``None`` group
     means no projection applies (caller treats numbers as canonical).
+
+    A DVD group whose "seasons" are retail volumes applies only when it was picked
+    for this show. Under the global default it degrades to "aired": nobody asking
+    for DVD numbering in general means "file volume 4 as season 4" (#1008). The
+    same goes for a group that cannot be read right now, which would not project
+    anything either.
     """
     if tmdb_id is None:
         return ("aired", None)
@@ -62,5 +69,11 @@ async def resolve_show_ordering(
         group_id = await asyncio.to_thread(
             episode_ordering.resolve_episode_group_id, str(tmdb_id), ordering, api_key
         )
+
+    picked_for_show = bool(pref and pref.ordering)
+    if group_id and not picked_for_show:
+        detail = await asyncio.to_thread(tmdb_client.fetch_episode_group, group_id, api_key)
+        if not detail or episode_ordering.seasons_are_volumes(detail):
+            return (episode_ordering.ORDERING_AIRED, None)
 
     return (ordering, group_id)

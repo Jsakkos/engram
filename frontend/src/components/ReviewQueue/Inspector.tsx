@@ -579,7 +579,7 @@ export function Inspector({
                                         ? llmSuggestion
                                             ? 'Run again using the current AI settings'
                                             : 'Run AI episode matching'
-                                        : 'No AI API key is set. Add one in Settings, then use Test Connection.'
+                                        : 'AI is not set up. Choose a provider and add its key in Settings, then use Test Connection.'
                                 }
                             >
                                 {isLlmMatching ? (

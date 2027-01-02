@@ -786,6 +786,8 @@ class OrderingOption(BaseModel):
     tmdb_type: int  # TMDB episode-group type enum
     diverges: bool  # does this ordering renumber any matched episode on the disc
     projection: dict[str, str] = {}  # canonical "SxxExx" -> projected "SxxExx"
+    # canonical "SxxExx" -> the TMDB group entry behind it, e.g. "Volume 4 (DVD)"
+    projection_groups: dict[str, str] = {}
 
 
 class SeasonRosterResponse(BaseModel):
@@ -815,6 +817,9 @@ class SeasonRosterResponse(BaseModel):
     ordering_diverges: bool = False
     current_ordering: str = "aired"
     ordering_options: list[OrderingOption] = []
+    # Titles the organizer files under their own number whatever the ordering,
+    # because their references are not TMDB-numbered.
+    ordering_exempt_title_ids: list[int] = []
     # TheTVDB episode namespace (spec 2026-10-08). episode_source is the
     # numbering the roster (and the job's matching) uses, "tmdb" or "tvdb", and
     # drives the attribution link; tvdb_suggestion (the stored divergence:
@@ -904,8 +909,12 @@ async def get_season_roster(
     # Each claimant's variant label (#966): two titles on one episode are a
     # duplicate only when they would name the same file.
     labels: dict[int, list[str | None]] = {}
-    for title in result.scalars().all():
+    all_matched_pairs: list[tuple[int, int]] = []
+    job_titles = result.scalars().all()
+    for title in job_titles:
         parsed = parse_episode_code(title.matched_episode)
+        if parsed:
+            all_matched_pairs.extend((parsed[0], number) for number in parsed[1])
         if not parsed or parsed[0] != season_num:
             continue
         # A combined track ("S01E01-E03") occupies EVERY episode it claims,
@@ -975,16 +984,25 @@ async def get_season_roster(
 
     current_ordering, _ = await resolve_show_ordering(job.tmdb_id, session)
     roster_pairs = [(season_num, ep["episode_number"]) for ep in episodes_raw]
-    matched_pairs = [(season_num, ep_num) for ep_num in present]
     ordering_data = await asyncio.to_thread(
         episode_ordering.build_ordering_options,
         str(job.tmdb_id),
         season_num,
         roster_pairs,
-        matched_pairs,
+        all_matched_pairs,
         config.tmdb_api_key,
         current_ordering,
     )
+    exempt_title_ids: list[int] = []
+    if current_ordering in episode_ordering.ALLOWED_ORDERINGS - {episode_ordering.ORDERING_AIRED}:
+        from app.services.finalization_coordinator import _ordering_for_title
+
+        exempt_title_ids = [
+            title.id
+            for title in job_titles
+            if _ordering_for_title(title.match_details, current_ordering, namespace)
+            != current_ordering
+        ]
 
     # TheTVDB is offered beside the TMDB orderings once Engram knows TVDB
     # numbers this season differently, while the job already uses it, or while
@@ -1012,6 +1030,7 @@ async def get_season_roster(
             for option in ordering_data["options"]:
                 if option.get("ordering") != "tvdb":
                     option["projection"] = {}
+                    option["projection_groups"] = {}
                     option["diverges"] = False
     elif job.state == JobState.REVIEW_NEEDED and tvdb_client.resolve_api_key(config):
         # With a key configured, a disc in review can always be moved to
@@ -1055,6 +1074,7 @@ async def get_season_roster(
         ordering_diverges=ordering_data["diverges"],
         current_ordering=ordering_data["current"],
         ordering_options=[OrderingOption(**o) for o in ordering_data["options"]],
+        ordering_exempt_title_ids=exempt_title_ids,
         episode_source=namespace,
         tvdb_suggestion=tvdb_suggestion,
         namespace_note=job.episode_namespace_note,

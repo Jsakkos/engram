@@ -5,7 +5,7 @@ import { Save, Package, Keyboard } from 'lucide-react';
 import { IcoDisc, IcoPlay, IcoRetry, IcoError } from '../app/components/icons';
 import type { CSSProperties, FocusEvent, ReactNode } from 'react';
 import { Job, DiscTitle, type SeasonAnswer } from '../types';
-import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, isHeldMovieExtra, isKeptMovieVersion, isMakemkvPick, isPlaylistHold, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
+import { formatDuration, formatSize, titleDisplayName, buildInitialSelections, mergeEditedValues, parseMatchDetails, effectiveOrdering, orderingSelectorHeading, renumberedFiles, isHeldMovieExtra, isKeptMovieVersion, isMakemkvPick, isPlaylistHold, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, type MovieReviewNotice, type TitleAction } from './ReviewQueue/utils';
 import { MovieExtrasOnlyAction } from './ReviewQueue/MovieExtrasOnlyAction';
 import { PlaylistPicker } from './ReviewQueue/PlaylistPicker';
 import { EPISODE_CONFIG, MATCHING_CONFIG } from '../config/constants';
@@ -867,6 +867,8 @@ function ReviewQueue() {
         [selectedEpisodes, selectedEditions],
     );
     const hasConflicts = collisions.size > 0;
+    const renumbered = useMemo(() => renumberedFiles(roster, selectedEpisodes), [roster, selectedEpisodes]);
+    const orderingHeading = orderingSelectorHeading(roster, renumbered.length > 0);
 
     const activeTitles = titles.filter((t) => t.state !== 'completed' && t.state !== 'failed');
     const completedTitles = titles.filter((t) => t.state === 'completed' || t.state === 'failed');
@@ -1430,16 +1432,17 @@ function ReviewQueue() {
 
                 {/* Episode ordering (#200): shown when an ordering renumbers this disc,
                     or when TheTVDB is offered for a disc in review (#862). */}
-                {roster && roster.ordering_options && orderingSelectorHeading(roster) && (
+                {roster && roster.ordering_options && orderingHeading && (
                     <div style={{ marginBottom: 24 }}>
                         <div style={{ marginBottom: 12 }}>
-                            <SvLabel>{orderingSelectorHeading(roster)}</SvLabel>
+                            <SvLabel>{orderingHeading}</SvLabel>
                         </div>
                         <OrderingSelector
                             options={roster.ordering_options}
                             current={effectiveOrdering(roster)}
                             onChange={handleOrderingChange}
                             onRetry={handleOrderingRetry}
+                            renumbered={renumbered}
                             reselectable={
                                 roster.current_ordering === 'tvdb' && roster.episode_source !== 'tvdb'
                                     ? 'aired'

@@ -75,7 +75,7 @@ export async function apiFetchBlob(input: RequestInfo | URL, init?: RequestInit)
  *   - `null` — success; `suggestion` is populated and persisted server-side.
  *   - `"cached"` — idempotent re-click; cached `suggestion` returned without re-transcribing.
  *   - `"ai_disabled"` — AI episode matching is turned off in config.
- *   - `"not_configured"` — enabled but no AI API key is set.
+ *   - `"not_configured"` — enabled but no AI provider is chosen, or its key is missing.
  *   - `"no_show"` — the job has no detected show title.
  *   - `"no_season"` — the job has no detected season and the request carried none.
  *   - `"show_not_found"` — the show could not be resolved on TMDB.

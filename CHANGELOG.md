@@ -7,12 +7,20 @@ All notable changes to Engram will be documented in this file.
 ### Changed
 
 - The Docker image includes a Java runtime, which MakeMKV needs to find the right playlist on copy-protected Blu-rays (#1009).
+- With **Episode Ordering** set to DVD Order, shows whose DVDs TMDB lists by volume are no longer filed with the volume as the season. *Teenage Mutant Ninja Turtles* (1987) S03E13 went to `Season 04` as S04E01, because "Volume 4" starts there. The global setting now keeps aired order for such shows, so new rips of them are numbered differently than before; pick DVD Order for the show in review to keep numbering by volume. Files already in the library are not moved. The review page now also lists every track the chosen ordering will file under another number, and the TMDB group responsible (#1008).
 
 ### Fixed
 
 - A movie Blu-ray whose copy protection lists the film many times, each copy with its scenes in a different order, no longer has every copy ripped. Engram rips only the playlist MakeMKV marks as the film and asks you to check it before filing it. When MakeMKV cannot tell (it needs Java), nothing is ripped and the review page lists the playlists by name and clip order, so you can pick one. Any movie disc with more than 10 feature-length titles is held the same way, and a movie listed twice with identical content is ripped once (#1009).
 - Choosing **Select** on a movie title that was never ripped now rips it. It used to do nothing (#1009).
 - History no longer shows a movie disc's skipped titles as completed when the movie is filed without a review (#1009).
+- A disc that MakeMKV reads slowly is no longer failed after 10 minutes of scanning. The scan now continues for as long as MakeMKV reports progress, and stops after 10 minutes without any, or after an hour in total. A scan that is stopped says what MakeMKV was doing instead of suggesting that the disc is encrypted or damaged, and its output is kept in the job's diagnostics bundle (`scan.log`). (#1031)
+- Docker: a `MAKEMKV_VERSION` pinned to a withdrawn MakeMKV release now fails with a message that says so. MakeMKV 2.1.0 replaced 2.0.0, so a container pinned to `2.0.0` can no longer compile it on first start; set `MAKEMKV_VERSION` back to `latest`. The Docker guide and `docker-compose.yml` no longer recommend pinning. (#1034)
+- A refused OpenSubtitles login now says why. Engram quotes OpenSubtitles' own message (for example, that it wants your username and not your email address) instead of a bare "400 Bad Request", and no longer repeats a login that cannot succeed. Spaces pasted around the API key or username are ignored, and corrected credentials are used right away, without restarting Engram. Settings now says that the API key, username and password are all needed: with any of them missing, Engram skips OpenSubtitles downloads (#1006).
+
+### Removed
+
+- TrustedRouter is no longer an AI provider, to keep the list of hosted providers small. If you had selected it, Engram removes its saved key and model at the next start, and the dashboard and Settings ask you to choose another provider. AI title resolution and episode matching are skipped until you do; everything else works as before. A settings file exported with TrustedRouter still imports, without its AI provider, key and model.
 
 ## [0.49.0] - 2026-12-29
 

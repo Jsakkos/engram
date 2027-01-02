@@ -93,7 +93,7 @@ describe('Inspector — AI match feedback', () => {
         renderInspector({ aiProviderConfigured: false });
         const btn = screen.getByRole('button', { name: /try ai match/i });
         expect(btn).toBeDisabled();
-        expect(btn).toHaveAttribute('title', expect.stringMatching(/no ai api key/i));
+        expect(btn).toHaveAttribute('title', expect.stringMatching(/ai is not set up/i));
     });
 
     it('enables the button when matching is on and a key is set', () => {

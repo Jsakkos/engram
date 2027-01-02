@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { sv } from '../../app/components/synapse';
 import { TvdbAttribution } from './TvdbAttribution';
 import type { OrderingOption } from './types';
+import type { RenumberedFile } from './utils';
 
 /**
  * Per-show episode-ordering picker (#200). Only rendered when the show has a
@@ -16,6 +17,7 @@ export function OrderingSelector({
     onChange,
     reselectable,
     onRetry,
+    renumbered = [],
 }: {
     options: OrderingOption[];
     current: string;
@@ -28,6 +30,8 @@ export function OrderingSelector({
      * other ordering and back. Without it, re-picking does nothing.
      */
     onRetry?: () => void | Promise<void>;
+    /** Assignments the active ordering files under another number (#1008). */
+    renumbered?: RenumberedFile[];
 }) {
     const [busy, setBusy] = useState(false);
 
@@ -44,7 +48,13 @@ export function OrderingSelector({
         }
     };
 
-    const activeDiverges = options.find((o) => o.ordering === current)?.diverges ?? false;
+    const active = options.find((o) => o.ordering === current);
+    const activeDiverges = active?.diverges ?? false;
+    const byGroup = new Map<string, RenumberedFile[]>();
+    for (const file of renumbered) {
+        const key = file.group ?? '';
+        byGroup.set(key, [...(byGroup.get(key) ?? []), file]);
+    }
 
     return (
         <div
@@ -111,6 +121,33 @@ export function OrderingSelector({
                       : 'Aired order: matches the canonical numbering.'}
             </span>
             {options.some((o) => o.ordering === 'tvdb') && <TvdbAttribution />}
+            {renumbered.length > 0 && (
+                <div
+                    data-testid="ordering-renumbered"
+                    style={{
+                        flexBasis: '100%',
+                        paddingTop: 10,
+                        borderTop: `1px solid ${sv.lineMid}`,
+                        fontFamily: sv.sans,
+                        fontSize: 12,
+                        lineHeight: 1.5,
+                        color: sv.yellow,
+                    }}
+                >
+                    {active?.label ?? current} files these under different numbers. Pick Aired Order to keep
+                    the numbers shown in review.
+                    {[...byGroup].map(([group, files]) => (
+                        <div key={group} style={{ marginTop: 6, color: sv.ink }}>
+                            {group && <div style={{ fontSize: 11, color: sv.inkDim }}>TMDB lists them as {group}</div>}
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 16px', fontFamily: sv.mono, fontSize: 11 }}>
+                                {files.map((f) => (
+                                    <span key={f.from}>{`${f.from} → ${f.to}`}</span>
+                                ))}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            )}
         </div>
     );
 }

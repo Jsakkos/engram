@@ -228,7 +228,6 @@ class TestEveryInvocationGoesThroughFlatpak:
         ex = MakeMKVExtractor(makemkv_path=Path(SYSTEM_LAUNCHER), min_title_length=120)
         with patch("app.core.extractor.subprocess.Popen") as popen:
             proc = popen.return_value
-            proc.communicate.return_value = ("", "")
             proc.returncode = 0
             await ex.scan_disc("file:/srv/backups/disc-1")
         assert _flatpak_grants(popen.call_args.args[0]) == ["/srv/backups/disc-1"]

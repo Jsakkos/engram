@@ -39,6 +39,7 @@ import { AsrStatusBadge } from "./components/AsrStatusBadge";
 import {
   Splash,
   SvAtmosphere,
+  SvNotice,
   SvTopBar,
   SvStatusBar,
   sv,
@@ -80,6 +81,9 @@ function MainDashboard() {
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [tmdbConfigured, setTmdbConfigured] = useState(true);
   const [tmdbBannerDismissed, setTmdbBannerDismissed] = useState(false);
+  // AI is on, but the provider it used is no longer offered, so nothing runs.
+  const [aiProviderMissing, setAiProviderMissing] = useState(false);
+  const [aiBannerDismissed, setAiBannerDismissed] = useState(false);
   const [contributionPending, setContributionPending] = useState(0);
   // null = not yet known. The what's-new hook must not decide anything until the
   // config fetch resolves, because "setup incomplete" and "still loading" imply
@@ -110,6 +114,10 @@ function MainDashboard() {
       // redacted ("***"/"") key value, so it can't be fooled by a change to the
       // redaction sentinel (#243).
       setTmdbConfigured(data.tmdb_configured ?? !!data.tmdb_api_key);
+      setAiProviderMissing(
+        data.ai_provider === '' &&
+          !!(data.ai_identification_enabled || data.ai_episode_matching_enabled),
+      );
       // Fetch contribution stats for nav badge
       if (FEATURES.DISCDB_CONTRIBUTE && data.discdb_contributions_enabled) {
         try {
@@ -611,6 +619,27 @@ function MainDashboard() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {aiProviderMissing && !aiBannerDismissed && (
+        <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 mt-4">
+          <SvNotice
+            tone="warn"
+            icon={<AlertTriangle size={18} />}
+            onDismiss={() => setAiBannerDismissed(true)}
+            testid="ai-provider-banner"
+          >
+            The AI provider you had selected is no longer available, so AI assistance is paused.{" "}
+            <button
+              type="button"
+              onClick={() => openSettings("data-sharing")}
+              className="underline underline-offset-2 cursor-pointer"
+              style={{ font: "inherit", letterSpacing: "inherit" }}
+            >
+              Choose another provider
+            </button>
+          </SvNotice>
+        </div>
+      )}
 
       {/* TMDB health banner */}
       <AnimatePresence>

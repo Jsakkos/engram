@@ -508,25 +508,6 @@ describe('ConfigWizard — local AI provider settings', () => {
         expect(await screen.findByLabelText('Server Address')).toBeInTheDocument();
     });
 
-    it('offers TrustedRouter with its own key and model hints, and saves the choice', async () => {
-        await openAiAssistance();
-        await selectProvider('TrustedRouter');
-
-        const key = await screen.findByLabelText(/TrustedRouter API Key/i);
-        expect(key).toHaveAttribute('placeholder', 'sk-tr-...');
-        expect(screen.getByLabelText('Model (optional)')).toHaveAttribute('placeholder', 'anthropic/claude-haiku-4.5');
-
-        fireEvent.change(key, { target: { value: 'sk-tr-new' } });
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
-
-        const fetchMock = globalThis.fetch as unknown as Mock;
-        await waitFor(() => {
-            const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
-            expect(put).toBeDefined();
-            expect(JSON.parse(put![1].body)).toMatchObject({ ai_provider: 'trustedrouter', ai_api_key: 'sk-tr-new' });
-        });
-    });
-
     it('does not offer the key saved for one provider to another one', async () => {
         mockApi({ ai_provider: 'openrouter', ai_api_key: '***' });
         await openAiAssistance();
@@ -534,10 +515,59 @@ describe('ConfigWizard — local AI provider settings', () => {
         expect(screen.getByLabelText(/OpenRouter API Key/i)).toHaveAttribute('placeholder', 'Enter new key to replace existing');
         expect(screen.getByRole('button', { name: 'Test Connection' })).toBeEnabled();
 
-        await selectProvider('TrustedRouter');
+        await selectProvider('Google Gemini');
 
-        expect(await screen.findByLabelText(/TrustedRouter API Key/i)).toHaveAttribute('placeholder', 'sk-tr-...');
+        expect(await screen.findByLabelText(/Google Gemini API Key/i)).toHaveAttribute('placeholder', 'AIzaSy...');
         expect(screen.getByRole('button', { name: 'Test Connection' })).toBeDisabled();
+    });
+
+    describe('when the saved provider is no longer offered', () => {
+        // What init_db leaves behind: AI still on, provider and key cleared.
+        async function openDataSharing() {
+            mockApi({ ai_identification_enabled: true, ai_provider: '', ai_api_key: '' });
+            render(<ConfigWizard {...noop} isOnboarding={false} />);
+            const nav = await screen.findByRole('navigation', { name: /settings sections/i });
+            fireEvent.click(within(nav).getByRole('button', { name: 'Data Sharing' }));
+            return (await screen.findByText('AI assistance')).closest('details')!;
+        }
+
+        function savedBody() {
+            const fetchMock = globalThis.fetch as unknown as Mock;
+            const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+            expect(put).toBeDefined();
+            return JSON.parse(put![1].body);
+        }
+
+        it('opens AI assistance and asks for another provider before anything else', async () => {
+            const group = await openDataSharing();
+
+            expect(group).toHaveAttribute('open');
+            expect(screen.getByLabelText('AI Provider')).toHaveTextContent('Choose a provider');
+            expect(screen.getByText(/no longer available in Engram/i)).toBeInTheDocument();
+            expect(document.getElementById('aiApiKey')).toBeNull();
+            expect(screen.queryByRole('button', { name: 'Test Connection' })).not.toBeInTheDocument();
+        });
+
+        it('takes a new provider and key, and keeps the group open', async () => {
+            const group = await openDataSharing();
+            await selectProvider('OpenRouter');
+
+            const key = await screen.findByLabelText(/OpenRouter API Key/i);
+            expect(key).toHaveAttribute('placeholder', 'sk-or-...');
+            expect(screen.getByRole('button', { name: 'Test Connection' })).toBeDisabled();
+            expect(screen.queryByText(/no longer available in Engram/i)).not.toBeInTheDocument();
+            expect(group).toHaveAttribute('open');
+
+            fireEvent.change(key, { target: { value: 'sk-or-new' } });
+            fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+            await waitFor(() => expect(savedBody()).toMatchObject({ ai_provider: 'openrouter', ai_api_key: 'sk-or-new' }));
+        });
+
+        it('still saves other settings without choosing one', async () => {
+            await openDataSharing();
+            fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+            await waitFor(() => expect(savedBody().ai_provider).toBe(''));
+        });
     });
 
     it('shows the concurrency hint only for a local provider with Max Concurrent Matches > 1', async () => {

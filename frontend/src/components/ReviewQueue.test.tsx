@@ -278,7 +278,7 @@ describe('ReviewQueue AI provider availability', () => {
 
         const button = await screen.findByRole('button', { name: /try ai match/i });
         expect(button).toBeDisabled();
-        expect(button).toHaveAttribute('title', expect.stringMatching(/no ai api key/i));
+        expect(button).toHaveAttribute('title', expect.stringMatching(/ai is not set up/i));
     });
 
     it('allows a hosted provider with a stored key', async () => {
