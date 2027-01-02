@@ -272,6 +272,10 @@ async def _numbered():
     """Wait for numbering tasks: the tests share one database connection."""
     while job_manager._numbering_tasks:
         await asyncio.gather(*job_manager._numbering_tasks)
+        # A finished task leaves the set in a callback, which needs the loop to turn.
+        # gather() of tasks that are all done does not yield on Python 3.12+, so
+        # without this the loop can spin here forever.
+        await asyncio.sleep(0)
 
 
 @pytest.mark.asyncio
