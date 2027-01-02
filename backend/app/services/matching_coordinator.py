@@ -1126,7 +1126,7 @@ class MatchingCoordinator:
         names no episode, or a TheTVDB job cannot translate it 1:1.
         """
         mapping = self._discdb_mapping_for_title(job_id, title)
-        if not mapping or not mapping.season or not mapping.episode:
+        if not mapping or mapping.season is None or not mapping.episode:
             return None
 
         if mapping.title_type not in ("Episode", "MainMovie"):
@@ -1402,7 +1402,7 @@ class MatchingCoordinator:
                 else:
                     mappings = self._discdb_mappings.get(job_id, [])
                     for m in mappings:
-                        if m.index == title.title_index and m.season and m.episode:
+                        if m.index == title.title_index and m.season is not None and m.episode:
                             _eps = getattr(m, "episodes", None) or [m.episode]
                             # The mappings are TMDB-numbered; translate into the
                             # job's numbering, and skip a code with no 1:1 match.
@@ -1806,7 +1806,11 @@ class MatchingCoordinator:
                     job_id, job_tmdb_id, job_detected_title, job_detected_season
                 )
                 roster_size = len(runtimes) or None
-                if runtimes and title_duration:
+                # TMDB/TVDB substitute 0 for missing episode runtimes (#1011).
+                # Absent runtime evidence must not exclude a real episode (or
+                # let an incomplete list exclude the episode whose runtime is
+                # unknown), while roster_size above still keeps the episode count.
+                if runtimes and title_duration and all(rt and rt > 0 for rt in runtimes):
                     title_minutes = title_duration / 60
                     if not _duration_matches_episode_runtime(title_minutes, runtimes):
                         # Before filing this as an extra, check whether it looks
@@ -2048,7 +2052,8 @@ class MatchingCoordinator:
 
         Only MATCHED titles vote: REVIEW-state titles (low-confidence guesses)
         and unparseable ``matched_episode`` values ("extra", None) are never
-        counted, on either side of the agree/disagree rule.
+        counted, on either side of the agree/disagree rule. Specials (season 0)
+        count only when no other season has a vote.
 
         CONSTRAINT — imports must never pin: a flat watch-folder import
         (``drive_id == "import"``) legitimately mixes episodes from MANY
@@ -2103,6 +2108,8 @@ class MatchingCoordinator:
             m = _SEASON_FROM_EP_CODE_RE.match((t.matched_episode or "").strip())
             if m:
                 seasons.append(int(m.group(1)))
+        # A special on a season's disc is not a disagreement.
+        seasons = [s for s in seasons if s] or seasons
         if len(seasons) < 2 or len(set(seasons)) != 1:
             return
 

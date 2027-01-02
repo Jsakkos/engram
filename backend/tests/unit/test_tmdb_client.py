@@ -825,3 +825,10 @@ class TestSetSubtitleStripping:
 
     def test_strips_trailing_series_keyword(self):
         assert "Downton Abbey" in generate_name_variations("Downton Abbey Series 5")
+
+
+def test_a_short_last_word_is_dropped_before_the_name():
+    """ "Showname Xyz" (SHOWNAME_DISC_1_XYZ) used to try "Xyz" first, and find a film."""
+    assert generate_name_variations("Showname Xyz") == ["Showname", "Xyz"]
+    assert generate_name_variations("Bbc Life") == ["Life", "Bbc"]
+    assert generate_name_variations("Marvel Daredevil") == ["Daredevil", "Marvel"]

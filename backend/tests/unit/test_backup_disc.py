@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.core import extractor as extractor_module
+from app.core.disc_source import DiscSource
 from app.core.extractor import (
     BackupResult,
     MakeMKVExtractor,
@@ -95,6 +96,41 @@ class TestBackupDisc:
         assert not (tmp_path / "Inception (2010).partial").exists()
 
     @pytest.mark.asyncio
+    async def test_a_dvd_image_is_filed_as_an_iso_in_the_backup_folder(self, tmp_path, monkeypatch):
+        # MakeMKV writes a DVD's backup as one ISO file, at the path it is given.
+        dest = tmp_path / "Movie (2008)"
+
+        def fake_run(cmd, on_line, job_id):
+            Path(cmd[-1]).write_bytes(b"dvd image")
+            return 0, ""
+
+        monkeypatch.setattr(MakeMKVExtractor, "_run_backup_process", staticmethod(fake_run))
+        result = await _extractor().backup_disc("disc:0", dest, job_id=1)
+
+        assert result.success is True
+        assert result.dest == dest
+        image = dest / "Movie (2008).iso"
+        assert image.read_bytes() == b"dvd image"
+        assert DiscSource.for_backup(dest).makemkv_arg == f"file:{image}"
+        assert [p.name for p in tmp_path.iterdir()] == ["Movie (2008)"]
+
+    @pytest.mark.asyncio
+    async def test_stale_dvd_partials_do_not_stop_a_retry(self, tmp_path, monkeypatch):
+        (tmp_path / "D.partial").write_bytes(b"newer")
+        (tmp_path / "D.partial.previous").write_bytes(b"older")
+
+        def fake_run(cmd, on_line, job_id):
+            Path(cmd[-1]).write_bytes(b"whole")
+            return 0, ""
+
+        monkeypatch.setattr(MakeMKVExtractor, "_run_backup_process", staticmethod(fake_run))
+        result = await _extractor().backup_disc("disc:0", tmp_path / "D", job_id=1)
+
+        assert result.success is True
+        assert (tmp_path / "D" / "D.iso").read_bytes() == b"whole"
+        assert (tmp_path / "D.partial.previous").read_bytes() == b"newer"
+
+    @pytest.mark.asyncio
     async def test_failure_keeps_the_partial(self, tmp_path, monkeypatch):
         # A partial backup of a dying disc has salvage value; the user decides
         # whether to discard it, not Engram.
@@ -124,6 +160,72 @@ class TestBackupDisc:
         result = await _extractor().backup_disc("disc:0", tmp_path / "S", job_id=1)
 
         assert result.error_message == "Failed to read disc"
+
+    @pytest.mark.asyncio
+    async def test_a_backup_missing_files_fails_though_makemkv_exits_0(self, tmp_path, monkeypatch):
+        # The drive went away mid-copy: MakeMKV reports the files and exits 0.
+        dest = tmp_path / "Unplugged"
+        unsaved = "".join(
+            f'MSG:5003,0,2,"Failed to save title /BDMV/STREAM/{n}.m2ts to file /b/{n}.m2ts",'
+            f'"Failed to save title %1 to file %2","/BDMV/STREAM/{n}.m2ts","/b/{n}.m2ts"\n'
+            for n in ("00002", "00003", "00005", "00007")
+        )
+
+        def fake_run(cmd, on_line, job_id):
+            (tmp_path / "Unplugged.partial" / "BDMV").mkdir(parents=True)
+            return 0, unsaved + (
+                'MSG:5079,128,1,"Backup done but 4 files failed hash check",'
+                '"Backup done but %1 files failed hash check","4"\n'
+                'MSG:5082,1028,1,"Backup done but 4 files failed hash check.",'
+                '"Backup done but %1 files failed hash check.","4"\n'
+            )
+
+        monkeypatch.setattr(MakeMKVExtractor, "_run_backup_process", staticmethod(fake_run))
+        result = await _extractor().backup_disc("disc:0", dest, job_id=1)
+
+        assert result.success is False
+        assert result.error_message == (
+            "Backup done but 4 files failed hash check (not copied: /BDMV/STREAM/00002.m2ts, "
+            "/BDMV/STREAM/00003.m2ts, /BDMV/STREAM/00005.m2ts and 1 more)"
+        )
+        assert (tmp_path / "Unplugged.partial").exists()
+        # Nothing at the final name, which a later insert would take as a whole backup.
+        assert not dest.exists()
+
+    @pytest.mark.asyncio
+    async def test_a_backup_with_a_hash_mismatch_fails(self, tmp_path, monkeypatch):
+        # Every file was written, but one does not match the disc's own hash.
+        def fake_run(cmd, on_line, job_id):
+            (tmp_path / "H.partial" / "BDMV").mkdir(parents=True)
+            return 0, (
+                'MSG:5079,128,1,"Backup done but 1 files failed hash check",'
+                '"Backup done but %1 files failed hash check","1"\n'
+            )
+
+        monkeypatch.setattr(MakeMKVExtractor, "_run_backup_process", staticmethod(fake_run))
+        result = await _extractor().backup_disc("disc:0", tmp_path / "H", job_id=1)
+
+        assert result.success is False
+        assert result.error_message == "Backup done but 1 files failed hash check"
+        assert not (tmp_path / "H").exists()
+
+    @pytest.mark.asyncio
+    async def test_a_read_error_makemkv_recovered_from_is_not_a_failure(
+        self, tmp_path, monkeypatch
+    ):
+        def fake_run(cmd, on_line, job_id):
+            (tmp_path / "R.partial" / "BDMV").mkdir(parents=True)
+            return 0, (
+                "MSG:2003,16777216,3,\"Error 'Scsi error' occurred while reading '/a' at "
+                "offset '0'\"\n"
+                'MSG:5070,128,0,"Backup done","Backup done"\n'
+            )
+
+        monkeypatch.setattr(MakeMKVExtractor, "_run_backup_process", staticmethod(fake_run))
+        result = await _extractor().backup_disc("disc:0", tmp_path / "R", job_id=1)
+
+        assert result.success is True
+        assert (tmp_path / "R").exists()
 
     @pytest.mark.asyncio
     async def test_progress_callback_receives_percentages(self, tmp_path, monkeypatch):

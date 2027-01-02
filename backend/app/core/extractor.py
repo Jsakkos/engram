@@ -491,6 +491,31 @@ def _last_msg_text(output: str) -> str | None:
     return last
 
 
+# "Backup done but %1 files failed hash check": files that could not be read, or that
+# do not match the disc's own hashes. MakeMKV still exits 0, so only this message tells.
+_BACKUP_INCOMPLETE_CODE = "5079"
+# "Failed to save title <file on the disc> to file <path>".
+_BACKUP_UNSAVED_FILE_RE = re.compile(r'^MSG:5003,\d+,\d+,"[^"]*","[^"]*","([^"]*)"', re.MULTILINE)
+# How many unsaved files the failure names.
+_BACKUP_UNSAVED_FILES_SHOWN = 3
+
+
+def _incomplete_backup_reason(output: str) -> str | None:
+    """MakeMKV's report that files of a backup are missing or damaged, or None."""
+    text = None
+    for line in output.splitlines():
+        if line.startswith(f"MSG:{_BACKUP_INCOMPLETE_CODE},"):
+            text = _last_msg_text(line) or "Backup done but some files failed hash check"
+    if text is None:
+        return None
+    unsaved = list(dict.fromkeys(_BACKUP_UNSAVED_FILE_RE.findall(output)))
+    if not unsaved:
+        return text
+    shown = ", ".join(unsaved[:_BACKUP_UNSAVED_FILES_SHOWN])
+    more = len(unsaved) - _BACKUP_UNSAVED_FILES_SHOWN
+    return f"{text} (not copied: {shown}{f' and {more} more' if more > 0 else ''})"
+
+
 # Robot-mode line prefixes. Anything else in a rip's output is plain text, which
 # (with stderr merged into stdout) is where a crash or library error lands.
 _ROBOT_PREFIXES = (
@@ -2132,7 +2157,8 @@ class MakeMKVExtractor:
         """Write a full decrypted copy of the disc to ``dest``.
 
         Writes to ``<dest>.partial`` and renames on success, so a killed or
-        crashed backup never leaves something that looks complete. On failure
+        crashed backup never leaves something that looks complete. A copy
+        MakeMKV reports missing or damaged files in is a failure too. On failure
         the ``.partial`` is left in place: a partial backup of a dying disc has
         salvage value, and discarding it is the user's call.
 
@@ -2218,7 +2244,10 @@ class MakeMKVExtractor:
             previous = dest.with_name(dest.name + ".partial.previous")
             if partial.exists():
                 if previous.exists():
-                    shutil.rmtree(previous)
+                    if previous.is_dir():
+                        shutil.rmtree(previous)
+                    else:
+                        previous.unlink()  # a DVD's partial is one image file
                     logger.info(
                         f"Job {safe_job}: discarding older stale partial: "
                         f"{sanitize_log_value(previous)}"
@@ -2258,8 +2287,11 @@ class MakeMKVExtractor:
                 logger.info(f"Job {safe_job}: backup cancelled by user")
                 return BackupResult(success=False, error_message="Backup cancelled by user")
 
-            if returncode != 0 or not partial.exists():
-                reason = _last_msg_text(output) or f"makemkvcon backup exited {returncode}"
+            incomplete = _incomplete_backup_reason(output)
+            if returncode != 0 or incomplete or not partial.exists():
+                reason = (
+                    incomplete or _last_msg_text(output) or f"makemkvcon backup exited {returncode}"
+                )
                 kept_note = ""
                 if partial.exists():
                     kept_note = (
@@ -2283,7 +2315,19 @@ class MakeMKVExtractor:
                         f"Our own copy is orphaned at {sanitize_log_value(partial)}."
                     )
                     return BackupResult(success=True, dest=dest, already_existed=True)
-                partial.rename(dest)
+                if partial.is_file():
+                    # MakeMKV writes a DVD's backup as one ISO file, with the
+                    # name it was given, and opens a file as an image only when
+                    # it is named .iso. A backup is a folder everywhere else
+                    # (reuse, relocation, imports), so the image goes in one,
+                    # filled before it takes the final name: a crash here never
+                    # leaves an empty folder that looks like a backup.
+                    folder = dest.with_name(dest.name + ".partial.folder")
+                    folder.mkdir(exist_ok=True)
+                    partial.rename(folder / f"{dest.name}.iso")
+                    folder.rename(dest)
+                else:
+                    partial.rename(dest)
             except OSError as e:
                 logger.error(f"Job {safe_job}: could not finalize backup: {e}", exc_info=True)
                 return BackupResult(success=False, error_message=str(e))

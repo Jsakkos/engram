@@ -608,7 +608,7 @@ class TestRerunMatching:
             calls.append(("prefetch", job.id, job.detected_title, job.detected_season))
             job_manager._matching._subtitle_ready[job.id] = asyncio.Event()
 
-        async def dispatch(jid, source_preference=None):
+        async def dispatch(jid, source_preference=None, **_kwargs):
             ready = job_manager._matching._subtitle_ready[jid]
             calls.append(("dispatch", ready is not stale and not ready.is_set()))
 
@@ -699,7 +699,7 @@ def rip_env(monkeypatch, tmp_path):
     import app.core.discdb_exporter as exporter_mod
     import app.core.sentinel as sentinel_mod
 
-    monkeypatch.setattr(sentinel_mod, "eject_disc", lambda drive_id: None)
+    monkeypatch.setattr(sentinel_mod, "eject_disc", lambda drive_id: True)
     monkeypatch.setattr(exporter_mod, "get_makemkv_log_dir", lambda job_id: tmp_path)
     monkeypatch.setattr(jm_mod.state_machine, "_on_terminal_callbacks", [])
     return tmp_path
@@ -1624,6 +1624,17 @@ class TestCreateJobForDiscDedup:
         await self._insert("DISC_B")
 
         assert len(await self._jobs_for_drive()) == 0
+
+    async def test_first_disc_right_after_boot_is_not_on_cooldown(self, monkeypatch):
+        """A drive with no job yet has no cooldown, however recently the host booted."""
+        from types import SimpleNamespace
+
+        # A stand-in for the module's `time`, so the event loop's clock is untouched.
+        monkeypatch.setattr(jm_mod, "time", SimpleNamespace(monotonic=lambda: 5.0, time=time.time))
+
+        await self._insert("DISC_A")
+
+        assert len(await self._jobs_for_drive()) == 1
 
 
 @pytest.mark.unit
