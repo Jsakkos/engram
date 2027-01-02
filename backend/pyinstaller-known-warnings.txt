@@ -28,6 +28,12 @@ scipy.special._cdflib
 # Optional/legacy sklearn internal, absent from modern versions.
 sklearn.neighbors._typedefs
 
+# scikit-learn 1.10 made heap_push an inline function in _heap.pxd, so the
+# compiled sklearn.utils._heap module no longer exists. pyinstaller-hooks-contrib
+# still names it (hook-sklearn.metrics.pairwise.py). Nothing in the 1.10 wheel
+# imports it; on 1.9.x it exists, resolves and is bundled as before.
+sklearn.utils._heap
+
 # pycparser generates these lazily at runtime; absent from a fresh install.
 pycparser.lextab
 pycparser.yacctab
