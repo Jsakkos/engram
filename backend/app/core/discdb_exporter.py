@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.episode_codes import discdb_episode_fields
 from app.core.joined_episodes import is_episode_part
+from app.core.movie_films import has_own_film
 from app.core.security import sanitize_log_value
 from app.models.app_config import AppConfig
 from app.models.disc_job import ContentType, DiscJob, DiscTitle, JobState
@@ -130,6 +131,10 @@ def _derive_title_type(
     """
     if episode_code is _UNSET:
         episode_code = title.matched_episode
+    # Another film (#1012) goes out untyped: "MainMovie" under this disc's one film id
+    # would publish it as a cut of that film.
+    if has_own_film(title):
+        return None
     # Check DiscDB mappings first
     if discdb_mappings:
         for mapping in discdb_mappings:

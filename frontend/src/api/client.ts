@@ -282,6 +282,28 @@ export interface ReviewDecisionPayload {
  * applies them all and finalizes once, which keeps bulk "mark as extra" from
  * colliding on FILE_EXISTS the way repeated single-title saves can.
  */
+/** A film other than the job's, for one title of a movie disc (#1012). */
+export interface TitleFilm {
+  title: string;
+  year: number | null;
+  tmdb_id: number | null;
+}
+
+/** Say which film a title is; `null` is the disc's own film. Moves no file. */
+export async function setTitleFilm(
+  jobId: number,
+  titleId: number,
+  film: TitleFilm | null,
+): Promise<void> {
+  const url = `/api/jobs/${jobId}/titles/${titleId}/film`;
+  if (!film) return apiFetchVoid(url, { method: 'DELETE' });
+  return apiFetchVoid(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(film),
+  });
+}
+
 /** File a movie title beside the feature as another version of it (#966). */
 export async function keepMovieVersion(
   jobId: number,

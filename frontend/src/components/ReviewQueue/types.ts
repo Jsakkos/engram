@@ -19,6 +19,8 @@ export interface MatchDetails {
     playlist_hold?: boolean;
     /** Set on a film ripped on MakeMKV's word: how many playlists it was picked over. */
     playlist_decoys?: number;
+    /** The films the disc's name lists, on each title that may be one (#1012). */
+    disc_films?: string[];
     vote_count?: number;
     target_votes?: number;
     file_cov?: number;

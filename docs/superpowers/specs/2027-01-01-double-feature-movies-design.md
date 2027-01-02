@@ -1,6 +1,6 @@
 # Two different films on one disc (#1012)
 
-Status: proposed 2027-01-01, waiting for approval. Nothing is built.
+Status: approved 2027-01-02 and built as described here.
 
 ## Problem
 
@@ -81,13 +81,14 @@ Pure logic in `app/core/double_feature.py`; the TMDB calls stay in the coordinat
 6. After the rip, hold the disc: "This disc's name lists 2 films: ... Check each title, then file them."
 
 Different counts, for example two cuts of film one plus film two: hold and name the films, no pre-fill.
+A disc where only one of the candidates was ripped is held too.
 
 ### Review
 
 Each card says which film it files as. **Different movie** opens the TMDB search used by Re-identify.
 **Same movie** undoes it.
 
-* `POST /api/jobs/{id}/titles/{title_id}/film` sets or clears the film. It moves no file.
+* `PUT /api/jobs/{id}/titles/{title_id}/film` sets the film and `DELETE` clears it. Neither moves a file.
 * A card with its own film files alone with its own button. The job stays in review, as
   Keep as version does today.
 * Select on the job's film files any other films first, then finishes the job as today. The button

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { DiscTitle } from '../../types';
-import { buildInitialSelections, mergeEditedValues, isHeldMovieExtra, isKeptMovieVersion, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, orderingSelectorHeading, renumberedFiles } from './utils';
+import { awaitsOwnFiling, discFilmCount, isFiledFilm, severalFilmsNotice, buildInitialSelections, mergeEditedValues, isHeldMovieExtra, isKeptMovieVersion, movieExtrasOnlyTitles, movieReviewNotice, movieReviewTitles, orderingSelectorHeading, renumberedFiles } from './utils';
 import type { OrderingOption, SeasonRoster } from './types';
 
 describe('mergeEditedValues', () => {
@@ -216,5 +216,46 @@ describe('movie versions kept beside the feature (#966)', () => {
         expect(movieReviewTitles(titles)).toHaveLength(1);
         expect(movieReviewNotice(titles)).toBe('nothing_selectable');
         expect(movieReviewNotice([...titles, title(2, 'matched')])).toBe('pick_version');
+    });
+});
+
+describe('a disc that holds several films (#1012)', () => {
+    const title = (id: number, state: string, fields: Partial<DiscTitle> = {}) =>
+        ({ id, state, ...fields }) as DiscTitle;
+    const milo = { film_title: "Milo's Return", film_year: 2003 };
+    const listed = { match_details: JSON.stringify({ disc_films: ['A (2001)', 'B (2003)'] }) };
+
+    it('counts the films its name lists, or the ones people set', () => {
+        expect(discFilmCount([title(1, 'matched'), title(2, 'matched')])).toBe(1);
+        expect(discFilmCount([title(1, 'matched'), title(2, 'matched', milo)])).toBe(2);
+        expect(discFilmCount([title(1, 'matched', listed), title(2, 'matched', listed)])).toBe(2);
+        expect(discFilmCount([title(1, 'matched'), title(2, 'failed', milo)])).toBe(1);
+    });
+
+    it('asks to check the films instead of picking a version', () => {
+        const titles = [title(1, 'matched', listed), title(2, 'matched', { ...listed, ...milo })];
+        expect(movieReviewNotice(titles)).toBe('several_films');
+        expect(severalFilmsNotice(titles)).toContain('LISTS 2 FILMS: A (2001), B (2003)');
+        expect(severalFilmsNotice([title(2, 'matched', milo)])).toContain('MORE THAN ONE FILM');
+    });
+
+    it('never offers to file a waiting film as an extra', () => {
+        expect(movieExtrasOnlyTitles([title(1, 'matched'), title(2, 'matched', milo)])).toEqual([]);
+        const filed = title(2, 'completed', { ...milo, organized_to: '/b.mkv' });
+        expect(movieExtrasOnlyTitles([title(1, 'matched'), filed]).map((t) => t.id)).toEqual([1]);
+    });
+
+    it('keeps a filed film listed as a record with nothing to decide', () => {
+        const filed = title(2, 'completed', { ...milo, organized_to: '/b.mkv' });
+        expect(isFiledFilm(filed)).toBe(true);
+        expect(awaitsOwnFiling(filed)).toBe(false);
+        expect(movieReviewTitles([filed])).toHaveLength(1);
+        expect(movieReviewNotice([filed])).toBe('nothing_selectable');
+    });
+
+    it('drops a film whose rip was left because the library has it, but not a failed rip', () => {
+        const reason = (r: string) => ({ ...milo, match_details: JSON.stringify({ reason: r }) });
+        expect(movieReviewTitles([title(1, 'failed', reason('Skipped: file already exists in library'))])).toEqual([]);
+        expect(movieReviewTitles([title(1, 'failed', reason('Read error'))])).toHaveLength(1);
     });
 });

@@ -109,6 +109,53 @@ export function isMakemkvPick(title: DiscTitle): boolean {
     return !!parseMatchDetails(title).playlist_decoys;
 }
 
+/** "Atlantis: Milo's Return (2003)": a title's own film (#1012), or null for the job's. */
+export function ownFilmLabel(title: Pick<DiscTitle, 'film_title' | 'film_year'>): string | null {
+    if (!title.film_title) return null;
+    return title.film_year ? `${title.film_title} (${title.film_year})` : title.film_title;
+}
+
+/** Another film on the disc that is already in the library: a record, nothing to decide. */
+export function isFiledFilm(title: DiscTitle): boolean {
+    return !!title.film_title && !!title.organized_to;
+}
+
+/** Another film still to be filed. Mirrors `awaits_own_filing` in core/movie_films.py. */
+export function awaitsOwnFiling(title: DiscTitle): boolean {
+    return (
+        !!title.film_title &&
+        !title.organized_to &&
+        title.matched_episode !== 'skip' &&
+        title.state !== 'failed' &&
+        title.state !== 'skipped'
+    );
+}
+
+/** The films on the disc as far as anyone has said: its name's list, or the job's plus the others. */
+export function discFilmCount(titles: DiscTitle[]): number {
+    const listed = titles.map((t) => parseMatchDetails(t).disc_films?.length ?? 0);
+    const others = new Set(titles.filter((t) => awaitsOwnFiling(t) || isFiledFilm(t)).map(ownFilmLabel));
+    return Math.max(1, 1 + others.size, ...listed);
+}
+
+/** The movie review's heading when the disc holds more than one film. */
+export function severalFilmsNotice(titles: DiscTitle[]): string {
+    const listed = titles.map((t) => parseMatchDetails(t).disc_films).find((f) => f?.length);
+    const what = listed
+        ? `This disc\u2019s name lists ${listed.length} films: ${listed.join(', ')}.`
+        : 'This disc holds more than one film.';
+    return `\u203a ${what} Check what each title files as, then file them.`.toUpperCase();
+}
+
+/** Another film whose rip was left alone because the library already has that film. */
+function isSkippedFilm(title: DiscTitle): boolean {
+    return (
+        !!title.film_title &&
+        title.state === 'failed' &&
+        !!parseMatchDetails(title).reason?.startsWith('Skipped:')
+    );
+}
+
 /**
  * Titles the movie review lists. Extras the "skip" policy already discarded
  * (before the rip, or after it), titles the reviewer discarded here, and titles
@@ -130,20 +177,22 @@ export function movieReviewTitles(titles: DiscTitle[]): DiscTitle[] {
             t.state !== 'skipped' &&
             !(t.is_extra && t.state === 'completed') &&
             t.matched_episode !== 'skip' &&
+            !isSkippedFilm(t) &&
             !isRemovedBySelect(t),
     );
 }
 
 /**
  * The titles "file all as extras" would file (#813): every listed title still
- * holding a rip. Mirrors the server's filter in
+ * holding a rip. None while another film waits: it is not an extra (#1012). Mirrors the server's filter in
  * `FinalizationCoordinator.file_movie_as_extras`.
  */
 export function movieExtrasOnlyTitles(titles: DiscTitle[]): DiscTitle[] {
+    if (titles.some(awaitsOwnFiling)) return [];
     return movieReviewTitles(titles).filter((t) => t.state !== 'failed' && t.state !== 'completed');
 }
 
-export type MovieReviewNotice = 'conflict' | 'nothing_selectable' | 'held_extras' | 'pick_version';
+export type MovieReviewNotice = 'conflict' | 'nothing_selectable' | 'several_films' | 'held_extras' | 'pick_version';
 
 /**
  * Which notice heads the movie review. "pick_version" is only the right ask
@@ -154,9 +203,10 @@ export function movieReviewNotice(titles: DiscTitle[]): MovieReviewNotice {
     if (titles.some((t) => t.state === 'review' && parseMatchDetails(t).error === 'file_exists')) {
         return 'conflict';
     }
-    if (!movieReviewTitles(titles).some((t) => !isHeldMovieExtra(t) && !isKeptMovieVersion(t))) {
+    if (!movieReviewTitles(titles).some((t) => !isHeldMovieExtra(t) && !isKeptMovieVersion(t) && !isFiledFilm(t))) {
         return 'nothing_selectable';
     }
+    if (discFilmCount(titles) > 1) return 'several_films';
     return titles.some(isHeldMovieExtra) ? 'held_extras' : 'pick_version';
 }
 

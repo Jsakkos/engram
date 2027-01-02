@@ -37,7 +37,7 @@ def film_for(job: DiscJob, title: DiscTitle | None) -> Film:
 
 
 def has_own_film(title: DiscTitle) -> bool:
-    return bool(title.film_title)
+    return bool(getattr(title, "film_title", None))
 
 
 def awaits_own_filing(title: DiscTitle) -> bool:

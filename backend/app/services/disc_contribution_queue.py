@@ -20,6 +20,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.episode_codes import parse_episode_code
 from app.core.joined_episodes import is_episode_part
+from app.core.movie_films import has_own_film
 from app.core.security import sanitize_log_value
 from app.models.disc_job import ContentType, DiscJob, DiscTitle, TitleState
 from app.models.fingerprint import DiscContribution
@@ -77,6 +78,11 @@ def _derive_assignment(job: DiscJob, title: DiscTitle) -> tuple[str, int | None,
     """
     if title.is_extra:
         return "extra", None, None
+
+    # Another film on the disc (#1012): the payload has one film id, and it is not
+    # this title's.
+    if has_own_film(title):
+        return "discarded", None, None
 
     # A second version of an episode or film (#966) is not sent as the item: the
     # network has no label field, so a second "episode 1" row would turn every

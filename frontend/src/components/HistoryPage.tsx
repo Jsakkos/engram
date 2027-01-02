@@ -31,6 +31,7 @@ import { SvActionButton, SvAtmosphere, SvBadge, SvBarChart, SvLabel, SvNotice, S
 import BugReportModal from "./BugReportModal";
 import { ALL_JOBS_FILTER, buildHistoryQuery, buildStatsQuery } from "./historyQuery";
 import { historyBadgeState, historyTimelineLabel } from "./historyState";
+import { ownFilmLabel } from "./ReviewQueue/utils";
 import {
   formatBytesScaled,
   formatDateTime,
@@ -57,6 +58,7 @@ interface HistoryJob {
   created_at: string | null;
   completed_at: string | null;
   cleared_at: string | null;
+  other_films?: string[];
 }
 
 interface JobDetailTitle {
@@ -76,6 +78,8 @@ interface JobDetailTitle {
   organized_from: string | null;
   organized_to: string | null;
   is_extra: boolean;
+  film_title?: string | null;
+  film_year?: number | null;
 }
 
 interface JobDetail {
@@ -794,8 +798,13 @@ function JobDetailPanel({
                         )}
                       </div>
                     </div>
-                    {(t.matched_episode || t.edition || t.is_extra) && (
+                    {(t.matched_episode || t.edition || t.is_extra || t.film_title) && (
                       <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        {t.film_title && (
+                          <span style={{ fontFamily: sv.mono, fontSize: 10, color: sv.magenta }}>
+                            {ownFilmLabel(t)}
+                          </span>
+                        )}
                         {t.matched_episode && (
                           <span style={{ fontFamily: sv.mono, fontSize: 10, color: sv.cyan }}>
                             {t.matched_episode}
@@ -1434,7 +1443,14 @@ export default function HistoryPage() {
                       }}
                     >
                       <td style={{ padding: "12px 16px" }}>
-                        <div style={{ color: sv.ink }}>{job.detected_title || job.volume_label}</div>
+                        <div style={{ color: sv.ink }}>
+                          {job.detected_title || job.volume_label}
+                          {!!job.other_films?.length && (
+                            <span style={{ color: sv.magenta }} title={job.other_films.join(", ")}>
+                              {` + ${job.other_films.length} more film${job.other_films.length === 1 ? "" : "s"}`}
+                            </span>
+                          )}
+                        </div>
                         {job.detected_title && (
                           <div style={{ fontSize: 10, color: sv.inkDim, marginTop: 2 }}>{job.volume_label}</div>
                         )}

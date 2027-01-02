@@ -54,7 +54,7 @@ from app.core.media_formats import (
     media_type_for,
     rglob_media,
 )
-from app.core.movie_films import Film
+from app.core.movie_films import Film, other_film_names
 from app.core.restarter import (
     RESTART_REQUIRED_FIELDS,
     changed_restart_fields,
@@ -249,6 +249,8 @@ class HistoryJobResponse(BaseModel):
     created_at: str | None = None
     completed_at: str | None = None
     cleared_at: str | None = None
+    # The disc's other films, when it holds more than one (#1012).
+    other_films: list[str] = []
 
 
 class JobDetailResponse(BaseModel):
@@ -570,17 +572,20 @@ def _history_search_clause(q: str):
     """Case-insensitive substring match across the text a user would search by.
 
     Covers the volume label, detected and TMDB titles, the failure text, and
-    any title's matched episode code. ``%``, ``_`` and the escape character are
+    any title's matched episode code or own film (#1012). ``%``, ``_`` and the escape character are
     escaped so a query like ``100%`` is literal, not a wildcard.
     """
     escaped = q.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
     escaped = escaped.replace("%", _LIKE_ESCAPE + "%").replace("_", _LIKE_ESCAPE + "_")
     pattern = f"%{escaped}%"
-    episode_hit = (
+    title_hit = (
         select(DiscTitle.id)
         .where(
             DiscTitle.job_id == DiscJob.id,
-            DiscTitle.matched_episode.ilike(pattern, escape=_LIKE_ESCAPE),
+            or_(
+                DiscTitle.matched_episode.ilike(pattern, escape=_LIKE_ESCAPE),
+                DiscTitle.film_title.ilike(pattern, escape=_LIKE_ESCAPE),
+            ),
         )
         .exists()
     )
@@ -589,7 +594,7 @@ def _history_search_clause(q: str):
         DiscJob.detected_title.ilike(pattern, escape=_LIKE_ESCAPE),
         DiscJob.tmdb_name.ilike(pattern, escape=_LIKE_ESCAPE),
         DiscJob.error_message.ilike(pattern, escape=_LIKE_ESCAPE),
-        episode_hit,
+        title_hit,
     )
 
 
@@ -650,7 +655,18 @@ async def get_job_history(
     result = await session.execute(query)
     jobs = result.scalars().all()
 
-    return [_history_job_dict(j) for j in jobs]
+    films: dict[int, list[DiscTitle]] = {}
+    other_films = await session.execute(
+        select(DiscTitle).where(
+            DiscTitle.job_id.in_([j.id for j in jobs]), DiscTitle.film_title.isnot(None)
+        )
+    )
+    for title in other_films.scalars():
+        films.setdefault(title.job_id, []).append(title)
+
+    return [
+        _history_job_dict(j) | {"other_films": other_film_names(films.get(j.id, []))} for j in jobs
+    ]
 
 
 @router.get("/jobs/stats", response_model=StatsResponse)
