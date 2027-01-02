@@ -695,10 +695,28 @@ def _movie_library_root(library_path: Path | None) -> tuple[Path | None, str | N
     return library_path, None
 
 
-def _move_extras(extras: list[Path], extras_dir: Path) -> dict[str, Path]:
-    """Move ``extras`` into ``extras_dir`` as ``Extra N``, returning name -> destination.
+def _enabled_extra_names(cfg, names: dict[Path, str] | None) -> dict[Path, str]:
+    """``names`` when the user wants extras named after them (#1010), else none."""
+    return names if names and getattr(cfg, "keep_extra_names", False) else {}
 
-    Numbering continues past extras already in the folder, so a second disc of
+
+def _free_extra_path(extras_dir: Path, name: str, suffix: str) -> Path:
+    """``name`` in ``extras_dir``, or ``name (2)``, ``(3)``... when it is taken."""
+    dest = extras_dir / f"{name}{suffix}"
+    n = 2
+    while _existing_media(dest) is not None:
+        dest = extras_dir / f"{name} ({n}){suffix}"
+        n += 1
+    return dest
+
+
+def _move_extras(
+    extras: list[Path], extras_dir: Path, names: dict[Path, str] | None = None
+) -> dict[str, Path]:
+    """Move ``extras`` into ``extras_dir``, returning name -> destination.
+
+    An extra listed in ``names`` is filed under that name, every other one as
+    ``Extra N``. Numbering continues past extras already in the folder, so a second disc of
     the same movie (or a bonus disc) adds to them instead of overwriting them:
     ``move_media_file`` replaces whatever sits at its destination.
     """
@@ -706,13 +724,18 @@ def _move_extras(extras: list[Path], extras_dir: Path) -> dict[str, Path]:
     mapping: dict[str, Path] = {}
     i = 1
     for extra in extras:
-        while _existing_media(extras_dir / f"Extra {i}{library_suffix(extra)}") is not None:
+        suffix = library_suffix(extra)
+        name = (names or {}).get(extra)
+        if name:
+            extra_dest = _free_extra_path(extras_dir, name, suffix)
+        else:
+            while _existing_media(extras_dir / f"Extra {i}{suffix}") is not None:
+                i += 1
+            extra_dest = extras_dir / f"Extra {i}{suffix}"
             i += 1
-        extra_dest = extras_dir / f"Extra {i}{library_suffix(extra)}"
         logger.info(f"Moving extra: {extra.name} -> {extra_dest}")
         move_media_file(extra, extra_dest)
         mapping[extra.name] = extra_dest
-        i += 1
     return mapping
 
 
@@ -724,12 +747,14 @@ def organize_movie_extras(
     *,
     tmdb_id: str | int | None = None,
     already_clean: bool = False,
+    extra_names: dict[Path, str] | None = None,
 ) -> dict:
     """File every one of ``files`` under the movie's ``Extras/``, with no feature.
 
     For a disc that carries only bonus content for a movie (#813): the folder is
     named exactly as ``organize_movie`` names it, so the extras land beside the
-    film whether or not it is in the library yet.
+    film whether or not it is in the library yet. ``extra_names`` is as in
+    ``organize_movie``.
 
     Returns:
         dict with 'success', 'extras_dir', 'moved', 'error' keys. 'moved' maps each
@@ -744,14 +769,14 @@ def organize_movie_extras(
         return {"success": False, "extras_dir": None, "moved": {}, "error": error}
 
     clean_name = movie_name if already_clean else clean_movie_name(movie_name)
-    folder_name = format_movie_folder(
-        get_config_sync().naming_movie_format, clean_name, year, tmdb_id
-    )
+    cfg = get_config_sync()
+    folder_name = format_movie_folder(cfg.naming_movie_format, clean_name, year, tmdb_id)
+    names = _enabled_extra_names(cfg, extra_names)
     extras_dir = library_path / folder_name / "Extras"
     moved: dict[str, Path] = {}
     try:
         for f in files:
-            moved[str(f)] = _move_extras([f], extras_dir)[f.name]
+            moved[str(f)] = _move_extras([f], extras_dir, names)[f.name]
     except Exception as e:
         logger.exception("Error filing movie extras")
         return {"success": False, "extras_dir": extras_dir, "moved": moved, "error": str(e)}
@@ -770,6 +795,7 @@ def organize_movie(
     edition: str | None = None,
     already_clean: bool = False,
     extra_files: list[Path] | None = None,
+    extra_names: dict[Path, str] | None = None,
 ) -> dict:
     """Organize a ripped movie into the library.
 
@@ -794,6 +820,8 @@ def organize_movie(
             and may hold MKVs the job never scanned; sweeping those into Extras/
             would move files nobody asked Engram to touch (#676). ``None`` keeps
             the folder scan, which is right for Engram's own staging directory.
+        extra_names: Descriptive names by source file (``extra_names_by_file``), used
+            instead of ``Extra N`` when the ``keep_extra_names`` setting is on (#1010).
 
     Returns:
         dict with 'success', 'main_file', 'extras', 'extras_mapping', 'error' keys
@@ -888,7 +916,9 @@ def organize_movie(
             else:
                 extras = [f for f in extra_files if f != main_file and f.exists()]
             if extras:
-                extras_mapping = _move_extras(extras, dest_dir / "Extras")
+                extras_mapping = _move_extras(
+                    extras, dest_dir / "Extras", _enabled_extra_names(cfg, extra_names)
+                )
         moved_extras = list(extras_mapping.values())
 
         # Clean up empty staging directory
@@ -998,6 +1028,7 @@ class MovieOrganizer:
         already_clean: bool = False,
         conflict_resolution: str = "ask",
         move_extras: bool = True,
+        extra_names: dict[Path, str] | None = None,
     ) -> dict:
         """Organize a movie from staging to library.
 
@@ -1013,6 +1044,7 @@ class MovieOrganizer:
             tmdb_id=tmdb_id,
             edition=edition,
             already_clean=already_clean,
+            extra_names=extra_names,
         )
 
 
@@ -1216,6 +1248,7 @@ def organize_tv_extras(
     *,
     year: int | None = None,
     tmdb_id: str | None = None,
+    extra_name: str | None = None,
 ) -> dict:
     """Organize a ripped TV extra/bonus content into the library Extras folder.
 
@@ -1231,6 +1264,9 @@ def organize_tv_extras(
             Only affects the folder when ``naming_tv_show_format`` includes ``{year}``.
         tmdb_id: Show's TMDB id for show-folder disambiguation. Only affects the folder
             when ``naming_tv_show_format`` includes ``{tmdb_id}``.
+        extra_name: Descriptive name for this extra (``extra_name_for``), used when the
+            ``keep_extra_names`` setting is on (#1010). When it is taken, the disc and
+            title number are added, so a second disc's extra is kept beside the first.
 
     Returns:
         dict with 'success', 'final_path', 'error' keys
@@ -1260,15 +1296,18 @@ def organize_tv_extras(
     season_folder = format_season_folder(cfg.naming_season_format, season)
 
     suffix = library_suffix(source_file)
-    if title_index is not None:
-        extra_name = f"{clean_show} Disc {disc_number} Extra t{title_index:02d}{suffix}"
-    else:
-        extra_name = f"{clean_show} Disc {disc_number} Extra {extra_index}{suffix}"
+    number = f"t{title_index:02d}" if title_index is not None else str(extra_index)
 
     # Build destination path
     library_path = Path(library_path)
     dest_dir = library_path / show_folder / season_folder / "Extras"
-    dest_file = dest_dir / extra_name
+    if extra_name and getattr(cfg, "keep_extra_names", False):
+        dest_file = dest_dir / f"{extra_name}{suffix}"
+        taken = _existing_media(dest_file)
+        if taken is not None and taken != source_file:
+            dest_file = dest_dir / f"{extra_name} (Disc {disc_number} {number}){suffix}"
+    else:
+        dest_file = dest_dir / f"{clean_show} Disc {disc_number} Extra {number}{suffix}"
 
     logger.info(f"Organizing TV extra: {source_file.name} -> {dest_file}")
 

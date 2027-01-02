@@ -20,6 +20,7 @@ from app.core.episode_codes import (
     normalize_episode_code,
 )
 from app.core.errors import OrganizationError
+from app.core.extra_names import extra_name_for, extra_names_by_file
 from app.core.joined_episodes import is_episode_part
 from app.core.languages import language_name
 from app.core.organizer import check_library_writable
@@ -1558,6 +1559,7 @@ class FinalizationCoordinator:
                     "match_details": t.match_details,
                     "conflict_resolution": t.conflict_resolution,
                     "variant": t.edition,
+                    "extra_name": extra_name_for(job, t),
                 }
                 for t in titles
                 if t.state == TitleState.MATCHED and t.matched_episode
@@ -1653,6 +1655,7 @@ class FinalizationCoordinator:
                     title_index=cap["title_index"],
                     tmdb_id=_tmdb_id_str,
                     year=_tmdb_year,
+                    extra_name=cap["extra_name"],
                 )
             elif _lib_path:
                 org_result = await asyncio.to_thread(
@@ -2050,6 +2053,17 @@ class FinalizationCoordinator:
                         _already_clean = bool(job.tmdb_name) and final_title == job.tmdb_name
                         _conflict = await _movie_conflict_strategy(title.conflict_resolution)
 
+                        # Every title, not just kept_extras: answering a library
+                        # conflict leaves the extras to the organizer's folder scan.
+                        _extra_names = extra_names_by_file(
+                            job,
+                            (
+                                await session.execute(
+                                    select(DiscTitle).where(DiscTitle.job_id == job_id)
+                                )
+                            ).scalars(),
+                        )
+
                         _lib_path = _library_path_for_job(job, "movie")
                         if _lib_path or _is_import:
                             # For an import the kept unselected files sit beside the
@@ -2070,6 +2084,7 @@ class FinalizationCoordinator:
                                     if _is_import
                                     else None
                                 ),
+                                extra_names=_extra_names,
                             )
                         else:
                             org_result = await asyncio.to_thread(
@@ -2082,6 +2097,7 @@ class FinalizationCoordinator:
                                 edition=_edition,
                                 already_clean=_already_clean,
                                 conflict_resolution=_conflict,
+                                extra_names=_extra_names,
                             )
 
                         if org_result.get("skipped"):
@@ -2349,6 +2365,7 @@ class FinalizationCoordinator:
                     _lib_path,
                     tmdb_id=_tmdb_id,
                     already_clean=_already_clean,
+                    extra_names=extra_names_by_file(job, titles),
                 )
             except Exception as e:
                 # Anything outside the organizer's own guarded move (reading the
@@ -2592,6 +2609,7 @@ class FinalizationCoordinator:
                             title_index=disc_title.title_index,
                             tmdb_id=_tmdb_id_str,
                             year=_tmdb_year,
+                            extra_name=extra_name_for(job, disc_title),
                         )
                         extra_index += 1
                     else:
@@ -2846,6 +2864,7 @@ class FinalizationCoordinator:
                         title_index=disc_title.title_index,
                         tmdb_id=_tmdb_id_str,
                         year=_tmdb_year,
+                        extra_name=extra_name_for(job, disc_title),
                     )
                     extra_index += 1
                 else:

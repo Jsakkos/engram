@@ -6,6 +6,7 @@ that carries only bonus content, longest title ~47 min against a ~152 min film.
 
 import asyncio
 import importlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -367,6 +368,10 @@ class TestNoFeatureOnDisc:
             assert not any(t.is_extra for t in await _titles(ids))
 
 
+async def _not_held(*_args) -> bool:
+    return False
+
+
 def _library_cfg(library: Path):
     return patch(
         "app.services.config_service.get_config_sync",
@@ -458,6 +463,65 @@ class TestFileMovieAsExtras:
         job = await _job(job_id)
         assert job.state == JobState.COMPLETED
         assert job.final_path == str(extras_dir)
+
+    @pytest.mark.parametrize("path", ["rip_end", "rip_end_again", "select", "all_as_extras"])
+    async def test_extras_are_filed_under_their_discdb_names(
+        self,
+        tmp_path,
+        monkeypatch,
+        cfg,
+        path,
+        job_manager_module,  # noqa: F811
+    ):
+        """#1010: every path that files a movie's extras honours ``keep_extra_names``."""
+        in_review = path in ("select", "all_as_extras")
+        # A second pass finds the extra already deselected by the first one.
+        selected = path != "rip_end_again"
+        job_id, ids = await _seed(
+            tmp_path,
+            state=JobState.REVIEW_NEEDED if in_review else JobState.RIPPING,
+            specs=[
+                (0, 120.0, 3000, TitleState.MATCHED, False, True),
+                (
+                    4,
+                    10.0,
+                    200,
+                    TitleState.REVIEW if in_review else TitleState.MATCHED,
+                    True,
+                    selected,
+                ),
+            ],
+        )
+        async with _unit_session_factory() as session:
+            job = await session.get(DiscJob, job_id)
+            job.discdb_mappings_json = json.dumps(
+                [
+                    {"index": 0, "title_type": "MainMovie", "episode_title": "The Dark Knight"},
+                    {"index": 4, "title_type": "Extra", "episode_title": "Gotham: Uncovered"},
+                ]
+            )
+            session.add(job)
+            await session.commit()
+        library = tmp_path / "lib"
+
+        with _library_cfg(library) as get_sync:
+            get_sync.return_value.keep_extra_names = True
+            if not in_review:
+                manager = job_manager_module.job_manager
+                monkeypatch.setattr(manager, "_resolve_multi_title_movie", _not_held)
+                await manager._finalize_ripped_movie(job_id, tmp_path, "LABEL", "The Dark Knight")
+            elif path == "select":
+                await _make_coord().apply_review(job_id, ids[0])
+            else:
+                await _make_coord().file_movie_as_extras(job_id)
+
+        extras_dir = library / "The Dark Knight (2008)" / "Extras"
+        names = {p.name for p in extras_dir.iterdir()}
+        # TheDiscDB calls title 0 the movie, so its title is not an extra's name.
+        assert names == {"Gotham Uncovered.mkv"} | (
+            {"Extra 1.mkv"} if path == "all_as_extras" else set()
+        )
+        assert (await _titles(ids))[1].organized_to == str(extras_dir / "Gotham Uncovered.mkv")
 
     async def test_refused_outside_review(self, tmp_path, cfg):
         job_id, _ = await _seed(

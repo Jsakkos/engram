@@ -35,6 +35,7 @@ from app.core.backup_paths import (
 )
 from app.core.disc_source import DiscSource, resolve_disc_index
 from app.core.episode_codes import parse_episode_code
+from app.core.extra_names import extra_name_for, extra_names_by_file
 from app.core.extractor import (
     RIP_LOG_HINT,
     STALL_FAILURE_REASON,
@@ -2931,6 +2932,7 @@ class JobManager:
                     title_index=title.title_index,
                     year=job.tmdb_year,
                     tmdb_id=tmdb_id,
+                    extra_name=extra_name_for(job, title),
                 )
                 if not result.get("success"):
                     raise ValueError(result.get("error") or "Organize failed")
@@ -4816,7 +4818,8 @@ class JobManager:
             titles_result = await session.execute(
                 select(DiscTitle).where(DiscTitle.job_id == job_id)
             )
-            ripped_titles = [t for t in titles_result.scalars().all() if t.is_selected]
+            all_titles = titles_result.scalars().all()
+            ripped_titles = [t for t in all_titles if t.is_selected]
 
             if len(ripped_titles) > 1:
                 sent_to_review = await self._resolve_multi_title_movie(
@@ -4882,6 +4885,8 @@ class JobManager:
                     for t in ripped_titles
                     if t.output_filename and t is not _selected
                 ]
+            # Every title: the folder scan also files extras an earlier pass deselected.
+            _extra_names = extra_names_by_file(job, all_titles)
             await session.commit()
 
         await ws_manager.broadcast_job_update(job_id, JobState.ORGANIZING.value)
@@ -4898,6 +4903,7 @@ class JobManager:
                 already_clean=_already_clean,
                 conflict_resolution=_conflict,
                 move_extras=_move_extras,
+                extra_names=_extra_names,
             )
         else:
             organize_result = await asyncio.to_thread(
@@ -4907,6 +4913,7 @@ class JobManager:
                 _tmdb_year,
                 _lib_path,
                 move_extras=_move_extras,
+                extra_names=_extra_names,
                 conflict_resolution=_conflict,
                 tmdb_id=_tmdb_id,
                 edition=_edition,

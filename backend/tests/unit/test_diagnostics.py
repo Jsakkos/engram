@@ -97,6 +97,7 @@ class TestBugReport:
                 max_concurrent_matches=cfg.max_concurrent_matches,
                 conflict_resolution_default=cfg.conflict_resolution_default,
                 extras_policy=cfg.extras_policy,
+                keep_extra_names=cfg.keep_extra_names,
                 always_review=cfg.always_review,
                 discdb_enabled=cfg.discdb_enabled,
                 makemkv_min_title_length=cfg.makemkv_min_title_length,

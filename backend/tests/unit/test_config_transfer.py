@@ -115,6 +115,7 @@ async def test_round_trip_restores_non_secret_settings(tmp_path):
         "library_tv_path": str(tv),
         "staging_path": str(staging),
         "extras_policy": "skip",
+        "keep_extra_names": True,
         "always_review": True,
         "naming_tv_show_format": "{show} ({year})",
         "discord_notify_ripped": True,
