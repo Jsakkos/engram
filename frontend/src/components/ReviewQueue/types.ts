@@ -74,6 +74,8 @@ export interface OrderingOption {
     diverges: boolean;
     /** Canonical "SxxExx" -> projected "SxxExx" for the season's episodes. */
     projection: Record<string, string>;
+    /** Canonical "SxxExx" -> the TMDB group entry it was renumbered by ("Volume 4 (DVD)"). */
+    projection_groups?: Record<string, string>;
 }
 
 /** Response shape of the season-roster endpoint. */
@@ -88,6 +90,8 @@ export interface SeasonRoster {
     ordering_diverges?: boolean;
     current_ordering?: string;
     ordering_options?: OrderingOption[];
+    /** Titles the organizer keeps on their own number whatever the ordering. */
+    ordering_exempt_title_ids?: number[];
     /** Total seasons for the show — populated while the season picker is in play (#370). */
     season_count?: number | null;
     /** Which catalogue the roster came from; "tvdb" requires the attribution link. */

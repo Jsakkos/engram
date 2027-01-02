@@ -6,6 +6,7 @@ job's titles: assigned / duplicate / missing (gap within the covered range) /
 off (outside the disc's range). Powers the review-redesign roster strip.
 """
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -13,7 +14,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.database import get_session
 from app.main import app
-from app.models import AppConfig, DiscJob, DiscTitle
+from app.models import AppConfig, DiscJob, DiscTitle, ShowOrderingPreference
 from app.models.disc_job import ContentType, JobState, TitleState
 from tests.unit.conftest import _unit_session_factory
 
@@ -342,6 +343,33 @@ class TestSeasonRoster:
         assert data["ordering_diverges"] is True
         dvd = next(o for o in data["ordering_options"] if o["ordering"] == "dvd")
         assert dvd["projection"]["S03E02"] == "S03E05"
+
+    async def test_roster_reports_what_the_organizer_will_do(self, client, monkeypatch):
+        """#1008: the preview covers every matched season, and names the titles
+        whose numbering the organizer refuses to project."""
+        from tests.fixtures.volume_dvd_group import patch_tmdb
+
+        await _seed_config()
+        # Episodes outside the roster's season are renumbered on disk all the same.
+        job = await _seed_tv_job(detected_season=1)
+        await _seed_title(job.id, 0, "S03E13")
+        exempt = await _seed_title(job.id, 1, "S03E14")
+        async with _unit_session_factory() as session:
+            title = await session.get(DiscTitle, exempt.id)
+            title.match_details = json.dumps({"reference_count": 13, "roster_size": 38})
+            session.add(ShowOrderingPreference(tmdb_id=job.tmdb_id, ordering="dvd"))
+            await session.commit()
+        patch_tmdb(monkeypatch)
+
+        with patch("app.matcher.tmdb_client.fetch_season_episodes", return_value=_FAKE_EPISODES):
+            response = await client.get(f"/api/jobs/{job.id}/season-roster")
+
+        data = response.json()
+        dvd = next(o for o in data["ordering_options"] if o["ordering"] == "dvd")
+        assert dvd["diverges"] is True
+        assert dvd["projection"]["S03E13"] == "S04E01"
+        assert dvd["projection_groups"]["S03E13"] == "Volume 4 (DVD)"
+        assert data["ordering_exempt_title_ids"] == [exempt.id]
 
 
 async def _title_id(job_id: int, index: int) -> int:

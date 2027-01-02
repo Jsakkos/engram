@@ -38,6 +38,14 @@ Release builds include a TheTVDB key. Docker and source installs can set the `TV
 - **Switching by hand.** Any TV disc in review shows an **Episode ordering** selector with a **TheTVDB** option while a key is configured, whether or not a difference was detected. Choosing it fetches TheTVDB-numbered subtitles and re-matches the disc, without re-ripping. Later discs of the show start in TheTVDB numbering.
 - **Identify the show first.** The switch needs the show's TMDB entry. If you correct a disc's identity, pick the series from the search results; typing only the name works too, and Engram then looks the name up as the type you chose (TV or movie).
 
+## DVD Episode Ordering
+
+**Episode Ordering** in Settings decides how TV files are numbered. **Aired Order** is the default. **DVD Order** uses TMDB's DVD numbering for the show where it has one. It only changes file names: matching and History keep the aired numbers, so History can list a track as `S01E11` beside a file named `S01E01`.
+
+- **Shows sold by volume.** TMDB sometimes lists a show's DVDs by retail volume instead of season. For *Teenage Mutant Ninja Turtles* (1987), "Volume 4" is the middle of season 3, and DVD numbering would file `S03E13` as `S04E01`. The global setting skips such shows and keeps aired order.
+- **Per show.** Picking **DVD Order** for a show on its review page always applies, volumes included, which suits a media server set to the same TMDB ordering. The choice is remembered for the show.
+- **Before you organize.** The review page lists every track whose file will get a different number, and the TMDB group behind it.
+
 ## Environment Variables
 
 An optional `backend/.env` file can override server-level defaults. These settings are **not** managed through the Config Wizard -- they control the server itself.

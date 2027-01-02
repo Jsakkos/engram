@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- With **Episode Ordering** set to DVD Order, shows whose DVDs TMDB lists by volume are no longer filed with the volume as the season. *Teenage Mutant Ninja Turtles* (1987) S03E13 went to `Season 04` as S04E01, because "Volume 4" starts there. The global setting now keeps aired order for such shows, so new rips of them are numbered differently than before; pick DVD Order for the show in review to keep numbering by volume. Files already in the library are not moved. The review page now also lists every track the chosen ordering will file under another number, and the TMDB group responsible (#1008).
+
 ## [0.49.0] - 2026-12-29
 
 _Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._

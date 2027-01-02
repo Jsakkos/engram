@@ -2109,8 +2109,10 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                             <span className="form-hint">
                                 How TV episodes are numbered in filenames. DVD order uses the disc
                                 release's numbering (e.g. Firefly) when a show provides it, falling back
-                                to aired order otherwise. This only affects new rips' filenames — matching,
-                                history, and the fingerprint network always use canonical aired numbering.
+                                to aired order otherwise. Shows whose DVDs TMDB lists by volume rather than
+                                season stay in aired order unless you pick DVD order for them in review.
+                                This only affects new rips' filenames; matching, history, and the
+                                fingerprint network always use canonical aired numbering.
                                 Individual shows can be overridden during review.
                             </span>
                         </div>
