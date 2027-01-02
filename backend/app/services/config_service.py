@@ -200,6 +200,19 @@ SECRET_FIELDS = frozenset(
 )
 
 
+def opensubtitles_credentials(config) -> tuple[str, str, str]:
+    """``(api_key, username, password)`` exactly as the OpenSubtitles login sends them.
+
+    The key and username are stripped (copy-paste whitespace, #1006); whitespace
+    in a password can be real. Two configs log in the same way when these match.
+    """
+    return (
+        (getattr(config, "opensubtitles_api_key", None) or "").strip(),
+        (getattr(config, "opensubtitles_username", None) or "").strip(),
+        getattr(config, "opensubtitles_password", None) or "",
+    )
+
+
 async def update_config(**kwargs) -> AppConfig:
     """Update configuration with provided values.
 
@@ -216,6 +229,8 @@ async def update_config(**kwargs) -> AppConfig:
         if config is None:
             config = AppConfig()
             session.add(config)
+
+        previous_os_credentials = opensubtitles_credentials(config)
 
         # Update provided fields
         # Special handling for sensitive fields: don't overwrite with empty strings.
@@ -267,15 +282,13 @@ async def update_config(**kwargs) -> AppConfig:
         if (kwargs.get("tvdb_api_key") or "").strip():
             _reset_tvdb_token()
 
-        # Updated OpenSubtitles credentials must clear any cached token or sticky
+        # Changed OpenSubtitles credentials must clear any cached token or sticky
         # login failure so the next job tries the new credentials immediately (#1006).
-        if (
-            (kwargs.get("opensubtitles_api_key") or "").strip()
-            or "opensubtitles_username" in kwargs
-            and kwargs["opensubtitles_username"] is not None
-            or (kwargs.get("opensubtitles_password") or "").strip()
-        ):
-            _reset_opensubtitles_client()
+        # Compared by value: the Settings form resends the username on every save,
+        # and a needless reset costs a login and forgets a spent-quota lockout.
+        # In a thread because the reset waits for a login in progress to finish.
+        if opensubtitles_credentials(config) != previous_os_credentials:
+            await asyncio.to_thread(_reset_opensubtitles_client)
 
         # Bridge a changed MakeMKV key into MakeMKV's own settings.conf so
         # makemkvcon picks it up — Engram's config DB and MakeMKV's settings

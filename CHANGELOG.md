@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A refused OpenSubtitles login now says why. Engram quotes OpenSubtitles' own message (for example, that it wants your username and not your email address) instead of a bare "400 Bad Request", and no longer repeats a login that cannot succeed. Spaces pasted around the API key or username are ignored, and corrected credentials are used right away, without restarting Engram. Settings now says that the API key, username and password are all needed: with any of them missing, Engram skips OpenSubtitles downloads (#1006).
+
 ## [0.49.0] - 2026-12-29
 
 _Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._

@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from loguru import logger
@@ -108,6 +108,9 @@ class _OSState:
     retry_at: float | None = None
     last_quota: dict | None = None
     last_logged_remaining: int | None = None
+    # The (key, username, password) the client or failure above belongs to; None
+    # when no login was attempted. Out of repr so it can never reach a log.
+    credentials: tuple[str, str, str] | None = field(default=None, repr=False)
 
 
 _OS = _OSState()
@@ -247,13 +250,21 @@ def reset_os_client() -> None:
     Engram is restarted (#1006).
     """
     with _OS_LOGIN_LOCK:
-        _OS.client = None
-        _OS.login_time = 0.0
-        _OS.failed = False
-        _OS.failure_reason = None
-        _OS.retry_at = None
-        _OS.last_quota = None
-        _OS.last_logged_remaining = None
+        _clear_os_state()
+
+
+def _clear_os_state() -> None:
+    """Forget the client, failure and quota. The caller holds ``_OS_LOGIN_LOCK``."""
+    _OS.client = None
+    _OS.login_time = 0.0
+    _OS.failed = False
+    _OS.failure_reason = None
+    _OS.retry_at = None
+    _OS.last_quota = None
+    _OS.last_logged_remaining = None
+    # Last: the lock-free fast path reads it before the client, so it can never
+    # pair these credentials with a client that belonged to other ones.
+    _OS.credentials = None
 
 
 def _mark_os_failed(reason: str, *, retry_after: float | None = None) -> None:
@@ -298,17 +309,32 @@ def _os_client_and_reason(config) -> tuple[object | None, str | None]:
     resulting client on the second check. The reason is taken under the same
     lock that sets it, so a concurrent job recording or expiring a failure
     cannot hand this caller a reason that doesn't match its None.
+
+    The cached client or failure only applies to the credentials it came from. A
+    job reads its config long before it logs in here, so ``reset_os_client`` alone
+    cannot stop one that started before a Settings change from logging in with the
+    old credentials afterwards; its result must not be used for the new ones.
     """
+    from app.services.config_service import opensubtitles_credentials
+
+    credentials = opensubtitles_credentials(config)
+
     # Fast path (no lock): a logged-in client with a fresh token. A failure goes
     # through the lock so its reason is read consistently.
+    # Each field is read once, since a reset can clear them at any point.
+    same_credentials = _OS.credentials in (None, credentials)
+    client = _OS.client
     if (
-        not _OS.failed
-        and _OS.client is not None
+        same_credentials
+        and not _OS.failed
+        and client is not None
         and (time.monotonic() - _OS.login_time) < _OS_TOKEN_MAX_AGE
     ):
-        return _OS.client, None
+        return client, None
 
     with _OS_LOGIN_LOCK:
+        if _OS.credentials not in (None, credentials):
+            _clear_os_state()
         # Double-check after acquiring the lock — another thread may have
         # completed the login (or flipped `failed`) while we were waiting.
         if _os_disabled():
@@ -316,6 +342,7 @@ def _os_client_and_reason(config) -> tuple[object | None, str | None]:
         if _OS.client is not None and (time.monotonic() - _OS.login_time) < _OS_TOKEN_MAX_AGE:
             return _OS.client, None
 
+        _OS.credentials = credentials
         try:
             from opensubtitlescom import OpenSubtitles as _OSApi
         except ImportError:

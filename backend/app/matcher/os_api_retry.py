@@ -106,17 +106,17 @@ def _http_status_code(exc: BaseException) -> int | None:
 
 
 def is_non_retryable_client_error(exc: BaseException) -> bool:
-    """True for permanent 4xx client/auth/quota errors (everything except 429).
+    """True for permanent 4xx client/auth/quota errors (everything except 408 and 429).
 
     HTTP 400 (e.g. email passed as username on ``/login``), 401 (bad
     credentials), 403 (bad API key), 404, 406 (dead ``file_id`` or exhausted
     daily quota), and 422 will never succeed on retry. Retrying them wastes
     ~35s of exponential backoff and burns the strict 1 req/s ``/login`` rate
-    limit (#1006). HTTP 429 (rate limit), 5xx, and transport errors without an
-    HTTP status remain retryable.
+    limit (#1006). HTTP 408 (request timeout), 429 (rate limit), 5xx, and
+    transport errors without an HTTP status remain retryable.
     """
     status = _http_status_code(exc)
-    return status is not None and 400 <= status < 500 and status != 429
+    return status is not None and 400 <= status < 500 and status not in (408, 429)
 
 
 def _api_error_message(exc: BaseException) -> str | None:
@@ -225,7 +225,7 @@ def os_api_call(
             return callable_(*args, **kwargs)
         except _RETRYABLE_EXCEPTIONS as exc:
             if is_invalid_file_id_error(exc) or is_non_retryable_client_error(exc):
-                # Permanent client/auth/upload error (4xx except 429):
+                # Permanent client/auth/upload error (4xx except 408/429):
                 # retrying only adds latency and burns the /login rate limit.
                 raise
             retry_after = _parse_retry_after(exc)

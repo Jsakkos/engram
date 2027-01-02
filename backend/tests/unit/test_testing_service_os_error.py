@@ -222,3 +222,41 @@ class TestOsFailureExpiry:
         good_client.user_downloads_remaining = 20
         mock_os_api.return_value = good_client
         assert ts._get_os_client(self._config()) is good_client
+
+    @patch("opensubtitlescom.OpenSubtitles")
+    def test_stale_job_failure_does_not_block_new_credentials(self, mock_os_api):
+        """A job reads its config long before it logs in, so it can log in with the
+        old credentials after the reset. Its failure must not stick to the new ones."""
+        old, new = self._config(), self._config()
+        new.opensubtitles_username = "corrected-user"
+        ts.reset_os_client()
+        with patch.object(ts, "os_api_call", side_effect=Exception("400 Bad Request")):
+            assert ts._os_client_and_reason(old)[0] is None
+            # The same credentials stay disabled: no repeated failing logins.
+            assert ts._os_client_and_reason(old)[1] == "login failed: 400 Bad Request"
+
+        good_client = Mock()
+        good_client.user_downloads_remaining = 20
+        mock_os_api.return_value = good_client
+        assert ts._get_os_client(new) is good_client
+
+    @patch("opensubtitlescom.OpenSubtitles")
+    def test_stale_job_client_is_not_reused_for_new_credentials(self, mock_os_api):
+        """The same race with old credentials that still work."""
+        old, new = self._config(), self._config()
+        new.opensubtitles_username = "other-user"
+        clients = [Mock(user_downloads_remaining=20), Mock(user_downloads_remaining=20)]
+        mock_os_api.side_effect = clients
+
+        assert ts._get_os_client(old) is clients[0]
+        assert ts._get_os_client(new) is clients[1]
+        assert ts._get_os_client(new) is clients[1]
+        assert mock_os_api.call_count == 2
+
+    @patch("opensubtitlescom.OpenSubtitles")
+    def test_credentials_are_not_in_the_state_repr(self, mock_os_api):
+        mock_os_api.return_value = Mock(user_downloads_remaining=20)
+        cfg = self._config()
+        cfg.opensubtitles_password = "s3cret-pw"
+        ts._get_os_client(cfg)
+        assert "s3cret-pw" not in repr(ts._OS)

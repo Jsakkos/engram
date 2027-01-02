@@ -175,9 +175,9 @@ class TestOsApiCall:
         assert callable_.call_count == 1
         sleep.assert_not_called()
 
-    @pytest.mark.parametrize("status", [429, 500, 502, 503])
-    def test_still_retries_429_and_5xx_errors(self, status):
-        """Rate limits (429) and transient server errors (5xx) stay retryable."""
+    @pytest.mark.parametrize("status", [408, 429, 500, 502, 503])
+    def test_still_retries_transient_errors(self, status):
+        """Timeouts (408), rate limits (429) and server errors (5xx) stay retryable."""
         resp = requests.Response()
         resp.status_code = status
         resp._content = json.dumps({"message": "retry me"}).encode()
