@@ -7,6 +7,7 @@ All notable changes to Engram will be documented in this file.
 ### Fixed
 
 - A disc that MakeMKV reads slowly is no longer failed after 10 minutes of scanning. The scan now continues for as long as MakeMKV reports progress, and stops after 10 minutes without any, or after an hour in total. A scan that is stopped says what MakeMKV was doing instead of suggesting that the disc is encrypted or damaged, and its output is kept in the job's diagnostics bundle (`scan.log`). (#1031)
+- Docker: a `MAKEMKV_VERSION` pinned to a withdrawn MakeMKV release now fails with a message that says so. MakeMKV 2.1.0 replaced 2.0.0, so a container pinned to `2.0.0` can no longer compile it on first start; set `MAKEMKV_VERSION` back to `latest`. The Docker guide and `docker-compose.yml` no longer recommend pinning. (#1034)
 
 ## [0.49.0] - 2026-12-29
 
