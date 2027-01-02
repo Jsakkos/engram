@@ -100,6 +100,7 @@ class TestBugReport:
                 always_review=cfg.always_review,
                 discdb_enabled=cfg.discdb_enabled,
                 makemkv_min_title_length=cfg.makemkv_min_title_length,
+                makemkv_profile_path=cfg.makemkv_profile_path,
                 episode_ordering_preference="dvd",
             )
 

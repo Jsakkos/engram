@@ -2330,7 +2330,9 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                             <span className="form-hint">
                                 Optional path to a custom MakeMKV conversion profile passed via{' '}
                                 <code>--profile</code> on scans and rips. Leave blank to use
-                                MakeMKV&apos;s default profile.
+                                MakeMKV&apos;s default profile. If the file is missing or
+                                invalid, the disc is still ripped with MakeMKV&apos;s own
+                                selection, and History says so.
                             </span>
                         </div>
 

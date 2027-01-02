@@ -1,4 +1,4 @@
-"""add makemkv_profile_path (MakeMKV --profile)
+"""add app_config.makemkv_profile_path (MakeMKV --profile) and disc_jobs.makemkv_profile_note
 
 Revision ID: 7d4e9a2c1b8f
 Revises: 8b3e6d1f7c24
@@ -31,8 +31,12 @@ def upgrade() -> None:
             server_default=sa.text("''"),
         ),
     )
+    add_column_if_missing(
+        "disc_jobs", sa.Column("makemkv_profile_note", sa.String(), nullable=True)
+    )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    op.drop_column("disc_jobs", "makemkv_profile_note")
     op.drop_column("app_config", "makemkv_profile_path")

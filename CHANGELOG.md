@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Engram can use your own MakeMKV conversion profile. Set **Custom MakeMKV Profile** in Settings to a `.mmcp.xml` file and its track rules decide which audio and subtitle tracks are ripped. If the file is missing or invalid, the disc is still ripped with MakeMKV's own selection, and the job's details in History say why the profile was not applied (#993).
+
 ### Changed
 
 - With **Episode Ordering** set to DVD Order, shows whose DVDs TMDB lists by volume are no longer filed with the volume as the season. *Teenage Mutant Ninja Turtles* (1987) S03E13 went to `Season 04` as S04E01, because "Volume 4" starts there. The global setting now keeps aired order for such shows, so new rips of them are numbered differently than before; pick DVD Order for the show in review to keep numbering by volume. Files already in the library are not moved. The review page now also lists every track the chosen ordering will file under another number, and the TMDB group responsible (#1008).

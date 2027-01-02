@@ -118,6 +118,8 @@ interface JobDetail {
   final_path: string | null;
   // Optional whole-disc backup. backup_status decides whether the row warns;
   // backup_status_reason is backend prose and is rendered verbatim.
+  // makemkv_profile_note is too: set only when the custom profile was not applied.
+  makemkv_profile_note?: string | null;
   backup_path?: string | null;
   backup_status?: string | null;
   backup_status_reason?: string | null;
@@ -848,7 +850,7 @@ function JobDetailPanel({
           </div>
 
           {/* Paths */}
-          {(detail.staging_path || detail.final_path || detail.backup_path || detail.backup_status) && (
+          {(detail.staging_path || detail.final_path || detail.backup_path || detail.backup_status || detail.makemkv_profile_note) && (
             <div>
               <SvLabel>Paths</SvLabel>
               <div style={{ marginTop: 8 }}>
@@ -864,6 +866,14 @@ function JobDetailPanel({
                         label="Backup"
                         value={backupStatusText(detail)}
                         valueColor={backupWentWrong(detail.backup_status) ? sv.amber : undefined}
+                        alignTop
+                      />
+                    )}
+                    {detail.makemkv_profile_note && (
+                      <KvRow
+                        label="MakeMKV profile"
+                        value={`Not applied. ${detail.makemkv_profile_note}`}
+                        valueColor={sv.amber}
                         alignTop
                       />
                     )}

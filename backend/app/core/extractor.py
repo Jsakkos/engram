@@ -8,6 +8,7 @@ import concurrent.futures
 import contextlib
 import hashlib
 import logging
+import os
 import re
 import shutil
 import struct
@@ -256,10 +257,36 @@ def _minlength_flag(min_length: int) -> str:
     return f"--minlength={int(min_length)}"
 
 
+# "Saving N titles into directory X". With a profile in use MakeMKV prints MSG:5015
+# ("... using profile P from file F") instead (checked against makemkvcon 1.18.3).
+_SAVING_WITHOUT_PROFILE = "MSG:5014,"
+
+
 def _profile_flag(profile_path: str) -> str | None:
     """The ``--profile`` switch for a custom ``.mmcp.xml`` profile (#993)."""
     cleaned = profile_path.strip()
     return f"--profile={cleaned}" if cleaned else None
+
+
+def _usable_profile(makemkv_path: str, profile_path: str) -> tuple[str, str | None]:
+    """``(profile to pass, why the configured one can't be)``; either may be empty.
+
+    makemkvcon ignores a ``--profile`` file it can't open: it exits 0 and applies
+    its own track selection without a word. So a profile that was moved, deleted or
+    imported from another machine is left out here, where the reason can be given.
+    One the MakeMKV Flatpak can't be granted is left out too: as a grant it would
+    make ``makemkvcon_argv`` raise, which would fail every scan and rip.
+    """
+    cleaned = profile_path.strip()
+    if not cleaned:
+        return "", None
+    if not os.path.isfile(cleaned):
+        return "", f"Profile file not found: {cleaned}"
+    try:
+        makemkvcon_argv(makemkv_path, [cleaned])
+    except ValueError as e:
+        return "", str(e)
+    return cleaned, None
 
 
 def _build_rip_commands(
@@ -832,6 +859,9 @@ class RipResult:
     # aborted_for_skip there is no per-title fallback pass afterward, because
     # the disc is no longer in the drive.
     aborted_for_eject: bool = False
+    # Why the configured custom MakeMKV profile was not applied (#993). None when
+    # it was, or when none is configured.
+    profile_note: str | None = None
 
 
 @dataclass
@@ -1280,6 +1310,19 @@ class MakeMKVExtractor:
         configured = get_config_sync().makemkv_profile_path
         return configured or ""
 
+    async def _resolve_profile(self, job_id: int) -> tuple[str, str | None]:
+        """The profile to pass to makemkvcon, and why the configured one isn't."""
+        # In a thread: the profile may sit on a network share that is slow or gone.
+        profile, problem = await asyncio.to_thread(
+            _usable_profile, str(self.makemkv_path), self.profile_path
+        )
+        if problem:
+            logger.warning(
+                f"Job {sanitize_log_value(job_id)}: custom MakeMKV profile not applied, "
+                f"using MakeMKV's own track selection. {sanitize_log_value(problem)}"
+            )
+        return profile, problem
+
     @property
     def scan_stall_timeout(self) -> float:
         """Seconds a scan may go without progress before it is stopped (0 = no limit).
@@ -1445,11 +1488,12 @@ class MakeMKVExtractor:
         """Internal scan implementation (caller must hold the source lock)."""
         source_spec = _to_source_spec(source)
 
+        profile, _ = await self._resolve_profile(job_id)
         cmd = _build_scan_command(
             str(self.makemkv_path),
             source_spec,
             min_length=self.min_title_length,
-            profile_path=self.profile_path,
+            profile_path=profile,
         )
 
         start = time.monotonic()
@@ -1636,13 +1680,17 @@ class MakeMKVExtractor:
         source_spec = _to_source_spec(source)
 
         # Prepare commands to run
+        profile, profile_problem = await self._resolve_profile(job_id)
+        # Single-element list: the reader loop below, in another thread, sets it
+        # when MakeMKV turns out to have ignored the profile it was given.
+        profile_note = [profile_problem]
         commands = _build_rip_commands(
             str(self.makemkv_path),
             source_spec,
             str(output_dir),
             title_indices,
             min_length=self.min_title_length,
-            profile_path=self.profile_path,
+            profile_path=profile,
         )
         if not title_indices:
             logger.info("Ripping ALL titles")
@@ -2012,6 +2060,18 @@ class MakeMKVExtractor:
                         if _is_region_mismatch(line):
                             region_mismatch[0] = True
 
+                        # Only MSG:5015 says the saving uses a profile.
+                        if (
+                            profile
+                            and profile_note[0] is None
+                            and line.startswith(_SAVING_WITHOUT_PROFILE)
+                        ):
+                            profile_note[0] = f"MakeMKV could not use the profile: {profile}"
+                            logger.warning(
+                                f"Job {sanitize_log_value(job_id)}: MakeMKV ignored the custom "
+                                f"profile (is it valid XML?): {sanitize_log_value(profile)}"
+                            )
+
                         # Catch robot-mode MSG lines about file creation
                         filepath = _extract_created_mkv(line, output_dir)
                         if filepath is not None:
@@ -2255,6 +2315,7 @@ class MakeMKVExtractor:
                     success=True,
                     output_files=output_files,
                     aborted_for_eject=True,
+                    profile_note=profile_note[0],
                 )
 
             if job_id in self._cancelled_jobs:
@@ -2278,6 +2339,7 @@ class MakeMKVExtractor:
                     success=True,
                     output_files=output_files,
                     aborted_for_skip=True,
+                    profile_note=profile_note[0],
                 )
 
             # Fallback: parse output_lines if thread didn't track any files
@@ -2329,6 +2391,7 @@ class MakeMKVExtractor:
                 output_files=output_files,
                 stalled_titles=stalled_list,
                 failure_reason=REGION_MISMATCH_FAILURE_REASON if region_mismatch[0] else None,
+                profile_note=profile_note[0],
             )
 
         except Exception as e:

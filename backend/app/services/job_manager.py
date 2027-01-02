@@ -3374,6 +3374,8 @@ class JobManager:
             log_append=True,
             own_names={t.suggested_filename for t in subset_sorted if t.suggested_filename},
         )
+        if result.profile_note:
+            await self._record_profile_note(job_id, result.profile_note)
 
         # A clean MakeMKV failure (disc unreadable) returns success=False without
         # a per-title stall callback — route any still-RIPPING title back to review.
@@ -3740,6 +3742,15 @@ class JobManager:
                 if use_as_source:
                     job.source_spec = f"file:{dest}"
             job.updated_at = datetime.now(UTC)
+            await session.commit()
+
+    async def _record_profile_note(self, job_id: int, note: str | None) -> None:
+        """Store why this job's rip ignored the custom MakeMKV profile (#993)."""
+        async with async_session() as session:
+            job = await session.get(DiscJob, job_id)
+            if job is None or job.makemkv_profile_note == note:
+                return
+            job.makemkv_profile_note = note
             await session.commit()
 
     async def _skip_backup(self, job_id: int, code: str, detail: str) -> None:
@@ -4365,6 +4376,8 @@ class JobManager:
                     # Expected: the monitor task was just cancelled above.
                     pass
             await _wait_for_title_callbacks()
+            # Unconditional, so ripping a job again clears an outdated note.
+            await self._record_profile_note(job_id, result.profile_note)
 
             # User ejected the disc mid-rip. Salvage and skip both the per-title
             # fallback (the disc is gone; each retry would cost a full stall
@@ -4508,6 +4521,8 @@ class JobManager:
                             # Expected: the monitor task was just cancelled above.
                             pass
                     await _wait_for_title_callbacks()
+                    if result.profile_note:
+                        await self._record_profile_note(job_id, result.profile_note)
                     # Stall bookkeeping below now refers to the fallback's per-title
                     # command order, not the original full title list.
                     stall_title_list = missing

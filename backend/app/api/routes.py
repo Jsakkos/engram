@@ -1299,6 +1299,7 @@ async def build_job_detail(job: DiscJob, session: AsyncSession) -> dict:
         "backup_path": job.backup_path,
         "backup_status": job.backup_status,
         "backup_status_reason": job.backup_status_reason,
+        "makemkv_profile_note": job.makemkv_profile_note,
         "titles": titles,
     }
 
@@ -2038,7 +2039,7 @@ async def get_config() -> ConfigResponse:
         makemkv_path=config.makemkv_path,
         makemkv_key="***" if config.makemkv_key else "",  # Redacted
         makemkv_min_title_length=config.makemkv_min_title_length,
-        makemkv_profile_path=config.makemkv_profile_path,
+        makemkv_profile_path=config.makemkv_profile_path or "",
         staging_path=config.staging_path,
         library_movies_path=config.library_movies_path,
         library_tv_path=config.library_tv_path,
@@ -3882,7 +3883,7 @@ async def _collect_environment() -> dict:
             "always_review": config.always_review,
             "discdb_enabled": config.discdb_enabled,
             "makemkv_min_title_length": config.makemkv_min_title_length,
-            "makemkv_profile_path": _redact_home(config.makemkv_profile_path),
+            "makemkv_profile_path": _redact_home(config.makemkv_profile_path or ""),
             "episode_ordering_preference": config.episode_ordering_preference,
         },
     }

@@ -4,11 +4,16 @@ When ``AppConfig.makemkv_profile_path`` is set, Engram passes
 ``--profile=<path>`` to ``makemkvcon`` on scans and rips (before the command
 verb) so track-selection rules in the user's profile are honoured. When unset
 (the default), the flag is omitted completely.
+
+makemkvcon 1.18.3 ignores a profile it can't open or parse: it exits 0 and prints
+MSG:5014 where it would print MSG:5015. Engram leaves a missing file out, and
+reports either case on the job.
 """
 
+import io
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -19,7 +24,9 @@ from app.core.extractor import (
     _build_rip_commands,
     _build_scan_command,
     _profile_flag,
+    _usable_profile,
 )
+from app.core.makemkv_command import FLATPAK_APP_ID
 from app.models.app_config import AppConfig
 from app.services import config_transfer as ct
 from tests.unit.conftest import _unit_session_factory
@@ -107,14 +114,133 @@ class TestExtractorReadsProfile:
             assert MakeMKVExtractor(Path("mmk")).profile_path == ""
 
     @pytest.mark.asyncio
-    async def test_scan_disc_passes_profile_flag(self):
-        ex = MakeMKVExtractor(makemkv_path=Path("mmk"), profile_path="/p/custom.mmcp.xml")
-        with patch("app.core.extractor.subprocess.Popen") as popen:
-            proc = popen.return_value
-            proc.communicate.return_value = ("", "")
-            proc.returncode = 0
-            await ex.scan_disc("dev:E:")
-        _assert_profile_before(popen.call_args.args[0], "info", "/p/custom.mmcp.xml")
+    async def test_scan_disc_passes_profile_flag(self, tmp_path):
+        profile = _write_profile(tmp_path)
+        cmd = await _scan_argv(MakeMKVExtractor(Path("mmk"), profile_path=str(profile)))
+        _assert_profile_before(cmd, "info", str(profile))
+
+    @pytest.mark.asyncio
+    async def test_scan_runs_without_a_missing_profile(self, tmp_path):
+        missing = tmp_path / "gone.mmcp.xml"
+        cmd = await _scan_argv(MakeMKVExtractor(Path("mmk"), profile_path=str(missing)))
+        _assert_no_profile(cmd)
+
+
+def _write_profile(folder: Path) -> Path:
+    profile = folder / "custom.mmcp.xml"
+    profile.write_text("<profile/>", encoding="utf-8")
+    return profile
+
+
+async def _scan_argv(ex: MakeMKVExtractor) -> list[str]:
+    with patch("app.core.extractor.subprocess.Popen") as popen:
+        proc = popen.return_value
+        proc.stdout = io.StringIO("")
+        proc.stderr = io.StringIO("")
+        proc.returncode = 0
+        await ex.scan_disc("dev:E:")
+    return popen.call_args.args[0]
+
+
+@pytest.mark.unit
+class TestUsableProfile:
+    def test_none_configured_is_not_a_problem(self):
+        assert _usable_profile("mmk", "  ") == ("", None)
+
+    def test_existing_file_is_used(self, tmp_path):
+        profile = str(_write_profile(tmp_path))
+        assert _usable_profile("mmk", f" {profile} ") == (profile, None)
+
+    def test_missing_file_and_directory_are_left_out(self, tmp_path):
+        for path in (tmp_path / "gone.mmcp.xml", tmp_path):
+            usable, problem = _usable_profile("mmk", str(path))
+            assert usable == ""
+            assert str(path) in problem
+
+    def test_flatpak_that_cannot_be_granted_the_file_is_left_out(self):
+        """A ':' in the path makes the Flatpak grant raise; that must not reach the scan."""
+        with patch("app.core.extractor.os.path.isfile", return_value=True):
+            usable, problem = _usable_profile(FLATPAK_APP_ID, "/p/a:b.mmcp.xml")
+        assert usable == ""
+        assert "flatpak can't grant" in problem
+
+    def test_flatpak_is_granted_the_file(self):
+        with patch("app.core.makemkv_command.os.path.abspath", side_effect=lambda p: p):
+            cmd = _build_scan_command(
+                FLATPAK_APP_ID, "dev:/dev/sr0", profile_path="/p/custom.mmcp.xml"
+            )
+        assert "--filesystem=/p/custom.mmcp.xml" in cmd
+        _assert_profile_before(cmd, "info", "/p/custom.mmcp.xml")
+
+
+@pytest.mark.unit
+class TestRipReportsProfile:
+    WITHOUT = 'MSG:5014,131072,2,"Saving 1 titles into directory file:///out"\n'
+    WITH = (
+        'MSG:5015,131072,4,"Saving 1 titles into directory file:///out '
+        "using profile 'Default' from file 'x'\"\n"
+    )
+
+    async def _rip(self, tmp_path: Path, profile: str, line: str):
+        out = tmp_path / "out"
+        ex = MakeMKVExtractor(Path("mmk"), min_title_length=0, profile_path=profile)
+
+        def start(cmd, **_kwargs):
+            (out / "t_t00.mkv").write_bytes(b"x")
+            proc = MagicMock(stdout=io.StringIO(line), returncode=0)
+            proc.poll.return_value = 0
+            return proc
+
+        with patch("app.core.extractor.subprocess.Popen", side_effect=start) as popen:
+            result = await ex.rip_titles("dev:E:", out, [0])
+        assert result.success
+        return result, popen.call_args.args[0]
+
+    @pytest.mark.asyncio
+    async def test_applied_profile_has_no_note(self, tmp_path):
+        profile = str(_write_profile(tmp_path))
+        result, cmd = await self._rip(tmp_path, profile, self.WITH)
+        _assert_profile_before(cmd, "mkv", profile)
+        assert result.profile_note is None
+
+    @pytest.mark.asyncio
+    async def test_missing_profile_is_left_out_and_reported(self, tmp_path):
+        missing = str(tmp_path / "gone.mmcp.xml")
+        result, cmd = await self._rip(tmp_path, missing, self.WITHOUT)
+        _assert_no_profile(cmd)
+        assert result.profile_note == f"Profile file not found: {missing}"
+
+    @pytest.mark.asyncio
+    async def test_profile_makemkv_ignored_is_reported(self, tmp_path):
+        profile = str(_write_profile(tmp_path))
+        result, _ = await self._rip(tmp_path, profile, self.WITHOUT)
+        assert result.profile_note == f"MakeMKV could not use the profile: {profile}"
+
+    @pytest.mark.asyncio
+    async def test_no_profile_configured_has_no_note(self, tmp_path):
+        result, _ = await self._rip(tmp_path, "", self.WITHOUT)
+        assert result.profile_note is None
+
+
+@pytest.mark.unit
+class TestJobNote:
+    @pytest.mark.asyncio
+    async def test_note_is_stored_shown_in_detail_and_cleared(self):
+        from app.api.routes import build_job_detail
+        from app.models import DiscJob
+        from app.services.job_manager import job_manager
+
+        async with _unit_session_factory() as session:
+            job = DiscJob(drive_id="E:", volume_label="DISC")
+            session.add(job)
+            await session.commit()
+            job_id = job.id
+
+        for note in ("Profile file not found: /p/gone.mmcp.xml", None):
+            await job_manager._record_profile_note(job_id, note)
+            async with _unit_session_factory() as session:
+                detail = await build_job_detail(await session.get(DiscJob, job_id), session)
+            assert detail["makemkv_profile_note"] == note
 
 
 @pytest.mark.unit
@@ -189,3 +315,13 @@ class TestConfigFieldAndValidation:
         assert row["path_missing"] is True
         assert row["needs_review"] is True
         assert row["selected"] is False
+
+    @pytest.mark.asyncio
+    async def test_null_column_reads_as_empty_in_api(self):
+        """A NULL left on an upgraded database must not turn GET /api/config into a 500."""
+        from app.api.routes import get_config as get_config_route
+
+        config = AppConfig()
+        config.makemkv_profile_path = None
+        with patch("app.services.config_service.get_config", return_value=config):
+            assert (await get_config_route()).makemkv_profile_path == ""
