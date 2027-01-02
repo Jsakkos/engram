@@ -135,6 +135,9 @@ export interface DiscTitle {
     discdb_match_details?: string | null;
     discdb_flagged?: boolean;
     discdb_flag_reason?: string | null;
+    /** MakeMKV's source playlist ("00005.mpls") and the clips it plays, in order. */
+    source_filename?: string | null;
+    segment_map?: string | null;
     /** JSON list of the disc's audio stream languages (normalized codes, null = untagged). */
     audio_languages?: string | null;
     /** JSON list of the disc's subtitle stream languages. */

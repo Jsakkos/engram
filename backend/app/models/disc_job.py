@@ -68,6 +68,11 @@ def any_title_ripped(titles: Iterable["DiscTitle"]) -> bool:
     )
 
 
+def is_unripped(title: "DiscTitle") -> bool:
+    """Whether MakeMKV has never been asked for this title (waiting or skipped)."""
+    return title.state in _PRE_RIP_TITLE_STATES and not title.output_filename
+
+
 def start_rip_refusal(job: "DiscJob", titles: Iterable["DiscTitle"]) -> str | None:
     """Why a full rip may not start for this job, or None when it may.
 
@@ -168,6 +173,9 @@ class DiscJob(SQLModel, table=True):
     # the history panel has no dictionary to expand it with. None when
     # backup_status is pending or completed.
     backup_status_reason: str | None = Field(default=None)
+    # Why the custom MakeMKV profile was not applied to this job's rip (#993), as
+    # prose for the history page. None: it was applied, or none is configured.
+    makemkv_profile_note: str | None = Field(default=None)
 
     # Progress Tracking
     state: JobState = JobState.IDLE

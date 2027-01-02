@@ -103,6 +103,7 @@ const LABELS: Record<string, string> = {
     backup_before_rip: 'Back up disc before ripping',
     makemkv_path: 'MakeMKV program',
     makemkv_key: 'MakeMKV license key',
+    makemkv_profile_path: 'MakeMKV profile (.mmcp.xml)',
     ffmpeg_path: 'FFmpeg program',
     fpcalc_path: 'fpcalc program',
     tmdb_api_key: 'TMDB token',

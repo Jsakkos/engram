@@ -68,6 +68,7 @@ PATH_FIELDS = frozenset(
         "discdb_export_path",
         "import_watch_path",
         "makemkv_path",
+        "makemkv_profile_path",
         "ffmpeg_path",
         "fpcalc_path",
     }
@@ -84,6 +85,7 @@ REVIEW_FIELDS = frozenset(
         "discord_webhook_url",
         "fingerprint_server_url",
         "makemkv_path",
+        "makemkv_profile_path",
         "ffmpeg_path",
         "fpcalc_path",
     }

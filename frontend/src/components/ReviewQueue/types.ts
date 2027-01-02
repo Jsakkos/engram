@@ -15,6 +15,10 @@ export interface LLMSuggestion {
 export interface MatchDetails {
     /** Set on a movie title filed beside the feature as another version (#966). */
     kept_version?: boolean;
+    /** Set on a playlist waiting to be picked before the rip (#1009). */
+    playlist_hold?: boolean;
+    /** Set on a film ripped on MakeMKV's word: how many playlists it was picked over. */
+    playlist_decoys?: number;
     vote_count?: number;
     target_votes?: number;
     file_cov?: number;

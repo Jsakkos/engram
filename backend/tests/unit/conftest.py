@@ -153,6 +153,7 @@ _JOB_MANAGER_STATE = (
     "_parked_discs",
     "_last_activity",
     "_stall_sent",
+    "_numbering_tasks",
 )
 _FINALIZATION_STATE = (
     "_file_as_extras_locks",

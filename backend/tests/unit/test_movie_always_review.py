@@ -267,3 +267,27 @@ class TestImportedMovieHeld:
         assert feature.state == TitleState.MATCHED
         assert Path(feature.output_filename).exists()
         assert not library.exists()
+
+
+@pytest.mark.unit
+async def test_filing_a_movie_leaves_skipped_titles_skipped(
+    job_manager_module,  # noqa: F811
+    cfg,
+    monkeypatch,
+    tmp_path,
+):
+    """A playlist that was never ripped is not reported as completed (#1009)."""
+    cfg.always_review = False
+    job_id, (film, decoy) = await _seed(tmp_path, specs=[(0, 95, False), (1, 95, False)])
+    async with _unit_session_factory() as session:
+        row = await session.get(DiscTitle, decoy)
+        row.state, row.is_selected, row.output_filename = TitleState.SKIPPED, False, None
+        session.add(row)
+        await session.commit()
+    _organize_ok(monkeypatch, tmp_path / "movie.mkv")
+    await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
+    assert (await _job(job_id)).state == JobState.COMPLETED
+    assert [t.state for t in await _titles([film, decoy])] == [
+        TitleState.COMPLETED,
+        TitleState.SKIPPED,
+    ]

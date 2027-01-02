@@ -33,6 +33,7 @@ ResumeAction = Literal[
     "resolve_movie",
     "rerun_matching",
     "rematch_ripped",
+    "await_playlist_pick",
 ]
 
 
