@@ -7,6 +7,7 @@ second film an extra of the first: "skip" never filed it, and its rip went with 
 """
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -310,6 +311,78 @@ class TestRipEnd:
     ):
         job_id = await _ripped(tmp_path, specs=((15, 4824, 10),))
         await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
+        assert (await _reload_job(job_id)).state == JobState.REVIEW_NEEDED
+
+    @pytest.mark.parametrize("keep_library_copy", [False, True])
+    async def test_a_selected_film_ripped_again_is_not_held_twice(
+        self,
+        tmp_path,
+        monkeypatch,
+        cfg,
+        keep_library_copy,
+        job_manager_module,  # noqa: F811
+    ):
+        """File the other film, then select the job's own, whose rip has gone missing.
+
+        Select rips it again, and that rip ends where the disc was first held. The
+        reviewer has answered by then. Nor may the other film's rip, left in staging when
+        the library's copy was kept, be swept into this film's Extras/.
+        """
+        job_id = await _ripped(tmp_path)
+        await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
+        rows = {t.title_index: t for t in await _job_titles(job_id)}
+        library = tmp_path / "lib"
+        rip = Path(rows[18].output_filename)
+        coord = _make_coord()
+        coord._run_ripping, coord._active_jobs, coord._on_task_done = AsyncMock(), {}, Mock()
+        with _library_cfg(library) as get_sync:
+            get_sync.return_value.keep_extra_names = True
+            if keep_library_copy:
+                copy = library / "Atlantis Milo's Return (2003)"
+                copy.mkdir(parents=True)
+                (copy / f"{copy.name}.mkv").write_bytes(b"library")
+            await coord.apply_review(
+                job_id, rows[15].id, conflict_resolution="skip" if keep_library_copy else None
+            )
+            rip.unlink()
+            await coord.apply_review(job_id, rows[18].id)
+            assert (await _reload_job(job_id)).state == JobState.RIPPING
+            coord._run_ripping.assert_called_once_with(job_id)
+
+            rip.write_bytes(b"ripped again")
+            await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
+
+        job = await _reload_job(job_id)
+        assert job.state == JobState.COMPLETED, job.review_reason
+        rows = {t.title_index: t for t in await _job_titles(job_id)}
+        assert Path(rows[18].organized_to).read_bytes() == b"ripped again"
+        filed = {p.parent.name for p in library.rglob("*.mkv") if p.stat().st_size == 15}
+        assert filed == (set() if keep_library_copy else {"Atlantis Milo's Return (2003)"})
+        assert Path(rows[15].output_filename).exists() == keep_library_copy
+        # The held extras go with the job's film, as they do from Select.
+        extras = [t for i, t in rows.items() if i not in (15, 18)]
+        assert extras and all(Path(t.organized_to).parent.name == "Extras" for t in extras)
+
+    async def test_a_second_full_rip_is_refused_once_a_film_is_filed(
+        self,
+        tmp_path,
+        monkeypatch,
+        cfg,
+        job_manager_module,  # noqa: F811
+    ):
+        """A film with no rip on record cannot start one either, so it cannot be held again."""
+        job_id = await _ripped(tmp_path)
+        await _finalize(job_manager_module, job_id, tmp_path, monkeypatch)
+        rows = {t.title_index: t for t in await _job_titles(job_id)}
+        async with _unit_session_factory() as session:
+            own = await session.get(DiscTitle, rows[18].id)
+            own.output_filename, own.state = None, TitleState.PENDING
+            await session.commit()
+        coord = _make_coord()
+        with _library_cfg(tmp_path / "lib"):
+            await coord.apply_review(job_id, rows[15].id)
+            with pytest.raises(ValueError, match="already been ripped"):
+                await coord.apply_review(job_id, rows[18].id)
         assert (await _reload_job(job_id)).state == JobState.REVIEW_NEEDED
 
     async def test_theatrical_and_extended_cuts_still_ask_for_the_version(

@@ -127,6 +127,25 @@ class TestFiling:
         assert job.state == JobState.COMPLETED
         assert job.final_path == own.organized_to
 
+    async def test_a_kept_extra_keeps_its_name_beside_the_jobs_film(self, tmp_path):
+        """``keep_extra_names`` (#1010) names the extra; each film still gets its own folder."""
+        job_id, ids = await _two_films(tmp_path, held_extra=True)
+        async with _unit_session_factory() as session:
+            job = await session.get(DiscJob, job_id)
+            job.discdb_mappings_json = json.dumps(
+                [{"index": 2, "title_type": "Extra", "episode_title": "Gotham: Uncovered"}]
+            )
+            await session.commit()
+        library = tmp_path / "lib"
+        with _library_cfg(library) as get_sync:
+            get_sync.return_value.keep_extra_names = True
+            await _make_coord().apply_review(job_id, ids[0])
+        assert {p.relative_to(library).as_posix() for p in library.rglob("*.mkv")} == {
+            f"{OWN}/{OWN}.mkv",
+            f"{OTHER_DIR}/{OTHER_DIR}.mkv",
+            f"{OWN}/Extras/Gotham Uncovered.mkv",
+        }
+
     async def test_select_still_removes_an_unchosen_cut(self, tmp_path):
         job_id, ids = await _seed(
             tmp_path,

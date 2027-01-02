@@ -23,7 +23,7 @@ from app.core.errors import OrganizationError
 from app.core.extra_names import extra_name_for, extra_names_by_file
 from app.core.joined_episodes import is_episode_part
 from app.core.languages import language_name
-from app.core.movie_films import Film, awaits_own_filing, film_for, has_own_film
+from app.core.movie_films import DISC_FILMS_MARKER, Film, awaits_own_filing, film_for, has_own_film
 from app.core.organizer import check_library_writable
 from app.core.security import sanitize_log_value
 from app.core.variants import is_kept_movie_version
@@ -1988,6 +1988,10 @@ class FinalizationCoordinator:
                         all_titles = (await session.execute(statement)).scalars().all()
                         for t in all_titles:
                             t.is_selected = t.id == title.id
+                            # Answered: this rip must not be held for it again (#1012).
+                            details = _title_details(t)
+                            if details.pop(DISC_FILMS_MARKER, None):
+                                t.match_details = json.dumps(details) if details else None
                             session.add(t)
 
                         await session.commit()

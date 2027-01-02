@@ -4890,13 +4890,24 @@ class JobManager:
                     for t in ripped_titles
                     if t.output_filename and t is not _selected
                 ]
+            elif any(has_own_film(t) for t in all_titles):
+                # Another film's rip may still be in staging (the library's copy was
+                # kept). The folder scan would file it as an extra of this film (#1012).
+                _extra_files = [
+                    Path(t.output_filename)
+                    for t in all_titles
+                    if t.output_filename
+                    and t.is_extra
+                    and t.state == TitleState.REVIEW
+                    and not has_own_film(t)
+                ]
             # Every title: the folder scan also files extras an earlier pass deselected.
             _extra_names = extra_names_by_file(job, all_titles)
             await session.commit()
 
         await ws_manager.broadcast_job_update(job_id, JobState.ORGANIZING.value)
 
-        if _lib_path is None and not import_files:
+        if _lib_path is None and _extra_files is None:
             organize_result = await asyncio.to_thread(
                 movie_organizer.organize,
                 _main_file or output_dir,

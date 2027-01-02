@@ -7,6 +7,7 @@ the job directly.
 """
 
 import json
+from collections.abc import Iterable
 from typing import NamedTuple
 
 from app.models.disc_job import DiscJob, DiscTitle, TitleState
@@ -59,7 +60,7 @@ def listed_films(title: DiscTitle) -> list[str]:
     return films if isinstance(films, list) else []
 
 
-def other_film_names(titles) -> list[str]:
+def other_film_names(titles: Iterable[DiscTitle]) -> list[str]:
     """The disc's other films by name, in disc order, without discarded ones."""
     ordered = sorted(titles, key=lambda t: t.title_index)
     return list(

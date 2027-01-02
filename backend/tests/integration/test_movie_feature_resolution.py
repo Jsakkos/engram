@@ -41,7 +41,10 @@ async def session():
 
 def _cfg(extras_policy="keep"):
     return types.SimpleNamespace(
-        analyst_movie_min_duration=4800, tmdb_api_key="test_key", extras_policy=extras_policy
+        analyst_movie_min_duration=4800,
+        tmdb_api_key="test_key",
+        extras_policy=extras_policy,
+        always_review=False,
     )
 
 
