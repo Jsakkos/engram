@@ -83,7 +83,6 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
     anthropic: 'Anthropic',
     openai: 'OpenAI',
     openrouter: 'OpenRouter',
-    trustedrouter: 'TrustedRouter',
     gemini: 'Google Gemini',
     ollama: 'Ollama',
     lmstudio: 'LM Studio',
@@ -93,7 +92,6 @@ const AI_KEY_PLACEHOLDERS: Record<string, string> = {
     anthropic: 'sk-ant-...',
     openai: 'sk-...',
     openrouter: 'sk-or-...',
-    trustedrouter: 'sk-tr-...',
     gemini: 'AIzaSy...',
 };
 
@@ -106,7 +104,6 @@ const AI_DEFAULT_MODELS: Record<string, string> = {
     anthropic: 'claude-haiku-4-5-20251001',
     openai: 'gpt-4o-mini',
     openrouter: 'anthropic/claude-haiku-4-5-20251001',
-    trustedrouter: 'anthropic/claude-haiku-4.5',
     gemini: 'gemini-2.5-flash-lite',
 };
 
@@ -549,7 +546,8 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                     fingerprintDisclosureAcceptedAt: data.fingerprint_disclosure_accepted_at || null,
                     aiIdentificationEnabled: data.ai_identification_enabled ?? false,
                     aiEpisodeMatchingEnabled: data.ai_episode_matching_enabled ?? false,
-                    aiProvider: data.ai_provider || 'anthropic',
+                    // Blank: none chosen, because the saved one is no longer offered.
+                    aiProvider: AI_PROVIDER_LABELS[data.ai_provider ?? 'anthropic'] ? (data.ai_provider ?? 'anthropic') : '',
                     aiApiKey: data.ai_api_key === '***' ? '' : (data.ai_api_key || ''),
                     aiModel: data.ai_model || '',
                     aiLocalBaseUrl: data.ai_local_base_url || '',
@@ -1696,7 +1694,12 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                         </details>
 
                         {/* ── AI assistance ───────────────────────────────────── */}
-                        <details className="wizard-group">
+                        {/* Starts open when a provider has to be chosen. Keyed on the
+                            saved values, so it does not collapse as one is picked. */}
+                        <details
+                            className="wizard-group"
+                            open={baseline?.aiProvider === '' && (baseline.aiIdentificationEnabled || baseline.aiEpisodeMatchingEnabled)}
+                        >
                             <summary>
                                 <span className="wizard-group-chevron">▸</span>AI assistance
                                 {/* Not "API key required" any more: the local providers
@@ -1745,6 +1748,7 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                     <label htmlFor="aiProvider">AI Provider</label>
                                     <EngramSelect
                                         id="aiProvider"
+                                        placeholder="Choose a provider"
                                         value={config.aiProvider}
                                         onValueChange={(v) => {
                                             handleInputChange('aiProvider', v);
@@ -1761,13 +1765,21 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                             { value: 'anthropic', label: 'Anthropic (Claude)' },
                                             { value: 'openai', label: 'OpenAI' },
                                             { value: 'openrouter', label: 'OpenRouter' },
-                                            { value: 'trustedrouter', label: 'TrustedRouter' },
                                             { value: 'gemini', label: 'Google Gemini' },
                                             { value: 'ollama', label: 'Ollama (local)' },
                                             { value: 'lmstudio', label: 'LM Studio (local)' },
                                         ]}
                                     />
+                                    {!config.aiProvider && (
+                                        <span role="status" style={{color: '#f59e0b', fontSize: '0.85rem'}}>
+                                            ⚠ The AI provider you had selected is no longer available in Engram,
+                                            and its saved key was removed. Choose another provider to keep using
+                                            AI assistance.
+                                        </span>
+                                    )}
                                 </div>
+                                {config.aiProvider && (
+                                <>
                                 {!isLocalProvider(config.aiProvider) && (
                                 <div className="form-group">
                                     <label htmlFor="aiApiKey">
@@ -1876,6 +1888,8 @@ function ConfigWizard({ onClose, onComplete, isOnboarding = true, initialSection
                                         )}
                                     </div>
                                 </div>
+                                </>
+                                )}
                                 {/* Advisory only, never an override: a local server is
                                     one GPU or CPU, so parallel requests queue rather
                                     than overlap, and several large contexts at once can

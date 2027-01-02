@@ -887,7 +887,8 @@ async def validate_ai(
     provider = (request.provider or "").strip()
     if provider not in KNOWN_PROVIDERS:
         return ValidationResponse(
-            valid=False, error=f"Unknown AI provider: {provider or '(empty)'}"
+            valid=False,
+            error=f"Unknown AI provider: {provider or '(empty)'}. Choose another provider.",
         )
 
     api_key = (request.api_key or "").strip()

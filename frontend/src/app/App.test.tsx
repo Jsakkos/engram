@@ -173,6 +173,43 @@ describe('App — P13 prompt surfacing', () => {
     });
 });
 
+describe('App: AI provider no longer offered', () => {
+    function mockConfig(config: Record<string, unknown>) {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((input: RequestInfo | URL) =>
+                Promise.resolve(
+                    input.toString().includes('/api/config')
+                        ? { ok: true, json: async () => ({ setup_complete: true, tmdb_configured: true, ...config }) }
+                        : { ok: false, json: async () => ({}) },
+                ),
+            ),
+        );
+    }
+
+    it('asks for another provider while an AI feature is on', async () => {
+        mockJobs([]);
+        mockConfig({ ai_provider: '', ai_episode_matching_enabled: true });
+        renderApp();
+
+        expect(await screen.findByTestId('ai-provider-banner')).toHaveTextContent(/no longer available/i);
+        expect(screen.getByRole('button', { name: 'Choose another provider' })).toBeInTheDocument();
+    });
+
+    it.each([
+        ['AI is off', { ai_provider: '', tmdb_configured: false }],
+        ['a provider is chosen', { ai_provider: 'gemini', ai_episode_matching_enabled: true, tmdb_configured: false }],
+    ])('stays quiet when %s', async (_case, config) => {
+        mockJobs([]);
+        mockConfig(config);
+        renderApp();
+
+        // The TMDB banner is read from the same response, so config has loaded.
+        await screen.findByText(/TMDB not configured/i);
+        expect(screen.queryByTestId('ai-provider-banner')).not.toBeInTheDocument();
+    });
+});
+
 describe('App — walk-away Phase B identity prompts on RIPPING jobs', () => {
     const namePrompt = JSON.stringify({ kind: 'name', reason: 'Disc label unreadable.' });
     const reidentifyPrompt = JSON.stringify({

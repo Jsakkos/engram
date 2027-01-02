@@ -4,6 +4,10 @@ All notable changes to Engram will be documented in this file.
 
 ## [Unreleased]
 
+### Removed
+
+- TrustedRouter is no longer an AI provider, to keep the list of hosted providers small. If you had selected it, Engram removes its saved key and model at the next start, and the dashboard and Settings ask you to choose another provider. AI title resolution and episode matching are skipped until you do; everything else works as before. A settings file exported with TrustedRouter still imports, without its AI provider, key and model.
+
 ## [0.49.0] - 2026-12-29
 
 _Highlights: TV DVDs that join episodes into one long title are now split losslessly by chapter group, TrustedRouter is available as an AI provider, specials (season 0) keep their season number, and backup handling is much more resilient to damaged copies, duplicate playlists, and discs sharing an identity._
